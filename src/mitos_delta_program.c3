@@ -23,6 +23,8 @@ const DeltaFeatureBits DELTA_FEATURE_LAYOUTS = (DeltaFeatureBits)1 << 7;
 const DeltaFeatureBits DELTA_FEATURE_SUSPENSION = (DeltaFeatureBits)1 << 8;
 const DeltaFeatureBits DELTA_FEATURE_TAGGED_RECORDS = (DeltaFeatureBits)1 << 9;
 const DeltaFeatureBits DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES = (DeltaFeatureBits)1 << 10;
+const DeltaFeatureBits DELTA_FEATURE_HANDLER_STATE = (DeltaFeatureBits)1 << 11;
+const DeltaFeatureBits DELTA_FEATURE_AFFINE_CELLS = (DeltaFeatureBits)1 << 12;
 const DeltaFeatureBits DELTA_FEATURE_ALL_KNOWN =
 	DELTA_FEATURE_TYPED
 	| DELTA_FEATURE_EFFECTS
@@ -34,7 +36,9 @@ const DeltaFeatureBits DELTA_FEATURE_ALL_KNOWN =
 	| DELTA_FEATURE_LAYOUTS
 	| DELTA_FEATURE_SUSPENSION
 	| DELTA_FEATURE_TAGGED_RECORDS
-	| DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES;
+	| DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES
+	| DELTA_FEATURE_HANDLER_STATE
+	| DELTA_FEATURE_AFFINE_CELLS;
 
 const uint DELTA_EFFECT_AGENT_TAG = 32;
 const DeltaFeatureBits DELTA_V4_CORE_REQUIRED_FEATURES =
@@ -313,6 +317,8 @@ struct DeltaEffectDescriptor
 	SymbolKey key;
 	EffectId id;
 	String name;
+	// Kept as a fixed false compatibility field in the in-memory/AOT shape;
+	// multiplicity is defined by each operation descriptor.
 	bool multi;
 	String[] parameters;
 	OperationId[] operations;
@@ -332,6 +338,7 @@ struct DeltaOperationDescriptor
 	uint span;
 	DeltaEffectHostKind host_kind;
 	bool ordered;
+	bool multi;
 }
 struct DeltaEffectInstanceDescriptor
 {
@@ -554,6 +561,7 @@ struct DeltaProvenanceResume
 	DeltaNodeId handled;
 	DeltaNodeId hole;
 	DeltaClosureBinding* bindings;
+	DeltaClosureBinding* handler_bindings;
 }
 
 struct DeltaProvenanceSubstitution
@@ -1622,6 +1630,37 @@ fn DeltaValueProvenance delta_analyze_handler(
 	}
 	DeltaHandlerDescriptor* handler =
 		&context.program.effects.handlers[node.descriptor];
+	bool stateful = node.name.len != 0;
+	if (node.inputs.len != handler.clauses.len + (stateful ? 3 : 2)
+		|| node.types.len != (stateful ? 1 : 0))
+	{
+		context.failed_closed = true;
+		return delta_unknown_provenance_for_type(
+			context.program, node.static_type
+		);
+	}
+	DeltaClosureBinding* handler_bindings = bindings;
+	if (stateful)
+	{
+		DeltaNodeId initial_state =
+			node.inputs[handler.clauses.len + 2];
+		DeltaValueProvenance initial = delta_analyze_provenance(
+			context, initial_state, bindings, node.types[0]
+		);
+		delta_note_merged_closure_provenance(context, initial);
+		String[1] state_names = { node.name };
+		DeltaNodeId[1] state_sources = { initial_state };
+		handler_bindings = delta_bind_sources(
+			context, bindings, state_names[..], state_sources[..], bindings
+		);
+		if (!handler_bindings)
+		{
+			context.failed_closed = true;
+			return delta_unknown_provenance_for_type(
+				context.program, node.static_type
+			);
+		}
+	}
 	usz argument_count;
 	foreach (&clause : handler.clauses)
 	{
@@ -1672,7 +1711,7 @@ fn DeltaValueProvenance delta_analyze_handler(
 		request_free.suspended_request_path = false;
 		delta_note_merged_closure_provenance(context, request_free);
 		DeltaValueProvenance returned = delta_analyze_handler_return(
-			context, handler, bindings, request_free
+			context, handler, handler_bindings, request_free
 		);
 		delta_merge_provenance(context, &result, returned);
 	}
@@ -1684,7 +1723,7 @@ fn DeltaValueProvenance delta_analyze_handler(
 		{
 			DeltaClosureBinding* clause_bindings = delta_bind_provenances(
 				context,
-				bindings,
+				handler_bindings,
 				clause.parameters,
 				clause.parameter_types,
 				request_arguments[
@@ -1717,6 +1756,7 @@ fn DeltaValueProvenance delta_analyze_handler(
 						.handled = handler.handled,
 						.hole = hole,
 						.bindings = bindings,
+						.handler_bindings = handler_bindings,
 					};
 					context.resume = &resume;
 					DeltaValueProvenance candidate =
@@ -2059,7 +2099,8 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 				node.result_type ? node.result_type : expected_type
 			);
 		case DELTA_RESUME:
-			if (node.inputs.len != 1)
+			if ((node.inputs.len != 1 && node.inputs.len != 2)
+				|| node.types.len != node.inputs.len)
 			{
 				context.failed_closed = true;
 				return delta_unknown_provenance_for_type(
@@ -2071,6 +2112,13 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 				context, node.inputs[0], bindings
 			);
 			delta_note_merged_closure_provenance(context, resumed);
+			if (node.inputs.len == 2)
+			{
+				DeltaValueProvenance next_state = delta_analyze_provenance(
+					context, node.inputs[1], bindings, node.types[1]
+				);
+				delta_note_merged_closure_provenance(context, next_state);
+			}
 			if (resumed.suspended_request_path
 				&& !resumed.has_request_free_path) return resumed;
 			DeltaProvenanceResume* resume = context.resume;
@@ -2104,7 +2152,7 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 				);
 				context.substitution = substitution.parent;
 				return delta_analyze_handler_return(
-					context, resume.handler, resume.bindings, continued
+					context, resume.handler, resume.handler_bindings, continued
 				);
 			}
 			return delta_unknown_provenance_for_type(
@@ -2392,7 +2440,21 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 			case DELTA_SUPERPOSE:
 			case DELTA_COLLAPSE:
 				required |= DELTA_FEATURE_SUPERPOSITION;
+			case DELTA_HANDLER:
+				if (node.name.len || node.types.len)
+				{
+					required |= DELTA_FEATURE_HANDLER_STATE;
+				}
 			default:
+		}
+	}
+	foreach (&descriptor : program.types.descriptors)
+	{
+		if (descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
+			&& descriptor.constructor == TYPE_ID_CELL)
+		{
+			required |= DELTA_FEATURE_AFFINE_CELLS;
+			break;
 		}
 	}
 	if (delta_program_requires_dynamic_effect_closures(program))

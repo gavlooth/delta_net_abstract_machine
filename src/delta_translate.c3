@@ -356,18 +356,32 @@ fn usz delta_resume_occurrences(
  usz count = 0;
  if (node.kind == DELTA_HANDLER)
  {
-  if (node.inputs.len < 2) return 0;
-  usz handled = delta_resume_occurrences(
-   program, node.inputs[0], handler_index, depth + 1
-  );
-  usz returned = delta_resume_occurrences(
-   program, node.inputs[node.inputs.len - 1], handler_index, depth + 1
-  );
-  if (returned > mitos::DELTA_MAX_EVALUATION_STEPS - handled)
+  if (node.descriptor >= program.effects.handlers.len) return 0;
+  mitos::DeltaHandlerDescriptor* handler =
+   &program.effects.handlers[node.descriptor];
+  bool stateful = node.name.len != 0;
+  if (node.inputs.len != handler.clauses.len + (stateful ? 3 : 2))
   {
-   return mitos::DELTA_MAX_EVALUATION_STEPS;
+   return 0;
   }
-  return handled + returned;
+  mitos::DeltaNodeId[3] traversed = {
+   node.inputs[0],
+   node.inputs[handler.clauses.len + 1],
+   stateful ? node.inputs[handler.clauses.len + 2] : mitos::DELTA_NODE_INVALID,
+  };
+  foreach (input : traversed)
+  {
+   if (!input) continue;
+   usz nested = delta_resume_occurrences(
+    program, input, handler_index, depth + 1
+   );
+   if (nested > mitos::DELTA_MAX_EVALUATION_STEPS - count)
+   {
+    return mitos::DELTA_MAX_EVALUATION_STEPS;
+   }
+   count += nested;
+  }
+  return count;
  }
 
  foreach (input : node.inputs)
@@ -509,9 +523,11 @@ fn bool delta_materialize_node(
 		}
 		mitos::DeltaHandlerDescriptor* handler =
 			&program.effects.handlers[source.descriptor];
-		if (source.inputs.len != handler.clauses.len + 2
+		bool stateful = source.name.len != 0;
+		if (source.inputs.len != handler.clauses.len + (stateful ? 3 : 2)
+			|| source.types.len != (stateful ? 1 : 0)
 			|| source.inputs[0] != handler.handled
-			|| source.inputs[source.inputs.len - 1] != handler.return_body)
+			|| source.inputs[handler.clauses.len + 1] != handler.return_body)
 		{
 			diagnostic.init(allocator, "handler node input layout does not match its metadata");
 			return false;

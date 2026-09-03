@@ -36,6 +36,29 @@
       // Additional libraries, sources
       // and overrides of global settings here.
     },
+    "mitos-address": {
+      "type": "executable",
+      "name": "mitos-address",
+      "sanitize": "address",
+    },
+    "mitos-memory": {
+      "type": "executable",
+      "name": "mitos-memory",
+      "sanitize": "memory",
+      "reloc": "PIE",
+      "cc": "clang",
+      // Target sanitization does not propagate to project C sources.
+      // Keep MIR and its bridge instrumented for the MSan gate.
+      "cflags": "-std=gnu11 -D_GNU_SOURCE -include stdarg.h -include alloca.h -Wno-incompatible-function-pointer-types -fsanitize=memory -fno-omit-frame-pointer",
+    },
+    "mitos-thread": {
+      "type": "executable",
+      "name": "mitos-thread",
+      "sanitize": "thread",
+      // Target sanitization does not propagate to project C sources.
+      // Keep MIR and its bridge instrumented for the TSan gate.
+      "cflags": "-std=gnu11 -D_GNU_SOURCE -include stdarg.h -include alloca.h -Wno-incompatible-function-pointer-types -fsanitize=thread -fno-omit-frame-pointer",
+    },
   },
   // Global settings.
   // CPU name, used for optimizations in the LLVM backend.

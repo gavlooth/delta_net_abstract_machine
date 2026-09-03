@@ -65,7 +65,8 @@ typedef enum MitosMirCapability {
 
 typedef enum MitosMirEffectOperationFlag {
     MITOS_MIR_EFFECT_ORDERED = 1u << 0,
-    MITOS_MIR_EFFECT_EXTERNAL = 1u << 1
+    MITOS_MIR_EFFECT_EXTERNAL = 1u << 1,
+    MITOS_MIR_EFFECT_MULTI = 1u << 2
 } MitosMirEffectOperationFlag;
 
 typedef struct MitosMirFunction {

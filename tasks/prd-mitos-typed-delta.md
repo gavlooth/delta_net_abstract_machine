@@ -124,6 +124,7 @@ enum Option of T:
   None
 end
 ```
+Constructor expressions always use parentheses, including nullary constructors such as `None()`. Nullary constructor patterns use the bare name `None`. `Type of T` denotes a first-class runtime type value rather than declaration syntax. `Cell of T` is the opaque affine value type; `Cells of T` is its privileged effect adapter.
 
 ### 4.3 Typed values and methods
 
@@ -521,11 +522,11 @@ effect State of S:
   put(value of S) of Unit
 end
 
-multi effect Choose of T:
-  pick(values of Array of T) of T
+effect Choose of T:
+  multi pick(values of Array of T) of T
 end
 
-greet(name of String) of Unit does Console:
+greet(name of String) of Unit effect Console:
   Console.print(name)
 end
 
@@ -541,11 +542,12 @@ end
 
 - `effect` declares a nominal, optionally parametric effect.
 - Qualified operation calls such as `Console.print(value)` perform the effect; there is no extra `perform` keyword.
-- `does Effect` or `does (EffectA, EffectB)` is an optional method effect-row assertion. Omitted rows are inferred.
+- `effect Effect` or `effect (EffectA, EffectB)` is an optional method effect-row assertion. Omitted rows are inferred.
 - `handle expression:` installs the nearest lexical handler.
-- `resume(value)` resumes the captured continuation.
+- `resume(value)` resumes the captured continuation without state.
+- `resumeWithState(value, next_state)` resumes and commits the explicit next state.
 - Returning from an operation clause without `resume` aborts that continuation and erases its graph.
-- Resumptions are one-shot by default. `multi effect` explicitly permits multiple resumptions.
+- Resumptions are one-shot by default. Only operations marked `multi operation` permit multiple resumptions; multiplicity belongs to operations, not whole effects.
 
 ### 9.2 Effect runtime model
 
@@ -564,10 +566,9 @@ External effects such as console or filesystem operations terminate at registere
 **Description:** As a Mitos programmer, I want terse algebraic-effect syntax that follows the same word-oriented grammar as types and matching.
 
 **Acceptance Criteria:**
-- [ ] Add `effect`, `multi`, `does`, `handle`, `resume`, and `return` effect-context tokens.
-- [ ] Parse nominal/parametric effect declarations and typed operations.
-- [ ] Parse optional single/grouped `does` rows on methods and lambdas.
-- [ ] Parse handler operation clauses and one return clause.
+- [ ] Add `effect`, `multi`, `handle`, `resume`, `resumeWithState`, and `return` effect-context tokens.
+- [ ] Parse nominal/parametric effect declarations and typed operations, including operation-level `multi` markers.
+- [ ] Parse optional single/grouped `effect` rows on methods and lambdas.
 - [ ] Reject duplicate operation names, duplicate clauses, and `resume` outside a handler clause.
 
 ### US-023: Build the effect registry and inferred rows
@@ -577,7 +578,7 @@ External effects such as console or filesystem operations terminate at registere
 - [ ] Add stable `EffectId` and `OperationId` descriptors to DeltaProgram.
 - [ ] Resolve nominal/parametric effects through the TypeId registry.
 - [ ] Infer transitive method effect rows to a fixpoint.
-- [ ] Treat explicit `does` rows as runtime/compiler assertions.
+- [ ] Treat explicit `effect` rows as runtime/compiler assertions.
 - [ ] Diagnose unhandled declared effects and recursive inference overflow.
 
 ### US-024: Add effect and handler Delta agents
@@ -604,7 +605,7 @@ External effects such as console or filesystem operations terminate at registere
 **Description:** As a search/choice handler author, I want explicit multi-shot continuation sharing without native stack copying.
 
 **Acceptance Criteria:**
-- [ ] Only operations declared under `multi effect` permit multiple resumes.
+- [ ] Only operations marked `multi operation` permit multiple resumes.
 - [ ] Multiple resumes create a paired replicator structure over the continuation root.
 - [ ] Same-origin continuation paths correlate; independent origins commute through Delta level/delta rules.
 - [ ] Discarded branches receive erasers.
@@ -805,37 +806,37 @@ end
 **Description:** As a Mitos programmer, I want ordinary logical state without ambient mutation so state remains visible in effect rows and deterministic across handlers.
 
 **Acceptance Criteria:**
-- [ ] Provide a standard `State of S` handler example implementing `get` and `put` by threading immutable handler state.
-- [ ] Return both the computation result and final state through an immutable nominal value.
-- [ ] Nested state handlers obey nearest lexical handler selection.
-- [ ] A one-shot operation clause that aborts discards the continuation's uncommitted state.
-- [ ] Multi-shot resumption starts each resumed path from an explicit state snapshot and preserves source resume order.
-- [ ] Generic Delta, MIR where supported, REPL, and AOT-run agree on result and final state.
+- [x] Provide a standard `State of S` handler example implementing `get` and `put` by threading immutable handler state.
+- [x] Return both the computation result and final state through an immutable nominal value.
+- [x] Nested state handlers obey nearest lexical handler selection.
+- [x] A one-shot operation clause that aborts discards the continuation's uncommitted state.
+- [x] Multi-shot resumption starts each resumed path from an explicit state snapshot and preserves source resume order.
+- [x] Generic Delta, MIR where supported, REPL, and AOT-run agree on result and final state.
 
 ### US-039: Add an opaque affine Cell adapter
 
 **Description:** As a library or host-adapter author, I want bounded in-place updates for buffers, FFI, and performance-sensitive local algorithms without introducing general shared mutation.
 
 **Acceptance Criteria:**
-- [ ] Define opaque `Cell of T` identity separately from immutable `Box of T` semantics.
-- [ ] Back every cell with a runtime-local generation-bearing handle and `COPY_AFFINE`; persist only its static type/layout/helper requirements.
-- [ ] Implement effect-mediated `create`, `read`, `write`, and consuming `freeze` operations with checked type, runtime, generation, bounds, and lifecycle validation.
-- [ ] Reject stale, frozen, cross-runtime, cross-program, or double-released cells before access.
-- [ ] Erasers, handler exit, abort, cancellation, and partial construction release cell storage exactly once.
-- [ ] Reject implicit replication through constructors, superposition, parallel capture, or multi-shot continuation capture unless an explicit snapshot/freeze/synchronized-sharing policy applies.
-- [ ] Generic Delta and every advertised backend agree on successful results and deterministic rejection diagnostics.
+- [x] Define opaque `Cell of T` identity separately from immutable `Box of T` semantics.
+- [x] Back every cell with a runtime-local generation-bearing handle and `COPY_AFFINE`; persist only its static type/layout/helper requirements.
+- [x] Implement effect-mediated `create`, `read`, `write`, and consuming `freeze` operations with checked type, runtime, generation, bounds, and lifecycle validation.
+- [x] Reject stale, frozen, cross-runtime, cross-program, or double-released cells before access.
+- [x] Erasers, handler exit, abort, cancellation, and partial construction release cell storage exactly once.
+- [x] Reject implicit replication through constructors, superposition, parallel capture, or multi-shot continuation capture unless an explicit snapshot/freeze/synchronized-sharing policy applies.
+- [x] Generic Delta and every advertised backend agree on successful results and deterministic rejection diagnostics.
 
 ### US-040: Prove branch and concurrency policy before sugar
 
 **Description:** As a language designer, I want mutation behavior under replication to be explicit before considering convenient surface syntax.
 
 **Acceptance Criteria:**
-- [ ] Demonstrate branch-local `State` behavior under superposition and multi-shot effects.
-- [ ] Demonstrate that two distinct state handlers do not alias.
-- [ ] Demonstrate deterministic rejection of an affine cell shared across simultaneous parallel roots.
-- [ ] Keep synchronized `SharedCell`/`AtomicCell`, transaction, lock, and scheduler policy as separate libraries or host effects.
-- [ ] Do not add `var`, reassignment with `=`, mutable fields, or mutation operators in this phase.
-- [ ] Any future mutation sugar must lower to the effect API and must not change the meaning of `:=`.
+- [x] Demonstrate branch-local `State` behavior under superposition and multi-shot effects.
+- [x] Demonstrate that two distinct state handlers do not alias.
+- [x] Demonstrate deterministic rejection of an affine cell shared across simultaneous parallel roots.
+- [x] Keep synchronized `SharedCell`/`AtomicCell`, transaction, lock, and scheduler policy as separate libraries or host effects.
+- [x] Do not add `var`, reassignment with `=`, mutable fields, or mutation operators in this phase.
+- [x] Any future mutation sugar must lower to the effect API and must not change the meaning of `:=`.
 
 ### 11.2 Phase-four non-goals
 

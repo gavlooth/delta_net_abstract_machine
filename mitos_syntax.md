@@ -6,7 +6,7 @@ There is no legacy Core execution path. Surface syntax is parsed only to establi
 
 ## Types
 
-Built-in nominal types are `Any`, `Never`, `Type`, `I64`, `Bool`, `Unit`, `String`, `Function`, `Array`, and `Superposition`. Type application uses `of`, never brackets, `::`, unions, or nullable suffixes:
+Built-in nominal types are `Any`, `Never`, `Type`, `I64`, `Bool`, `Unit`, `String`, `Function`, `Array`, `Superposition`, and `Cell`. Type application uses `of`, never brackets, `::`, unions, or nullable suffixes:
 
 ```mitos
 abstract Number
@@ -25,6 +25,7 @@ end
 
 `abstract Name` declares an abstract nominal type. `type Name` declares a concrete type; it may open a field block. `is Parent` declares the nominal parent. A generic declaration uses `of T` or `of (T, U)`, and an applied type is written `Option of I64`.
 The built-in `Superposition` type constructor has reserved `TypeId` 10. Its public applied form is `Superposition of T`, produced by `superpose`; source declarations cannot redefine the built-in.
+The built-in `Cell` type constructor has reserved `TypeId` 11. `Cell of T` is the value type and is opaque: source cannot redeclare or construct it directly. `Cells of T` is its privileged effect adapter, and only that adapter can create a live value.
 
 A value annotation is also introduced by `of`:
 
@@ -40,7 +41,7 @@ A single uppercase identifier in a method signature is an implicit method type v
 
 Functions with the same name and arity form one generic function. Each declaration is a method. At a call boundary, argument values reach weak-head normal form, their concrete `TypeId` tuple is formed, and the unique most-specific applicable method is selected.
 
-An optional finite effect declaration appears at the end of a method header, after the optional `of Result` annotation and before `:`. Write `does Effect` for one effect or `does (A, B)` for a nonempty row of effects. Thus the supported header shapes include `name(parameters) does Effect:`, `name(parameters) of Result does Effect:`, and `name(parameters) of Result does (A, B):`. Each row entry is an effect type expression, so a parameterized effect uses the normal `Effect of T` type-application syntax. The source grammar has no notation for an open row tail.
+An optional finite effect declaration appears at the end of a method header, after the optional `of Result` annotation and before `:`. Write `effect Effect` for one effect or `effect (A, B)` for a nonempty row of effects. Thus the supported header shapes include `name(parameters) effect Effect:`, `name(parameters) of Result effect Effect:`, and `name(parameters) of Result effect (A, B):`. Each row entry is an effect type expression, so a parameterized effect uses the normal `Effect of T` type-application syntax. The source grammar has no notation for an open row tail.
 
 ```mitos
 select(value of I64) of I64:
@@ -60,7 +61,7 @@ A missing method reports `MethodError` with the concrete tuple. Incomparable max
 
 ## Type values and reflection
 
-Reflection is deliberately minimal. A nominal type name used as an expression produces a first-class type value. `typeOf(value)` evaluates `value` and produces the runtime type of the resulting concrete value. The value has the interned nominal identity `Type of T` and is formatted with the same canonical `of` syntax:
+Reflection is deliberately minimal. A nominal type name used as an expression produces a first-class runtime type value; `Type of T` is that value's runtime representation, not declaration syntax. `typeOf(value)` evaluates `value` and produces the runtime type of the resulting concrete value. The value has the interned nominal identity `Type of T` and is formatted with the same canonical `of` syntax:
 
 ```mitos
 main():
@@ -81,7 +82,7 @@ enum Option:
 end
 ```
 
-Every call uses parentheses, including nullary constructor calls such as `None()`. A bare nullary constructor is also a value.
+Every constructor expression uses parentheses, including nullary constructor calls such as `None()`. Nullary constructor patterns omit parentheses and use the bare name, such as `None`.
 
 ## Blocks, bindings, and results
 
@@ -116,7 +117,7 @@ Operators of the same precedence associate left. Arithmetic requires `I64`; comp
 
 A lambda starts with `do`, has a parenthesized parameter list, and captures its lexical scope:
 
-A lambda places the same optional finite declaration after its optional result annotation and before `:`: `do(parameters) does Effect:`, `do(parameters) of Result does Effect:`, or `do(parameters) of Result does (A, B):`. Parenthesized rows must be nonempty; no open-tail form is accepted.
+A lambda places the same optional finite declaration after its optional result annotation and before `:`: `do(parameters) effect Effect:`, `do(parameters) of Result effect Effect:`, or `do(parameters) of Result effect (A, B):`. Parenthesized rows must be nonempty; no open-tail form is accepted.
 
 ```mitos
 twice := do(f, value):
@@ -177,7 +178,7 @@ Every root sees the scope outside the parallel block, never another root. Phase 
 
 ## Effects
 
-Effect declarations and effect rows are part of the typed source and owned `DeltaProgram` schema. An operation is one-shot unless its declaration starts with `multi effect`. A handler clause may call `resume(value)`; a one-shot clause may instead return directly, which aborts the captured continuation and erases its unreachable Delta graph.
+Effect declarations and effect rows are part of the typed source and owned `DeltaProgram` schema. An operation is one-shot unless its declaration starts with `multi operation`; multiplicity belongs to each operation, not the whole effect. A handler clause may call `resume(value)`; a one-shot clause may instead return directly, which aborts the captured continuation and erases its unreachable Delta graph.
 
 ```mitos
 effect Abort:
@@ -195,6 +196,29 @@ end
 The result is deterministically `42`; the pending `+ 1` continuation is erased. Multi-shot handlers may resume the same continuation more than once. Effect requests preserve source occurrence order across parallel roots. Operations declared on `Console` or `IO` are external host effects: execution requires a compatible versioned host helper explicitly enrolled for the operation, and absence or signature mismatch is a deterministic diagnostic rather than an interpreter fallback. A ready-only helper returns `HOST_READY` (or `HOST_FAIL`) without retaining execution; its program requires `HOST`, keeps `SUSPENSION` optional, and remains MIR-eligible. The standard `jit` path explicitly enrolls the ready-only `Console.print` helper. If a helper may return `HOST_SUSPEND` and resume later, its manifest must require `SUSPENSION`; direct `jit` then rejects before MIR emission and `aot-run` chooses generic Delta.
 
 The representative programs are [`examples/effects_abort.mitos`](examples/effects_abort.mitos) for one-shot abort/eraser cleanup, [`examples/effects.mitos`](examples/effects.mitos) for multi-shot resumption, and [`examples/effects_parallel.mitos`](examples/effects_parallel.mitos) for parallel effects with source-ordered joins.
+
+### Immutable State handlers
+
+`handle COMPUTATION with state := INITIAL:` creates a lexical immutable state snapshot. The state name is visible in operation and return clauses. Stateful clause resumption uses `resumeWithState(value, next_state)`, which commits that explicit next state; stateless resumption remains `resume(value)`. Each multi-shot resumption starts from its own explicit snapshot in source order. A clause that does not resume aborts the continuation without committing a new state. Nested handlers select the nearest lexical handler.
+
+[`examples/state.mitos`](examples/state.mitos) implements `State.get` and `State.put` and returns the computation result plus final state in an immutable nominal `StateResult`. Stateful handler images require `HANDLER_STATE`: `run`, the REPL, and `aot-run` execute them through generic Delta; direct `jit` rejects the unsupported capability before MIR emission.
+
+### Affine Cells
+
+The standard adapter recognizes this exact ordered effect surface:
+
+```mitos
+effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+```
+
+A live cell owns one runtime-local, authenticated, generation-bearing `COPY_AFFINE` storage lease. `read` and `write` validate the element type, runtime, program, generation, bounds, and lifecycle. `freeze` consumes the affine lease and returns the immutable payload. Frozen, stale, released, foreign-runtime, and foreign-program capabilities fail before access.
+
+Live cells cannot be placed in copied constructors or arrays, superposed, collapsed, captured by a multi-shot continuation, shared by simultaneous parallel roots, exposed through external host ABI 2.0, serialized, reified as a practical value, or returned from the runtime. Independently created branch-local cells may be frozen before a branch returns. There is no `var`, reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator; `:=` remains an immutable definition.
 
 ## REPL persistence
 

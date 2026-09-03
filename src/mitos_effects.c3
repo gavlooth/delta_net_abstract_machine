@@ -200,6 +200,7 @@ struct EffectOperationDescriptor
 	TypePattern result_type;
 	EffectHostPolicy host_policy;
 	bool ordered;
+	bool multi;
 }
 
 struct EffectDescriptor
@@ -211,6 +212,105 @@ struct EffectDescriptor
 	String[] parameters;
 	EffectOperationDescriptor[] operations;
 	MitosSpan span;
+}
+
+fn bool standard_cells_pattern_variable(
+	TypePattern* pattern,
+	String variable
+) @private
+{
+	return pattern.kind == TYPE_PATTERN_VARIABLE
+		&& pattern.variable == variable && !pattern.constructor
+		&& !pattern.arguments.len;
+}
+
+fn bool standard_cells_pattern_cell(
+	TypePattern* pattern,
+	String variable
+) @private
+{
+	return pattern.kind == TYPE_PATTERN_APPLICATION
+		&& !pattern.variable.len && pattern.constructor == TYPE_ID_CELL
+		&& pattern.arguments.len == 1
+		&& standard_cells_pattern_variable(&pattern.arguments[0], variable);
+}
+
+fn bool standard_cells_pattern_exact(
+	TypePattern* pattern,
+	TypeId type_id
+) @private
+{
+	return pattern.kind == TYPE_PATTERN_EXACT
+		&& !pattern.variable.len && pattern.constructor == type_id
+		&& !pattern.arguments.len;
+}
+
+fn bool standard_cells_operation(
+	EffectOperationDescriptor* operation,
+	usz ordinal,
+	String parameter
+) @private
+{
+	if (!operation || operation.parameter_types.len != operation.parameter_patterns.len
+		|| operation.host_policy != EFFECT_HOST_ORDERED || !operation.ordered)
+	{
+		return false;
+	}
+	switch (ordinal)
+	{
+		case 0:
+			return operation.name == "create"
+				&& operation.parameter_types.len == 1
+				&& standard_cells_pattern_variable(
+					&operation.parameter_types[0], parameter
+				)
+				&& standard_cells_pattern_cell(&operation.result_type, parameter);
+		case 1:
+			return operation.name == "read"
+				&& operation.parameter_types.len == 1
+				&& standard_cells_pattern_cell(
+					&operation.parameter_types[0], parameter
+				)
+				&& standard_cells_pattern_variable(&operation.result_type, parameter);
+		case 2:
+			return operation.name == "write"
+				&& operation.parameter_types.len == 2
+				&& standard_cells_pattern_cell(
+					&operation.parameter_types[0], parameter
+				)
+				&& standard_cells_pattern_variable(
+					&operation.parameter_types[1], parameter
+				)
+				&& standard_cells_pattern_exact(&operation.result_type, TYPE_ID_UNIT);
+		case 3:
+			return operation.name == "freeze"
+				&& operation.parameter_types.len == 1
+				&& standard_cells_pattern_cell(
+					&operation.parameter_types[0], parameter
+				)
+				&& standard_cells_pattern_variable(&operation.result_type, parameter);
+		default: return false;
+	}
+}
+
+fn bool standard_cells_effect(EffectDescriptor* descriptor) @private
+{
+	if (!descriptor || descriptor.name != "Cells"
+		|| descriptor.parameters.len != 1 || descriptor.operations.len != 4)
+	{
+		return false;
+	}
+	foreach (operation : descriptor.operations)
+	{
+		if (operation.multi) return false;
+	}
+	foreach (ordinal, &operation : descriptor.operations)
+	{
+		if (!standard_cells_operation(
+			operation, (usz)ordinal, descriptor.parameters[0]
+		)) return false;
+	}
+	return true;
 }
 
 struct EffectInstance
@@ -896,7 +996,7 @@ fn EffectRegistryBuildResult build_effect_registry(
 			.key = clone_symbol_key(&declaration.key, allocator),
 			.id = (EffectId)((usz)result.registry.effects.len() + 1),
 			.name = declaration.name.copy(allocator),
-			.multi = declaration.multi,
+			.multi = false,
 			.span = declaration.span,
 		};
 		descriptor.parameters = alloc::new_array(allocator, String, declaration.parameters.len);
@@ -928,9 +1028,11 @@ fn EffectRegistryBuildResult build_effect_registry(
 				);
 				continue;
 			}
-			EffectHostPolicy host_policy = declaration.name == "Console" || declaration.name == "IO"
-				? EFFECT_HOST_EXTERNAL
-				: declaration.name == "State" ? EFFECT_HOST_ORDERED : EFFECT_HOST_PURE;
+			EffectHostPolicy host_policy =
+				declaration.name == "Console" || declaration.name == "IO"
+					? EFFECT_HOST_EXTERNAL
+					: declaration.name == "State" || declaration.name == "Cells"
+						? EFFECT_HOST_ORDERED : EFFECT_HOST_PURE;
 			EffectOperationDescriptor registered = {
 				.key = clone_symbol_key(&operation.key, allocator),
 				.id = result.registry.next_operation_id++,
@@ -938,6 +1040,7 @@ fn EffectRegistryBuildResult build_effect_registry(
 				.name = operation.name.copy(allocator),
 				.host_policy = host_policy,
 				.ordered = host_policy != EFFECT_HOST_PURE,
+				.multi = operation.multi,
 			};
 			alloc::free(allocator, parent_signature);
 			registered.parameter_patterns = alloc::new_array(allocator, String, operation.parameters.len);
@@ -1840,19 +1943,53 @@ fn bool effect_resolve_pattern_value(
 				constructor, field_index, result, result_scope, work, depth + 1
 			);
 		case SURFACE_RESUME:
+			if (producer.data.resume.next_state)
+			{
+				SurfaceExpr* ignored = null;
+				EffectLexicalScope* ignored_scope = null;
+				(void)effect_resolve_pattern_value(
+					calls, producer.data.resume.next_state, scope, constructor,
+					field_index, &ignored, &ignored_scope, work, depth + 1
+				);
+			}
 			return effect_resolve_pattern_value(
 				calls, producer.data.resume.value, scope, constructor, field_index,
 				result, result_scope, work, depth + 1
 			);
 		case SURFACE_HANDLER:
+			HandlerExpr* handler = &producer.data.handler;
+			if (handler.initial_state)
+			{
+				SurfaceExpr* ignored = null;
+				EffectLexicalScope* ignored_scope = null;
+				(void)effect_resolve_pattern_value(
+					calls, handler.initial_state, scope, constructor, field_index,
+					&ignored, &ignored_scope, work, depth + 1
+				);
+			}
+			EffectLexicalScope* handler_scope = scope;
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_value_scope = {
+				.parent = scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = scope,
+				.calls = calls,
+			};
+			if (handler.state_name.len)
+			{
+				handler_scope = effect_work_scope(work, &state_value_scope);
+				if (!handler_scope) return false;
+			}
 			SurfaceExpr* resolved = null;
 			EffectLexicalScope* resolved_scope = null;
 			bool found = false;
-			foreach (&clause : producer.data.handler.clauses)
+			foreach (&clause : handler.clauses)
 			{
 				if (!effect_charge(work)) return false;
 				EffectLexicalScope clause_value = {
-					.parent = scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 					.calls = calls,
 				};
@@ -1874,10 +2011,10 @@ fn bool effect_resolve_pattern_value(
 				resolved_scope = candidate_scope;
 				found = true;
 			}
-			String[1] return_name = { producer.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { producer.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_value_scope = {
-				.parent = scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = scope,
@@ -1890,7 +2027,7 @@ fn bool effect_resolve_pattern_value(
 			SurfaceExpr* candidate = null;
 			EffectLexicalScope* candidate_scope = null;
 			if (!effect_resolve_pattern_value(
-				calls, producer.data.handler.return_clause.body, return_scope,
+				calls, handler.return_clause.body, return_scope,
 				constructor, field_index, &candidate, &candidate_scope,
 				work, depth + 1
 			)) return false;
@@ -2167,14 +2304,33 @@ fn bool effect_producer_contains_closure(
 				work, depth + 1
 			);
 		case SURFACE_RESUME:
-			return effect_producer_contains_closure(
+			bool contains = effect_producer_contains_closure(
 				calls, producer.data.resume.value, scope, work, depth + 1
 			);
+			if (producer.data.resume.next_state && effect_producer_contains_closure(
+				calls, producer.data.resume.next_state, scope, work, depth + 1
+			)) contains = true;
+			return contains;
 		case SURFACE_HANDLER:
-			foreach (&clause : producer.data.handler.clauses)
+			HandlerExpr* handler = &producer.data.handler;
+			if (handler.initial_state && effect_producer_contains_closure(
+				calls, handler.initial_state, scope, work, depth + 1
+			)) return true;
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_scope = {
+				.parent = scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = scope,
+				.calls = calls,
+			};
+			EffectLexicalScope* handler_scope =
+				handler.state_name.len ? &state_scope : scope;
+			foreach (&clause : handler.clauses)
 			{
 				EffectLexicalScope clause_scope = {
-					.parent = scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 					.calls = calls,
 				};
@@ -2182,17 +2338,17 @@ fn bool effect_producer_contains_closure(
 					calls, clause.body, &clause_scope, work, depth + 1
 				)) return true;
 			}
-			String[1] return_name = { producer.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { producer.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_scope = {
-				.parent = scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = scope,
 				.calls = calls,
 			};
 			return effect_producer_contains_closure(
-				calls, producer.data.handler.return_clause.body, &return_scope,
+				calls, handler.return_clause.body, &return_scope,
 				work, depth + 1
 			);
 		default:
@@ -2450,16 +2606,37 @@ fn void collect_reachable_callable_arguments(
 				work, found, depth + 1
 			);
 		case SURFACE_HANDLER:
+			HandlerExpr* handler = &expression.data.handler;
 			collect_reachable_callable_arguments(
-				registry, calls, expression.data.handler.handled, scope,
+				registry, calls, handler.handled, scope,
 				target_function, target_effect, target_operation, parameter_index,
 				row, current_rows, current_tails, tail, diagnostics, allocator,
 				work, found, depth + 1
 			);
-			foreach (&clause : expression.data.handler.clauses)
+			if (handler.initial_state)
+			{
+				collect_reachable_callable_arguments(
+					registry, calls, handler.initial_state, scope,
+					target_function, target_effect, target_operation, parameter_index,
+					row, current_rows, current_tails, tail, diagnostics, allocator,
+					work, found, depth + 1
+				);
+			}
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_scope = {
+				.parent = scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = scope,
+				.calls = calls,
+			};
+			EffectLexicalScope* handler_scope =
+				handler.state_name.len ? &state_scope : scope;
+			foreach (&clause : handler.clauses)
 			{
 				EffectLexicalScope clause_scope = {
-					.parent = scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 					.handler_effect_name = clause.effect_name,
 					.handler_operation_name = clause.operation_name,
@@ -2471,17 +2648,17 @@ fn void collect_reachable_callable_arguments(
 					current_tails, tail, diagnostics, allocator, work, found, depth + 1
 				);
 			}
-			String[1] return_name = { expression.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { expression.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_scope = {
-				.parent = scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = scope,
 				.calls = calls,
 			};
 			collect_reachable_callable_arguments(
-				registry, calls, expression.data.handler.return_clause.body,
+				registry, calls, handler.return_clause.body,
 				&return_scope, target_function, target_effect, target_operation,
 				parameter_index, row, current_rows, current_tails, tail, diagnostics,
 				allocator, work, found, depth + 1
@@ -2492,6 +2669,15 @@ fn void collect_reachable_callable_arguments(
 				target_effect, target_operation, parameter_index, row, current_rows,
 				current_tails, tail, diagnostics, allocator, work, found, depth + 1
 			);
+			if (expression.data.resume.next_state)
+			{
+				collect_reachable_callable_arguments(
+					registry, calls, expression.data.resume.next_state, scope,
+					target_function, target_effect, target_operation, parameter_index,
+					row, current_rows, current_tails, tail, diagnostics, allocator,
+					work, found, depth + 1
+				);
+			}
 		default:
 	}
 }
@@ -2726,11 +2912,39 @@ fn void collect_callable_producer_effects(
 				current_rows, current_tails, tail, diagnostics, allocator,
 				work, depth + 1
 			);
+			if (producer.data.resume.next_state)
+			{
+				collect_callable_producer_effects(
+					registry, calls, producer.data.resume.next_state, producer_scope,
+					row, current_rows, current_tails, tail, diagnostics, allocator,
+					work, depth + 1
+				);
+			}
 		case SURFACE_HANDLER:
-			foreach (&clause : producer.data.handler.clauses)
+			HandlerExpr* handler = &producer.data.handler;
+			if (handler.initial_state)
+			{
+				collect_callable_producer_effects(
+					registry, calls, handler.initial_state, producer_scope, row,
+					current_rows, current_tails, tail, diagnostics, allocator,
+					work, depth + 1
+				);
+			}
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_scope = {
+				.parent = producer_scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = producer_scope,
+				.calls = calls,
+			};
+			EffectLexicalScope* handler_scope =
+				handler.state_name.len ? &state_scope : producer_scope;
+			foreach (&clause : handler.clauses)
 			{
 				EffectLexicalScope clause_scope = {
-					.parent = producer_scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 					.handler_effect_name = clause.effect_name,
 					.handler_operation_name = clause.operation_name,
@@ -2741,16 +2955,16 @@ fn void collect_callable_producer_effects(
 					current_tails, tail, diagnostics, allocator, work, depth + 1
 				);
 			}
-			String[1] return_name = { producer.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { producer.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_scope = {
-				.parent = producer_scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = producer_scope,
 			};
 			collect_callable_producer_effects(
-				registry, calls, producer.data.handler.return_clause.body,
+				registry, calls, handler.return_clause.body,
 				&return_scope, row, current_rows, current_tails, tail, diagnostics,
 				allocator, work, depth + 1
 			);
@@ -3081,15 +3295,34 @@ fn void collect_expression_effects(
 				current_tails, tail, diagnostics, allocator, work, depth + 1
 			);
 		case SURFACE_HANDLER:
+			HandlerExpr* handler = &expression.data.handler;
 			List{EffectId} handled;
 			handled.init(allocator);
 			SymbolKey* handled_tail = null;
 			collect_expression_effects(
-				registry, calls, expression.data.handler.handled, scope, &handled,
+				registry, calls, handler.handled, scope, &handled,
 				current_rows, current_tails, &handled_tail, diagnostics, allocator,
 				work, depth + 1
 			);
-			foreach (&clause : expression.data.handler.clauses)
+			if (handler.initial_state)
+			{
+				collect_expression_effects(
+					registry, calls, handler.initial_state, scope, row, current_rows,
+					current_tails, tail, diagnostics, allocator, work, depth + 1
+				);
+			}
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_scope = {
+				.parent = scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = scope,
+				.calls = calls,
+			};
+			EffectLexicalScope* handler_scope =
+				handler.state_name.len ? &state_scope : scope;
+			foreach (&clause : handler.clauses)
 			{
 				EffectId clause_effect = find_effect(registry, clause.effect_name);
 				EffectOperationDescriptor* clause_operation = find_effect_operation(
@@ -3111,7 +3344,7 @@ fn void collect_expression_effects(
 					);
 				}
 				EffectLexicalScope clause_scope = {
-					.parent = scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 					.handler_effect_name = clause.effect_name,
 					.handler_operation_name = clause.operation_name,
@@ -3168,16 +3401,16 @@ fn void collect_expression_effects(
 			foreach (candidate : handled) (void)inferred_row_add(row, candidate, work);
 			handled.free();
 			inferred_row_tail(tail, handled_tail, diagnostics, allocator, expression.span);
-			String[1] return_name = { expression.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { expression.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_scope = {
-				.parent = scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = scope,
 			};
 			collect_expression_effects(
-				registry, calls, expression.data.handler.return_clause.body,
+				registry, calls, handler.return_clause.body,
 				&return_scope, row, current_rows, current_tails, tail, diagnostics,
 				allocator, work, depth + 1
 			);
@@ -3186,6 +3419,14 @@ fn void collect_expression_effects(
 				registry, calls, expression.data.resume.value, scope, row, current_rows,
 				current_tails, tail, diagnostics, allocator, work, depth + 1
 			);
+			if (expression.data.resume.next_state)
+			{
+				collect_expression_effects(
+					registry, calls, expression.data.resume.next_state, scope, row,
+					current_rows, current_tails, tail, diagnostics, allocator, work,
+					depth + 1
+				);
+			}
 		default:
 	}
 }
@@ -3195,7 +3436,9 @@ fn usz count_resumes(SurfaceExpr* expression, usz depth = 0) @private
 	if (!expression || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return 0;
 	switch (expression.kind)
 	{
-		case SURFACE_RESUME: return 1 + count_resumes(expression.data.resume.value, depth + 1);
+		case SURFACE_RESUME:
+			return 1 + count_resumes(expression.data.resume.value, depth + 1)
+				+ count_resumes(expression.data.resume.next_state, depth + 1);
 		case SURFACE_LAMBDA: return count_resumes(expression.data.lambda.body, depth + 1);
 		case SURFACE_APPLICATION:
 			usz count = count_resumes(expression.data.application.callee, depth + 1);
@@ -3224,6 +3467,7 @@ fn usz count_resumes(SurfaceExpr* expression, usz depth = 0) @private
 			return count;
 		case SURFACE_HANDLER:
 			return count_resumes(expression.data.handler.handled, depth + 1)
+				+ count_resumes(expression.data.handler.initial_state, depth + 1)
 				+ count_resumes(expression.data.handler.return_clause.body, depth + 1);
 		default: return 0;
 	}
@@ -3265,18 +3509,39 @@ fn void validate_handler_multiplicity(
 			validate_handler_multiplicity(registry, expression.data.parallel.result, diagnostics, allocator, depth + 1);
 		case SURFACE_HANDLER:
 			validate_handler_multiplicity(registry, expression.data.handler.handled, diagnostics, allocator, depth + 1);
+			if (expression.data.handler.initial_state)
+			{
+				validate_handler_multiplicity(
+					registry, expression.data.handler.initial_state,
+					diagnostics, allocator, depth + 1
+				);
+			}
 			foreach (&clause : expression.data.handler.clauses)
 			{
-				EffectDescriptor* descriptor = effect_descriptor(registry, find_effect(registry, clause.effect_name));
-				if (descriptor && !descriptor.multi && count_resumes(clause.body) > 1)
+				EffectId clause_effect = find_effect(registry, clause.effect_name);
+				EffectOperationDescriptor* operation = find_effect_operation(
+					registry, clause_effect, clause.operation_name
+				);
+				if (operation && !operation.multi && count_resumes(clause.body) > 1)
 				{
-					effects_add_diagnostic(diagnostics, allocator, "one-shot effect continuation is resumed more than once", clause.span);
+					effects_add_diagnostic(
+						diagnostics, allocator,
+						"one-shot effect continuation is resumed more than once",
+						clause.span
+					);
 				}
 				validate_handler_multiplicity(registry, clause.body, diagnostics, allocator, depth + 1);
 			}
 			validate_handler_multiplicity(registry, expression.data.handler.return_clause.body, diagnostics, allocator, depth + 1);
 		case SURFACE_RESUME:
 			validate_handler_multiplicity(registry, expression.data.resume.value, diagnostics, allocator, depth + 1);
+			if (expression.data.resume.next_state)
+			{
+				validate_handler_multiplicity(
+					registry, expression.data.resume.next_state,
+					diagnostics, allocator, depth + 1
+				);
+			}
 		default:
 	}
 }
@@ -3464,11 +3729,37 @@ fn void collect_callable_producer_edges(
 				calls, producer.data.resume.value, producer_scope,
 				caller, callers, work, depth + 1
 			);
+			if (producer.data.resume.next_state)
+			{
+				collect_callable_producer_edges(
+					calls, producer.data.resume.next_state, producer_scope,
+					caller, callers, work, depth + 1
+				);
+			}
 		case SURFACE_HANDLER:
-			foreach (&clause : producer.data.handler.clauses)
+			HandlerExpr* handler = &producer.data.handler;
+			if (handler.initial_state)
+			{
+				collect_callable_producer_edges(
+					calls, handler.initial_state, producer_scope,
+					caller, callers, work, depth + 1
+				);
+			}
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_scope = {
+				.parent = producer_scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = producer_scope,
+				.calls = calls,
+			};
+			EffectLexicalScope* handler_scope =
+				handler.state_name.len ? &state_scope : producer_scope;
+			foreach (&clause : handler.clauses)
 			{
 				EffectLexicalScope clause_scope = {
-					.parent = producer_scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 					.calls = calls,
 				};
@@ -3477,16 +3768,16 @@ fn void collect_callable_producer_edges(
 					caller, callers, work, depth + 1
 				);
 			}
-			String[1] return_name = { producer.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { producer.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_scope = {
-				.parent = producer_scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = producer_scope,
 			};
 			collect_callable_producer_edges(
-				calls, producer.data.handler.return_clause.body, &return_scope,
+				calls, handler.return_clause.body, &return_scope,
 				caller, callers, work, depth + 1
 			);
 		default:
@@ -3702,30 +3993,47 @@ fn void collect_effect_call_edges(
 				calls, parallel.result, &parallel_scope, caller, callers, work, depth + 1
 			);
 		case SURFACE_HANDLER:
+			HandlerExpr* handler = &expression.data.handler;
 			collect_effect_call_edges(
-				calls, expression.data.handler.handled, scope,
-				caller, callers, work, depth + 1
+				calls, handler.handled, scope, caller, callers, work, depth + 1
 			);
-			foreach (&clause : expression.data.handler.clauses)
+			if (handler.initial_state)
+			{
+				collect_effect_call_edges(
+					calls, handler.initial_state, scope,
+					caller, callers, work, depth + 1
+				);
+			}
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_scope = {
+				.parent = scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = scope,
+			};
+			EffectLexicalScope* handler_scope =
+				handler.state_name.len ? &state_scope : scope;
+			foreach (&clause : handler.clauses)
 			{
 				EffectLexicalScope clause_scope = {
-					.parent = scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 				};
 				collect_effect_call_edges(
 					calls, clause.body, &clause_scope, caller, callers, work, depth + 1
 				);
 			}
-			String[1] return_name = { expression.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { expression.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_scope = {
-				.parent = scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = scope,
 			};
 			collect_effect_call_edges(
-				calls, expression.data.handler.return_clause.body, &return_scope,
+				calls, handler.return_clause.body, &return_scope,
 				caller, callers, work, depth + 1
 			);
 		case SURFACE_RESUME:
@@ -3733,6 +4041,13 @@ fn void collect_effect_call_edges(
 				calls, expression.data.resume.value, scope,
 				caller, callers, work, depth + 1
 			);
+			if (expression.data.resume.next_state)
+			{
+				collect_effect_call_edges(
+					calls, expression.data.resume.next_state, scope,
+					caller, callers, work, depth + 1
+				);
+			}
 		default:
 	}
 }
@@ -3804,7 +4119,7 @@ fn void collect_lambda_effect_info(
 				{
 					effects_add_diagnostic(
 						diagnostics, allocator,
-						"lambda 'does' row omits an inferred transitive effect",
+						"lambda 'effect' row omits an inferred transitive effect",
 						lambda.effect_row.span
 					);
 				}
@@ -3819,7 +4134,7 @@ fn void collect_lambda_effect_info(
 		{
 			effects_add_diagnostic(
 				diagnostics, allocator,
-				"lambda 'does' row tail does not unify with its inferred open effect tail",
+				"lambda 'effect' row tail does not unify with its inferred open effect tail",
 				lambda.effect_row.span
 			);
 		}
@@ -3938,14 +4253,33 @@ fn void collect_lambda_effect_info(
 				rows, row_tails, lambdas, diagnostics, allocator, work, depth + 1
 			);
 		case SURFACE_HANDLER:
+			HandlerExpr* handler = &expression.data.handler;
 			collect_lambda_effect_info(
-				registry, types, calls, expression.data.handler.handled, scope,
+				registry, types, calls, handler.handled, scope,
 				rows, row_tails, lambdas, diagnostics, allocator, work, depth + 1
 			);
-			foreach (&clause : expression.data.handler.clauses)
+			if (handler.initial_state)
+			{
+				collect_lambda_effect_info(
+					registry, types, calls, handler.initial_state, scope,
+					rows, row_tails, lambdas, diagnostics, allocator, work, depth + 1
+				);
+			}
+			String[1] state_name = { handler.state_name };
+			SurfaceExpr*[1] state_value = { handler.initial_state };
+			EffectLexicalScope state_scope = {
+				.parent = scope,
+				.names = state_name[..],
+				.values = state_value[..],
+				.value_default_scope = scope,
+				.calls = calls,
+			};
+			EffectLexicalScope* handler_scope =
+				handler.state_name.len ? &state_scope : scope;
+			foreach (&clause : handler.clauses)
 			{
 				EffectLexicalScope clause_scope = {
-					.parent = scope,
+					.parent = handler_scope,
 					.names = clause.parameters,
 					.handler_effect_name = clause.effect_name,
 					.handler_operation_name = clause.operation_name,
@@ -3956,16 +4290,16 @@ fn void collect_lambda_effect_info(
 					rows, row_tails, lambdas, diagnostics, allocator, work, depth + 1
 				);
 			}
-			String[1] return_name = { expression.data.handler.return_clause.parameter };
-			SurfaceExpr*[1] return_value = { expression.data.handler.handled };
+			String[1] return_name = { handler.return_clause.parameter };
+			SurfaceExpr*[1] return_value = { handler.handled };
 			EffectLexicalScope return_scope = {
-				.parent = scope,
+				.parent = handler_scope,
 				.names = return_name[..],
 				.values = return_value[..],
 				.value_default_scope = scope,
 			};
 			collect_lambda_effect_info(
-				registry, types, calls, expression.data.handler.return_clause.body,
+				registry, types, calls, handler.return_clause.body,
 				&return_scope, rows, row_tails, lambdas, diagnostics, allocator,
 				work, depth + 1
 			);
@@ -3974,6 +4308,13 @@ fn void collect_lambda_effect_info(
 				registry, types, calls, expression.data.resume.value, scope,
 				rows, row_tails, lambdas, diagnostics, allocator, work, depth + 1
 			);
+			if (expression.data.resume.next_state)
+			{
+				collect_lambda_effect_info(
+					registry, types, calls, expression.data.resume.next_state, scope,
+					rows, row_tails, lambdas, diagnostics, allocator, work, depth + 1
+				);
+			}
 		default:
 	}
 }
@@ -4143,7 +4484,7 @@ fn EffectAnalysis infer_effect_rows(
 				{
 					effects_add_diagnostic(
 						&diagnostics, allocator,
-						"explicit 'does' row omits an inferred transitive effect",
+						"explicit 'effect' row omits an inferred transitive effect",
 						function.effect_row.span
 					);
 				}
@@ -4159,7 +4500,7 @@ fn EffectAnalysis infer_effect_rows(
 		{
 			effects_add_diagnostic(
 				&diagnostics, allocator,
-				"explicit 'does' row tail does not unify with its inferred open effect tail",
+				"explicit 'effect' row tail does not unify with its inferred open effect tail",
 				function.effect_row.span
 			);
 		}
@@ -4182,7 +4523,10 @@ fn EffectAnalysis infer_effect_rows(
 				EffectDescriptor* descriptor = effect_descriptor(registry, effect_constructor_id(registry, effect));
 				if (!descriptor) { unhandled = true; continue; }
 				foreach (&operation : descriptor.operations)
-					if (operation.host_policy != EFFECT_HOST_EXTERNAL) unhandled = true;
+				{
+					if (operation.host_policy != EFFECT_HOST_EXTERNAL
+						&& !standard_cells_effect(descriptor)) unhandled = true;
+				}
 			}
 			if (unhandled)
 			{

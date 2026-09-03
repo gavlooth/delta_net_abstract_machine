@@ -10,8 +10,72 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <threads.h>
+#if !defined(_WIN32)
+#include <pthread.h>
+#include <sched.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
+/*
+ * TSan recognizes POSIX pthread synchronization on the supported host
+ * platforms. Keep the C11-shaped bridge API while mapping it to pthreads
+ * here; Windows retains the native C11 implementation below.
+ */
+#if !defined(_WIN32)
+static int mitos_mtx_init(
+    pthread_mutex_t *mutex,
+    int type
+) {
+    (void) type;
+    return pthread_mutex_init(mutex, NULL) == 0
+        ? thrd_success : thrd_error;
+}
+
+static int mitos_mtx_lock(pthread_mutex_t *mutex) {
+    return pthread_mutex_lock(mutex) == 0 ? thrd_success : thrd_error;
+}
+
+static int mitos_mtx_unlock(pthread_mutex_t *mutex) {
+    return pthread_mutex_unlock(mutex) == 0 ? thrd_success : thrd_error;
+}
+
+static void mitos_mtx_destroy(pthread_mutex_t *mutex) {
+    (void) pthread_mutex_destroy(mutex);
+}
+
+static int mitos_cnd_init(pthread_cond_t *condition) {
+    return pthread_cond_init(condition, NULL) == 0
+        ? thrd_success : thrd_error;
+}
+
+static int mitos_cnd_wait(
+    pthread_cond_t *condition,
+    pthread_mutex_t *mutex
+) {
+    return pthread_cond_wait(condition, mutex) == 0
+        ? thrd_success : thrd_error;
+}
+
+static int mitos_cnd_broadcast(pthread_cond_t *condition) {
+    return pthread_cond_broadcast(condition) == 0
+        ? thrd_success : thrd_error;
+}
+
+static void mitos_cnd_destroy(pthread_cond_t *condition) {
+    (void) pthread_cond_destroy(condition);
+}
+
+#define mtx_t pthread_mutex_t
+#define cnd_t pthread_cond_t
+#define mtx_init mitos_mtx_init
+#define mtx_lock mitos_mtx_lock
+#define mtx_unlock mitos_mtx_unlock
+#define mtx_destroy mitos_mtx_destroy
+#define cnd_init(condition) mitos_cnd_init(condition)
+#define cnd_wait mitos_cnd_wait
+#define cnd_broadcast mitos_cnd_broadcast
+#define cnd_destroy mitos_cnd_destroy
+#endif
 
 #define MITOS_MAX_FUNCTIONS 65536u
 #define MITOS_MAX_CONSTRUCTORS 4096u
@@ -109,6 +173,11 @@ typedef enum ParallelJobStartState {
     PARALLEL_JOB_INLINE_DONE = 3
 } ParallelJobStartState;
 
+#if defined(_WIN32)
+typedef thrd_t ParallelThread;
+#else
+typedef pthread_t ParallelThread;
+#endif
 typedef struct ExecutionControl {
     mtx_t mutex;
     cnd_t completed;
@@ -294,9 +363,9 @@ static const MitosMirEffectOperation *host_operation(
         || operation->arity > MITOS_MAX_ARITY
         || operation->result_type == 0 || operation->result_type > program->type_count
         || operation->abi_major != 2u || operation->abi_minor != 0u
-        || (operation->flags & MITOS_MIR_EFFECT_EXTERNAL) == 0
         || (operation->flags
-            & ~(MITOS_MIR_EFFECT_ORDERED | MITOS_MIR_EFFECT_EXTERNAL)) != 0) return NULL;
+            & ~(MITOS_MIR_EFFECT_ORDERED | MITOS_MIR_EFFECT_EXTERNAL
+                | MITOS_MIR_EFFECT_MULTI)) != 0) return NULL;
     return operation;
 }
 
@@ -2267,7 +2336,7 @@ static int snapshot_parallel_arguments(
 }
 
 struct ParallelJob {
-    thrd_t thread;
+    ParallelThread thread;
     Runtime child;
     Runtime argument_snapshot;
     Runtime result_snapshot;
@@ -2343,23 +2412,68 @@ static int parallel_job_run(ParallelJob *job) {
 
 static int parallel_job_main(void *raw_job) {
     ParallelJob *job = (ParallelJob *) raw_job;
+    ExecutionControl *control = job->control;
+    int worker_slot_reserved = job->worker_slot_reserved;
     int result = parallel_job_run(job);
     atomic_store_explicit(&job->completed, 1, memory_order_release);
-    if (mtx_lock(&job->control->mutex) == thrd_success) {
-        cnd_broadcast(&job->control->completed);
-        mtx_unlock(&job->control->mutex);
+    if (mtx_lock(&control->mutex) == thrd_success) {
+        cnd_broadcast(&control->completed);
+        mtx_unlock(&control->mutex);
     } else {
-        cnd_broadcast(&job->control->completed);
+        cnd_broadcast(&control->completed);
     }
-    if (job->worker_slot_reserved)
+    if (worker_slot_reserved)
         (void) atomic_fetch_sub_explicit(
-            &job->control->active_workers, 1u, memory_order_release);
+            &control->active_workers, 1u, memory_order_release);
     return result;
+}
+#if !defined(_WIN32)
+static void *parallel_job_thread_main(void *raw_job) {
+    (void) parallel_job_main(raw_job);
+    return NULL;
+}
+#endif
+
+static void parallel_job_yield(void) {
+#if defined(_WIN32)
+    thrd_yield();
+#else
+    sched_yield();
+#endif
+}
+
+static void parallel_job_detach(ParallelJob *job) {
+#if defined(_WIN32)
+    (void) thrd_detach(job->thread);
+#else
+    (void) pthread_detach(job->thread);
+#endif
+}
+
+static int parallel_job_join(ParallelJob *job) {
+#if defined(_WIN32)
+    int result = 0;
+    if (thrd_join(job->thread, &result) != thrd_success) return 0;
+    job->thread_result = result;
+    return 1;
+#else
+    return pthread_join(job->thread, NULL) == 0;
+#endif
+}
+
+static int parallel_job_create(ParallelJob *job) {
+#if defined(_WIN32)
+    return thrd_create(&job->thread, parallel_job_main, job) == thrd_success
+        ? 1 : 0;
+#else
+    return pthread_create(
+        &job->thread, NULL, parallel_job_thread_main, job) == 0 ? 1 : 0;
+#endif
 }
 
 static void parallel_job_spin_until_completed(ParallelJob *job) {
     while (!atomic_load_explicit(&job->completed, memory_order_acquire))
-        thrd_yield();
+        parallel_job_yield();
 }
 
 static void parallel_job_wait_until_completed(ParallelJob *job) {
@@ -2381,7 +2495,7 @@ static void parallel_job_wait_until_completed(ParallelJob *job) {
 static int parallel_job_record_join_failure(ParallelJob *job) {
     ExecutionControl *control = job->control;
     parallel_job_wait_until_completed(job);
-    if (!job->detached) (void) thrd_detach(job->thread);
+    if (!job->detached) parallel_job_detach(job);
     if (mtx_lock(&control->mutex) != thrd_success) return 0;
     job->detached = 1;
     job->joining = 0;
@@ -2425,10 +2539,9 @@ static int parallel_job_wait(ParallelJob *job) {
     }
     job->joining = 1;
     mtx_unlock(&control->mutex);
-    if (thrd_join(job->thread, &thread_result) != thrd_success)
+    if (!parallel_job_join(job))
         return parallel_job_record_join_failure(job);
     if (mtx_lock(&control->mutex) != thrd_success) return 0;
-    job->thread_result = thread_result;
     job->joining = 0;
     job->joined = 1;
     cnd_broadcast(&control->completed);
@@ -2479,8 +2592,7 @@ static int parallel_start_pending(ExecutionControl *control) {
         }
         if (workers < control->max_workers) {
             job->worker_slot_reserved = 1;
-            if (thrd_create(&job->thread, parallel_job_main, job)
-                == thrd_success) {
+            if (parallel_job_create(job)) {
                 job->start_state = PARALLEL_JOB_THREADED;
                 cnd_broadcast(&control->completed);
                 mtx_unlock(&control->mutex);
@@ -2505,13 +2617,13 @@ static void execution_finish_failed_drain(ExecutionControl *control) {
     ParallelJob *job;
     while (atomic_load_explicit(
                &control->active_workers, memory_order_acquire) != 0)
-        thrd_yield();
+        parallel_job_yield();
     if (mtx_lock(&control->mutex) != thrd_success) return;
     for (job = control->jobs; job != NULL; job = job->next) {
         if (job->start_state == PARALLEL_JOB_THREADED
             && !job->joined && !job->detached) {
             parallel_job_spin_until_completed(job);
-            (void) thrd_detach(job->thread);
+            parallel_job_detach(job);
             job->detached = 1;
         }
     }
@@ -3828,7 +3940,8 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                      && operation->abi_major == 2u && operation->abi_minor == 0u
                      && (operation->flags
                          & ~(MITOS_MIR_EFFECT_ORDERED
-                             | MITOS_MIR_EFFECT_EXTERNAL)) == 0,
+                             | MITOS_MIR_EFFECT_EXTERNAL
+                             | MITOS_MIR_EFFECT_MULTI)) == 0,
                  "native MIR effect operation metadata is not canonical");
         {
             size_t slot = metadata_hash(

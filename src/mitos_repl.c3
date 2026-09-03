@@ -274,9 +274,10 @@ fn String repl_effect_fingerprint(mitos::DeltaProgram* program, Allocator alloca
 		repl_append_symbol_key(&output, &operation.key);
 		char[96] operation_metadata;
 		output.append_string((String)io::bprintf(
-			&operation_metadata, "%d/%d/%d/%d;",
+			&operation_metadata, "%d/%d/%d/%d/%d;",
 			(long)operation.id, (long)operation.effect,
-			(long)operation.host_kind, operation.ordered ? 1L : 0L
+			(long)operation.host_kind, operation.ordered ? 1L : 0L,
+			operation.multi ? 1L : 0L
 		)!!);
 		foreach (pattern : operation.parameter_patterns)
 			mitos::append_length_prefixed_component(&output, pattern);
@@ -491,7 +492,8 @@ fn ReplFrameToken repl_frame_identifier_token(String identifier)
 	if (identifier == "multi") return REPL_FRAME_MULTI;
 	if (identifier == "handle") return REPL_FRAME_HANDLE;
 	if (identifier == "of" || identifier == "is" || identifier == "abstract"
-		|| identifier == "does" || identifier == "resume" || identifier == "return"
+		|| identifier == "does" || identifier == "resume"
+		|| identifier == "resumeWithState" || identifier == "return"
 		|| identifier == "where") return REPL_FRAME_KEYWORD;
 	return REPL_FRAME_IDENTIFIER;
 }
@@ -548,16 +550,10 @@ fn void repl_frame_accept_token(
 			if (!repl_frame_push(state, REPL_BLOCK_DECLARATION, true)) return;
 		}
 	}
-	else if (first_line && token_index == 1)
+	else if (first_line && token_index == 1
+		&& first == REPL_FRAME_IDENTIFIER && token == REPL_FRAME_LPAREN)
 	{
-		if (first == REPL_FRAME_MULTI && token == REPL_FRAME_EFFECT)
-		{
-			if (!repl_frame_push(state, REPL_BLOCK_DECLARATION, true)) return;
-		}
-		else if (first == REPL_FRAME_IDENTIFIER && token == REPL_FRAME_LPAREN)
-		{
-			if (!repl_frame_push(state, REPL_BLOCK_FUNCTION, true)) return;
-		}
+		if (!repl_frame_push(state, REPL_BLOCK_FUNCTION, true)) return;
 	}
 
 	if (token == REPL_FRAME_END)
@@ -786,6 +782,42 @@ fn bool repl_delta_jit(
 		&update, epochs, &lowered.program, replaced_generic
 	);
 	defer update.deinit();
+	if (lowered.program.feature_manifest.required
+		& (mitos::DELTA_FEATURE_HANDLER_STATE
+			| mitos::DELTA_FEATURE_AFFINE_CELLS))
+	{
+		DeltaRuntime runtime;
+		runtime.init();
+		defer runtime.free();
+		if (!runtime.register_standard_host_handlers(&lowered.program))
+		{
+			repl_print_diagnostic(
+				"generic Delta execution could not register standard host handlers"
+			);
+			return false;
+		}
+		TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
+		defer generic.deinit();
+		if (generic.status != TYPED_DELTA_COMPLETE)
+		{
+			if (!generic.diagnostics.len)
+			{
+				repl_print_diagnostic(
+					generic.status == TYPED_DELTA_SUSPENDED
+						? "generic Delta execution suspended in the REPL"
+						: "generic Delta execution failed without a diagnostic"
+				);
+			}
+			foreach (&diagnostic : generic.diagnostics)
+			{
+				repl_print_diagnostic(diagnostic.message, diagnostic.span);
+			}
+			return false;
+		}
+		if (print_value) io::printn(generic.formatted);
+		update.commit(epochs);
+		return true;
+	}
 	mitos_jit::MitosJitResult native = mitos_jit::jit_delta_program(
 		&lowered.program, mem, mir_runtime
 	);

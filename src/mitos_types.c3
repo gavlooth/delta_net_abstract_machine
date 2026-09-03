@@ -20,6 +20,7 @@ const TypeId TYPE_ID_STRING = (TypeId)7;
 const TypeId TYPE_ID_ARRAY = (TypeId)8;
 const TypeId TYPE_ID_FUNCTION = (TypeId)9;
 const TypeId TYPE_ID_SUPERPOSITION = (TypeId)10;
+const TypeId TYPE_ID_CELL = (TypeId)11;
 const usz MITOS_DEFAULT_MAX_TYPES = 16_384;
 const usz MITOS_MAX_TYPE_FORMAT_DEPTH = 256;
 const usz MITOS_MAX_TYPE_FORMAT_BYTES = 1_048_576;
@@ -521,7 +522,7 @@ fn bool type_registry_slot_is_owned_by(
 fn TypeRegistryIndexes* type_registry_indexes(TypeRegistry* registry) @private
 {
 	if (!registry
-		|| registry.max_types < (usz)TYPE_ID_SUPERPOSITION
+		|| registry.max_types < (usz)TYPE_ID_CELL
 		|| registry.max_types > MITOS_DEFAULT_MAX_TYPES
 		|| (usz)registry.descriptors.len() > registry.max_types)
 	{
@@ -775,7 +776,7 @@ fn bool type_registry_index_descriptor(
 
 fn bool type_registry_prepare_indexes(TypeRegistry* registry) @private
 {
-	if (!registry || registry.max_types < (usz)TYPE_ID_SUPERPOSITION
+	if (!registry || registry.max_types < (usz)TYPE_ID_CELL
 		|| registry.max_types > MITOS_DEFAULT_MAX_TYPES
 		|| (usz)registry.descriptors.len() > registry.max_types) return false;
 	if (type_registry_indexes(registry)) return true;
@@ -985,6 +986,9 @@ fn bool type_registry_bootstrap(TypeRegistry* registry) @private
 	)) && type_registry_append(registry, builtin_type_descriptor(
 		registry.allocator, "Superposition", TYPE_DESCRIPTOR_CONCRETE, TYPE_ID_ANY, 1,
 		LAYOUT_SEQUENCE, COPY_SHARED_IMMUTABLE, false, 0, 1, 0, TYPE_ID_INVALID, span
+	)) && type_registry_append(registry, builtin_type_descriptor(
+		registry.allocator, "Cell", TYPE_DESCRIPTOR_CONCRETE, TYPE_ID_ANY, 1,
+		LAYOUT_UNSIZED, COPY_AFFINE, false, 0, 1, 0, TYPE_ID_INVALID, span
 	));
 }
 
@@ -2012,7 +2016,7 @@ fn bool derive_completed_type_layouts(
 	defer alloc::free(allocator, unresolved);
 	foreach (&pending : queued) *pending = false;
 	foreach (&count : unresolved) *count = 0;
-	for (usz offset = (usz)TYPE_ID_SUPERPOSITION;
+	for (usz offset = (usz)TYPE_ID_CELL;
 		offset < (usz)registry.descriptors.len(); offset++)
 	{
 		TypeId id = (TypeId)(offset + 1);
@@ -2047,7 +2051,7 @@ fn bool derive_completed_type_layouts(
 			}
 			base = *constructor;
 			arguments = snapshot.arguments;
-			derivable = constructor.id > TYPE_ID_SUPERPOSITION
+			derivable = constructor.id > TYPE_ID_CELL
 				&& constructor.key.kind == SYMBOL_TYPE;
 		}
 		if (!derivable) continue;
@@ -2189,7 +2193,7 @@ fn TypeRegistryBuildResult build_type_registry(
 	List{MitosDiagnostic} diagnostics;
 	diagnostics.init(allocator);
 
-	if (max_types < (usz)TYPE_ID_SUPERPOSITION
+	if (max_types < (usz)TYPE_ID_CELL
 		|| max_types > MITOS_DEFAULT_MAX_TYPES
 		|| !type_registry_bootstrap(&result.registry))
 	{
@@ -2221,11 +2225,13 @@ fn TypeRegistryBuildResult build_type_registry(
 
 		TypeId existing = find_type_by_key(&result.registry, &type_decl.key);
 		TypeId reserved = find_type(&result.registry, type_decl.name);
-		if (reserved == TYPE_ID_SUPERPOSITION)
+		if (reserved == TYPE_ID_SUPERPOSITION || reserved == TYPE_ID_CELL)
 		{
 			types_add_diagnostic(
 				&diagnostics, allocator,
-				"Superposition is a reserved type constructor and cannot be redeclared",
+				reserved == TYPE_ID_CELL
+					? "Cell is an opaque runtime type constructor and cannot be redeclared"
+					: "Superposition is a reserved type constructor and cannot be redeclared",
 				type_decl.span
 			);
 			continue;
@@ -2236,7 +2242,7 @@ fn TypeRegistryBuildResult build_type_registry(
 			TypeDescriptor* primitive = type_descriptor(&result.registry, existing);
 			TypeDescriptorKind declared_kind = type_decl.kind == TYPE_DECL_ABSTRACT
 				? TYPE_DESCRIPTOR_ABSTRACT : TYPE_DESCRIPTOR_CONCRETE;
-			if (existing < TYPE_ID_SUPERPOSITION
+			if (existing < TYPE_ID_CELL
 				&& primitive.arity == type_decl.parameters.len
 				&& primitive.kind == declared_kind
 				&& !type_decl.fields.len)
@@ -2337,7 +2343,7 @@ fn TypeRegistryBuildResult build_type_registry(
 		if (!id) continue;
 		TypeDescriptor* descriptor = type_descriptor(&result.registry, id);
 		if (!descriptor) continue;
-		if (id > TYPE_ID_SUPERPOSITION) descriptor.nominal_parent = TYPE_ID_ANY;
+		if (id > TYPE_ID_CELL) descriptor.nominal_parent = TYPE_ID_ANY;
 		if (type_decl.supertype)
 		{
 			TypeId parent = find_type_in_module(

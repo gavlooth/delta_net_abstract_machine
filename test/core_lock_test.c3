@@ -1477,7 +1477,7 @@ fn void bound_effectful_closure_preserves_lexical_handler_in_mir() @test
 end
 
 main():
-  f := do() of I64 does Reader:
+  f := do() of I64 effect Reader:
     Reader.read()
   end
   handle f():
@@ -1514,7 +1514,7 @@ fn void returned_and_stored_effectful_closures_preserve_handlers_in_mir() @test
   read() of I64
 end
 make():
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read()
   end
 end
@@ -1533,7 +1533,7 @@ enum Holder:
   Holder(value)
 end
 main():
-  holder := Holder(do() of I64 does Reader:
+  holder := Holder(do() of I64 effect Reader:
     Reader.read()
   end)
   match holder:
@@ -1599,16 +1599,16 @@ effect Reader:
 end
 main():
   choice := handle Pick.choose():
-    Pick.choose(): resume(A)
+    Pick.choose(): resume(A())
     return(value of Choice): value
   end
   f := match choice:
     A:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read()
       end
     B:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read() + 1
       end
   end
@@ -1652,13 +1652,13 @@ effect Reader:
   read() of I64
 end
 make(offset of I64):
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read() + offset
   end
 end
 main():
   choice := handle Pick.choose():
-    Pick.choose(): resume(A)
+    Pick.choose(): resume(A())
     return(value of Choice): value
   end
   f := match choice:
@@ -1722,7 +1722,7 @@ fn void alternate_match_arm_lazy_closure_matches_generic_execution() @test
   B
 end
 main():
-  f := match B:
+  f := match B():
     A:
       do() of I64:
         41
@@ -1766,7 +1766,7 @@ effect Relay:
   invoke(f of Function) of I64
 end
 main():
-  handle handle Relay.invoke(do() of I64 does Reader:
+  handle handle Relay.invoke(do() of I64 effect Reader:
     Reader.read()
   end):
     Relay.invoke(g of Function): g()
@@ -1792,16 +1792,16 @@ effect Relay:
 end
 main():
   choice := handle Pick.choose():
-    Pick.choose(): resume(A)
+    Pick.choose(): resume(A())
     return(value of Choice): value
   end
   handle handle Relay.invoke(match choice:
     A:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read()
       end
     B:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read() + 1
       end
   end):
@@ -1846,6 +1846,72 @@ end
 	}
 }
 
+
+fn void legacy_surface_spellings_fail_closed() @test
+{
+	String[4] sources = {
+		"main() of I64 does Console:\n  1\nend\n",
+		"multi effect Choice:\n  choose() of I64\nend\nmain():\n  1\nend\n",
+		"enum Choice:\n  None\nend\nmain():\n  None\nend\n",
+		"effect State of S:\n  get() of S\nend\nmain() of I64 effect State of I64:\n  handle State.get() with state := 1:\n    State.get(): resume(state, state)\n    return(value of I64): value\n  end\nend\n",
+	};
+	String[4] expected = {
+		"effect rows use 'effect'; 'does' is no longer supported",
+		"'multi effect' is no longer supported; mark individual operations with 'multi'",
+		"constructor expressions require parentheses: use Name()",
+		"stateful continuation syntax is 'resumeWithState(value, next_state)'",
+	};
+	foreach (index, source : sources)
+	{
+		MitosParseResult parsed = mitos::parse_program(source, mem);
+		assert(!parsed.ok());
+		assert(parsed.diagnostics.len == 1);
+		assert(parsed.diagnostics[0].message == expected[index]);
+		parsed.deinit();
+	}
+}
+
+fn void effect_multiplicity_is_operation_local() @test
+{
+	String one_shot = `effect Mixed:
+  one() of I64
+  multi many() of I64
+end
+main() of I64 effect Mixed:
+  handle Mixed.one():
+    Mixed.one(): resume(1) + resume(2)
+    Mixed.many(): resume(3)
+    return(value of I64): value
+  end
+end
+`;
+	MitosParseResult parsed = mitos::parse_program(one_shot, mem);
+	assert(parsed.ok());
+	DeltaProgramBuildResult lowered =
+		mitos::lower_delta_program(&parsed.program, mem);
+	assert(!lowered.ok());
+	assert(lowered.diagnostics.len == 1);
+	assert(lowered.diagnostics[0].message
+		== "one-shot effect continuation is resumed more than once");
+	lowered.deinit();
+	parsed.deinit();
+
+	assert_generic_and_jit_result(
+		`effect Mixed:
+  one() of I64
+  multi many() of I64
+end
+main() of I64 effect Mixed:
+  handle Mixed.many():
+    Mixed.one(): resume(1)
+    Mixed.many(): resume(1) + resume(2)
+    return(value of I64): value
+  end
+end
+`,
+		"3"
+	);
+}
 
 fn void parser_identity_and_expression_bounds_fail_closed() @test
 {
@@ -2084,16 +2150,16 @@ effect Reader:
 end
 main():
   choice := handle Pick.choose():
-    Pick.choose(): resume(A)
+    Pick.choose(): resume(A())
     return(value of Choice): value
   end
   f := match choice:
     A:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read()
       end
     B:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read() + 1
       end
   end
@@ -2157,16 +2223,16 @@ effect Reader:
 end
 main():
   choice := handle Pick.choose():
-    Pick.choose(): resume(A)
+    Pick.choose(): resume(A())
     return(value of Choice): value
   end
   f := match choice:
     A:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read()
       end
     B:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read() + 1
       end
   end
@@ -2595,6 +2661,25 @@ end
 }
 
 
+fn void effectful_parallel_lowering_exercises_registry_growth() @test
+{
+	String source = `effect Reader:
+  read() of I64
+end
+main():
+  handle parallel:
+    left := Reader.read()
+    right := Reader.read()
+    left + right
+  end:
+    Reader.read(): resume(21)
+    return(value of I64): value
+  end
+end
+`;
+	assert_generic_and_jit_result(source, "42");
+}
+
 fn void parallel_root_occurrence_order_resets_per_source() @test
 {
 	String source = `effect IO:
@@ -2724,7 +2809,7 @@ end
 main():
   f := handle Make.get():
     Make.get():
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read()
       end
     return(value of Function): value
@@ -2746,7 +2831,7 @@ end
 main():
   f := handle Make.get():
     Make.get():
-      resume(do() of I64 does Reader:
+      resume(do() of I64 effect Reader:
         Reader.read()
       end)
     return(value of Function): value
@@ -3439,14 +3524,14 @@ effect Reader:
   read() of I64
 end
 main():
-  choice := A
+  choice := A()
   f := match choice:
     A:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read()
       end
     B:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read() + 1
       end
   end
@@ -3559,7 +3644,7 @@ effect Reader:
   read() of I64
 end
 main():
-  f := do() of I64 does Reader:
+  f := do() of I64 effect Reader:
     Reader.read()
   end
   handle f():
@@ -3575,7 +3660,7 @@ effect Noise:
   ignored() of I64
 end
 main():
-  f := do() of I64 does Reader:
+  f := do() of I64 effect Reader:
     Reader.read()
   end
   handle f():
@@ -3629,15 +3714,15 @@ end
 
 fn void nested_multishot_handler_tracks_distinct_closure_environments() @test
 {
-	String source = `multi effect Choice:
-  choose() of I64
+	String source = `effect Choice:
+  multi choose() of I64
 end
 effect Reader:
   read() of I64
 end
 make():
   selected := Choice.choose()
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read() + selected
   end
 end
@@ -3690,15 +3775,15 @@ end
 	assert(native.diagnostic
 		== "MIR backend does not support dynamic effectful closures; use generic Delta execution");
 
-	String singleton_source = `multi effect Choice:
-  choose() of I64
+	String singleton_source = `effect Choice:
+  multi choose() of I64
 end
 effect Reader:
   read() of I64
 end
 make():
   selected := Choice.choose()
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read() + selected
   end
 end
@@ -3724,21 +3809,21 @@ end
   A
   B
 end
-multi effect Choice:
-  choose() of I64
+effect Choice:
+  multi choose() of I64
 end
 effect Reader:
   read() of I64
 end
 main():
-  handle match superpose(A, B):
+  handle match superpose(A(), B()):
     A:
       selected := Choice.choose()
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read() + selected
       end
     B:
-      do() of I64 does Reader:
+      do() of I64 effect Reader:
         Reader.read() + 10
       end
   end:
@@ -3765,11 +3850,11 @@ fn void generic_multishot_replay_preserves_its_handler_and_runs_host_work_per_br
 	String source = `effect Console:
   work(value of I64) of I64
 end
-multi effect Choice:
-  choose() of I64
+effect Choice:
+  multi choose() of I64
 end
-multi effect Inner:
-  work(value of I64) of I64
+effect Inner:
+  multi work(value of I64) of I64
 end
 choose_work():
   first := Choice.choose()
@@ -4037,7 +4122,7 @@ fn void captured_effectful_parallel_closure_preserves_source_order_in_mir() @tes
 end
 
 make(offset of I64):
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read() + offset
   end
 end
@@ -4201,7 +4286,7 @@ fn void effectful_known_closure_lifts_over_superposition_in_mir() @test
   read() of I64
 end
 main():
-  f := do(value of I64) of I64 does Reader:
+  f := do(value of I64) of I64 effect Reader:
     Reader.read() + value
   end
   handle f(superpose(1, 2)):
@@ -4793,7 +4878,7 @@ fn void mir_rejects_backward_control_flow() @test
   C
 end
 main():
-  match B:
+  match B():
     A: 1
     B: 2
     C: 3
@@ -5028,7 +5113,7 @@ effect Reader:
   read(choice of Choice) of I64
 end
 main():
-  handle Reader.read(A):
+  handle Reader.read(A()):
     Reader.read(choice):
       match choice:
         A: resume(41)
@@ -5050,7 +5135,7 @@ fn void mir_cfg_constructor_type_and_parallel_site_metadata_fail_closed() @test
   B
 end
 main():
-  match B:
+  match B():
     A: 1
     B: 2
   end
@@ -5163,7 +5248,7 @@ end
   read() of I64
 end
 make(offset of I64):
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read() + offset
   end
 end
@@ -5451,7 +5536,7 @@ end
 end
 main():
   make := do(offset of I64):
-    do() of I64 does Reader:
+    do() of I64 effect Reader:
       Reader.read() + offset
     end
   end
@@ -5487,7 +5572,7 @@ main():
   Box := do(f of Function) of Token:
     Other(f)
   end
-  token := Box(do() of I64 does Reader:
+  token := Box(do() of I64 effect Reader:
     Reader.read()
   end)
   match token:
@@ -5520,7 +5605,7 @@ pure() of I64:
   end)
 end
 impure() of I64:
-  apply(do() of I64 does Reader:
+  apply(do() of I64 effect Reader:
     Reader.read()
   end)
 end
@@ -5545,7 +5630,7 @@ invoke(f of Function) of I64:
   end
 end
 main():
-  f := do() of I64 does Reader:
+  f := do() of I64 effect Reader:
     Reader.read()
   end
   invoke(f)
@@ -5555,7 +5640,7 @@ end
   read() of I64
 end
 make():
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read()
   end
 end
@@ -5577,10 +5662,10 @@ invoke(f of Function) of I64:
   end
 end
 main():
-  first := do() of I64 does Reader:
+  first := do() of I64 effect Reader:
     Reader.read()
   end
-  second := do() of I64 does Reader:
+  second := do() of I64 effect Reader:
     Reader.read() + 1
   end
   invoke(superpose(first, second))
@@ -5686,7 +5771,7 @@ fn void mir_matches_concrete_parameterized_effect_instances() @test
 		`effect Echo of T:
   echo(value of T) of T
 end
-main() does Echo of I64:
+main() effect Echo of I64:
   handle Echo.echo(1):
     Echo.echo(value of I64): resume(value + 41)
     return(value of I64): value
@@ -5926,7 +6011,7 @@ fn void aot_roundtrips_static_apply_provenance_and_rejects_forged_rows() @test
   read() of I64
 end
 make():
-  do() of I64 does Reader:
+  do() of I64 effect Reader:
     Reader.read()
   end
 end
@@ -5945,7 +6030,7 @@ run(f of Function) of I64:
   f()
 end
 main():
-  handle run(do() of I64 does Reader:
+  handle run(do() of I64 effect Reader:
     Reader.read()
   end):
     Reader.read(): resume(42)
@@ -6112,4 +6197,494 @@ fn void aot_effect_operation_limit_is_symmetric_and_fail_closed() @test
 	foreach (index, byte : retained) assert(byte == canonical[index]);
 	lowered.deinit();
 	parsed.deinit();
+}
+
+fn void assert_generic_only_result(
+	String source,
+	String expected,
+	mitos::DeltaFeatureBits feature,
+	String jit_diagnostic
+)
+{
+	MitosParseResult parsed = mitos::parse_program(source, mem);
+	assert(parsed.ok());
+	DeltaProgramBuildResult lowered =
+		mitos::lower_delta_program(&parsed.program, mem);
+	assert(lowered.ok());
+	assert(lowered.program.feature_manifest.required & feature);
+	if (feature == mitos::DELTA_FEATURE_HANDLER_STATE)
+	{
+		assert(!(lowered.program.feature_manifest.required
+			& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES));
+	}
+	DeltaRuntime runtime;
+	runtime.init(2);
+	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
+	assert(generic.status == TYPED_DELTA_COMPLETE);
+	assert(generic.formatted == expected);
+	MitosJitResult native = mitos_jit::jit_delta_program(
+		&lowered.program, mem
+	);
+	assert(native.status == mitos_mir::MirStatus.ERROR);
+	assert(native.diagnostic == jit_diagnostic);
+	native.free();
+	generic.deinit();
+	assert(runtime.free());
+	lowered.deinit();
+	parsed.deinit();
+}
+
+fn void assert_generic_failure(String source, String expected, int workers = 2)
+{
+	MitosParseResult parsed = mitos::parse_program(source, mem);
+	assert(parsed.ok());
+	DeltaProgramBuildResult lowered =
+		mitos::lower_delta_program(&parsed.program, mem);
+	assert(lowered.ok());
+	DeltaRuntime runtime;
+	runtime.init(workers);
+	TypedDeltaExecutionResult result = runtime.run(&lowered.program);
+	assert(result.status == TYPED_DELTA_FAILED);
+	assert(result.diagnostics.len == 1);
+	assert(result.diagnostics[0].message == expected);
+	result.deinit();
+	assert(runtime.free());
+	lowered.deinit();
+	parsed.deinit();
+}
+
+fn void immutable_state_handlers_are_lexical_and_branch_local() @test
+{
+	assert_generic_only_result(
+		`type StateResult:
+  result of I64
+  state of I64
+end
+type Unit
+effect State of S:
+  get() of S
+  put(value of S) of Unit
+end
+update() of I64 effect State of I64:
+  ignored := State.put(5)
+  State.get() + 1
+end
+main() of StateResult effect State of I64:
+  handle update() with state := 1:
+    State.get(): resumeWithState(state, state)
+    State.put(value of I64): resumeWithState(Unit(), value)
+    return(value of I64): StateResult(value, state)
+  end
+end
+`,
+		"StateResult(6, 5)",
+		mitos::DELTA_FEATURE_HANDLER_STATE,
+		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+	);
+	assert_generic_only_result(
+		`effect State of S:
+  get() of S
+end
+inner() of I64 effect State of I64:
+  handle State.get() with inner_state := 1:
+    State.get(): resumeWithState(inner_state, inner_state)
+    return(value of I64): value + inner_state
+  end
+end
+main() of I64 effect State of I64:
+  handle inner() with outer_state := 10:
+    State.get(): resumeWithState(outer_state, outer_state)
+    return(value of I64): value + outer_state
+  end
+end
+`,
+		"12",
+		mitos::DELTA_FEATURE_HANDLER_STATE,
+		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+	);
+	assert_generic_only_result(
+		`effect State of S:
+  multi get() of S
+end
+main() of I64 effect State of I64:
+  handle State.get() with state := 1:
+    State.get(): resumeWithState(state, state + 1) + resumeWithState(state, state + 10)
+    return(value of I64): value + state
+  end
+end
+`,
+		"15",
+		mitos::DELTA_FEATURE_HANDLER_STATE,
+		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+	);
+	assert_generic_only_result(
+		`effect Branch:
+  multi choose() of I64
+end
+main() of Array of I64 effect Branch:
+  collapse(handle Branch.choose() with state := 1:
+    Branch.choose(): superpose(resumeWithState(10, state + 1), resumeWithState(20, state + 10))
+    return(value of I64): value + state
+  end)
+end
+`,
+		"[12, 31]",
+		mitos::DELTA_FEATURE_HANDLER_STATE,
+		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+	);
+	assert_generic_only_result(
+		`effect State of S:
+  get() of S
+end
+main() of I64 effect State of I64:
+  handle State.get() + 100 with state := 1:
+    State.get(): state + 1
+    return(value of I64): value + state
+  end
+end
+`,
+		"2",
+		mitos::DELTA_FEATURE_HANDLER_STATE,
+		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+	);
+	assert_generic_only_result(
+		`effect Tick:
+  tick() of I64
+end
+main() of I64:
+  state := 7
+  handle state with state := 1:
+    Tick.tick(): resumeWithState(state, state)
+    return(value of I64): value + state
+  end
+end
+`,
+		"8",
+		mitos::DELTA_FEATURE_HANDLER_STATE,
+		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+	);
+	assert_generic_only_result(
+		`effect Outer:
+  multi go() of I64
+end
+effect Inner:
+  ping() of I64
+end
+main() of I64 effect Outer:
+  handle Outer.go():
+    Outer.go():
+      handle 1 with state := 0:
+        Inner.ping(): resumeWithState(state, state)
+        return(value of I64): resume(value) + resume(value + 1)
+      end
+    return(value of I64): value
+  end
+end
+`,
+		"3",
+		mitos::DELTA_FEATURE_HANDLER_STATE,
+		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+	);
+}
+
+fn void affine_cells_freeze_and_reject_implicit_replication() @test
+{
+	String success = `effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(1)
+  ignored := Cells.write(cell, 42)
+  observed := Cells.read(cell)
+  Cells.freeze(cell) + observed
+end
+`;
+	assert_generic_only_result(
+		success,
+		"84",
+		mitos::DELTA_FEATURE_AFFINE_CELLS,
+		"MIR backend does not support affine Cell capabilities; use generic Delta execution"
+	);
+	assert_generic_only_result(
+		`effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+make(value of I64) of I64 effect Cells of I64:
+  cell := Cells.create(value)
+  Cells.freeze(cell)
+end
+main() of I64 effect Cells of I64:
+  parallel:
+    left := make(20)
+    right := make(22)
+    left + right
+  end
+end
+`,
+		"42",
+		mitos::DELTA_FEATURE_AFFINE_CELLS,
+		"MIR backend does not support affine Cell capabilities; use generic Delta execution"
+	);
+
+	assert_generic_failure(
+		`effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+type Wrapper:
+  cell of Cell of I64
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(1)
+  wrapped := Wrapper(cell)
+  0
+end
+`,
+		"live Cell cannot be embedded in a constructor value"
+	);
+	assert_generic_failure(
+		`effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(1)
+  choices := superpose(cell, cell)
+  0
+end
+`,
+		"live Cell cannot be embedded in a superposition"
+	);
+	assert_generic_failure(
+		`effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+effect Choice:
+  multi choose() of I64
+end
+main() of I64 effect (Cells of I64, Choice):
+  cell := Cells.create(40)
+  handle Choice.choose() with state := 0:
+    Choice.choose(): resumeWithState(1, state) + resumeWithState(2, state)
+    return(value of I64): Cells.freeze(cell) + value
+  end
+end
+`,
+		"multi-shot continuation cannot capture a live Cell"
+	);
+	assert_generic_failure(
+		`effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+effect Supply:
+  multi cell() of Cell of I64
+end
+use() of I64 effect Supply:
+  ignored := Supply.cell()
+  0
+end
+main() of I64 effect Cells of I64:
+  handle use():
+    Supply.cell():
+      cell := Cells.create(42)
+      resume(cell) + resume(cell)
+    return(value of I64): value
+  end
+end
+`,
+		"multi-shot continuation cannot replicate a live Cell"
+	);
+
+	String frozen = `effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(1)
+  frozen := Cells.freeze(cell)
+  Cells.read(cell)
+end
+`;
+	MitosParseResult frozen_parsed = mitos::parse_program(frozen, mem);
+	assert(frozen_parsed.ok());
+	DeltaProgramBuildResult frozen_lowered =
+		mitos::lower_delta_program(&frozen_parsed.program, mem);
+	assert(frozen_lowered.ok());
+	DeltaRuntime frozen_runtime;
+	frozen_runtime.init(1);
+	TypedDeltaExecutionResult frozen_result =
+		frozen_runtime.run(&frozen_lowered.program);
+	assert(frozen_result.status == TYPED_DELTA_FAILED);
+	assert(frozen_result.diagnostics.len == 1);
+	assert(frozen_result.diagnostics[0].message
+		== "Cell is frozen and cannot be reused");
+	frozen_result.deinit();
+	assert(frozen_runtime.free());
+	frozen_lowered.deinit();
+	frozen_parsed.deinit();
+
+	String shared = `effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(21)
+  parallel:
+    left := Cells.read(cell)
+    right := Cells.read(cell)
+    left + right
+  end
+end
+`;
+	MitosParseResult shared_parsed = mitos::parse_program(shared, mem);
+	assert(shared_parsed.ok());
+	DeltaProgramBuildResult shared_lowered =
+		mitos::lower_delta_program(&shared_parsed.program, mem);
+	assert(shared_lowered.ok());
+	DeltaRuntime shared_runtime;
+	shared_runtime.init(2);
+	TypedDeltaExecutionResult shared_result =
+		shared_runtime.run(&shared_lowered.program);
+	assert(shared_result.status == TYPED_DELTA_FAILED);
+	assert(shared_result.diagnostics.len == 1);
+	assert(shared_result.diagnostics[0].message
+		== "parallel roots cannot share reachability of the same live Cell");
+	shared_result.deinit();
+	assert(shared_runtime.free());
+	shared_lowered.deinit();
+	shared_parsed.deinit();
+
+	MitosParseResult malformed = mitos::parse_program(
+		`effect Cells of T:
+  create(initial of T) of T
+end
+main() of I64 effect Cells of I64:
+  Cells.create(1)
+end
+`,
+		mem
+	);
+	assert(malformed.ok());
+	DeltaProgramBuildResult malformed_lowered =
+		mitos::lower_delta_program(&malformed.program, mem);
+	assert(!malformed_lowered.ok());
+	assert(malformed_lowered.diagnostics.len == 1);
+	assert(malformed_lowered.diagnostics[0].message
+		== "main has an unhandled declared effect");
+	malformed_lowered.deinit();
+	malformed.deinit();
+}
+
+fn void phase_four_state_and_cells_round_trip_aot() @test
+{
+	String[2] sources = {
+		`effect State of S:
+  get() of S
+end
+main() of I64 effect State of I64:
+  handle State.get() with state := 20:
+    State.get(): resumeWithState(state, state + 1)
+    return(value of I64): value + state
+  end
+end
+`,
+		`effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(42)
+  Cells.freeze(cell)
+end
+`,
+	};
+	String[2] expected = { "41", "42" };
+	foreach (index, source : sources)
+	{
+		char[160] artifact_buffer;
+		String artifact = unique_aot_test_path(
+			artifact_buffer[..], index ? "phase4-cell" : "phase4-state"
+		);
+		defer (void)libc::remove(artifact.zstr_tcopy());
+		MitosParseResult parsed = mitos::parse_program(source, mem);
+		assert(parsed.ok());
+		DeltaProgramBuildResult lowered =
+			mitos::lower_delta_program(&parsed.program, mem);
+		assert(lowered.ok());
+		MitosAotResult written =
+			delta_net_abstract_machine::write_mitos_aot(
+				&lowered.program, artifact, mem
+			);
+		assert(written.status == mitos_mir::MirStatus.NATIVE);
+		written.free();
+		MitosAotResult executed =
+			delta_net_abstract_machine::execute_mitos_aot(artifact, mem);
+		assert(executed.status == mitos_mir::MirStatus.NATIVE);
+		assert(executed.result == expected[index]);
+		executed.free();
+		if (!index)
+		{
+			mitos::DeltaNode* handler_node = null;
+			mitos::DeltaNode* resume_node = null;
+			foreach (&node : lowered.program.image.nodes)
+			{
+				if (node.kind == mitos::DeltaNodeKind.DELTA_HANDLER) handler_node = node;
+				if (node.kind == mitos::DeltaNodeKind.DELTA_RESUME) resume_node = node;
+			}
+			assert(handler_node && resume_node);
+
+			mitos::TypeId original_handler_state = handler_node.types[0];
+			handler_node.types[0] = mitos::TYPE_ID_STRING;
+			MitosAotResult wrong_initial_state =
+				delta_net_abstract_machine::write_mitos_aot(
+					&lowered.program, artifact, mem
+				);
+			assert(wrong_initial_state.status == mitos_mir::MirStatus.ERROR);
+			wrong_initial_state.free();
+			handler_node.types[0] = original_handler_state;
+			mitos::DeltaNodeId[] original_resume_inputs = resume_node.inputs;
+			resume_node.inputs = resume_node.inputs[:1];
+			MitosAotResult wrong_resume_arity =
+				delta_net_abstract_machine::write_mitos_aot(
+					&lowered.program, artifact, mem
+				);
+			assert(wrong_resume_arity.status == mitos_mir::MirStatus.ERROR);
+			wrong_resume_arity.free();
+			resume_node.inputs = original_resume_inputs;
+
+			mitos::TypeId original_resume_state = resume_node.types[1];
+			resume_node.types[1] = mitos::TYPE_ID_STRING;
+			MitosAotResult wrong_resume_state =
+				delta_net_abstract_machine::write_mitos_aot(
+					&lowered.program, artifact, mem
+				);
+			assert(wrong_resume_state.status == mitos_mir::MirStatus.ERROR);
+			wrong_resume_state.free();
+			resume_node.types[1] = original_resume_state;
+		}
+		lowered.deinit();
+		parsed.deinit();
+	}
 }

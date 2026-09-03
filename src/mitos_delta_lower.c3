@@ -12,6 +12,8 @@ struct DeltaResumeScope
 	bool multi;
 	TypeId result_type;
 	usz resume_count;
+	bool stateful;
+	TypeId state_type;
 	usz next_resume;
 }
 
@@ -128,7 +130,9 @@ fn sz delta_constructor_index(DeltaProgram* program, String name) @private
 	foreach (index, &constructor : program.constructors)
 	{
 		if (constructor.name == name
-			&& module_key_equal(&constructor.key.owner, &program.module_key)) return (sz)index;
+			&& (module_key_equal(&constructor.key.owner, &program.module_key)
+				|| (constructor.type_constructor
+					&& constructor.type_constructor <= TYPE_ID_CELL))) return (sz)index;
 	}
 	return -1;
 }
@@ -250,7 +254,9 @@ fn usz delta_count_resumes(SurfaceExpr* expression, usz depth = 0) @private
 	if (!expression || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return 0;
 	switch (expression.kind)
 	{
-		case SURFACE_RESUME: return 1 + delta_count_resumes(expression.data.resume.value, depth + 1);
+		case SURFACE_RESUME:
+			return 1 + delta_count_resumes(expression.data.resume.value, depth + 1)
+				+ delta_count_resumes(expression.data.resume.next_state, depth + 1);
 		case SURFACE_LAMBDA: return 0;
 		case SURFACE_APPLICATION:
 			usz count = delta_count_resumes(expression.data.application.callee, depth + 1);
@@ -281,6 +287,7 @@ fn usz delta_count_resumes(SurfaceExpr* expression, usz depth = 0) @private
 			return count;
 		case SURFACE_HANDLER:
 			return delta_count_resumes(expression.data.handler.handled, depth + 1)
+				+ delta_count_resumes(expression.data.handler.initial_state, depth + 1)
 				+ delta_count_resumes(expression.data.handler.return_clause.body, depth + 1);
 		default: return 0;
 	}
@@ -381,17 +388,36 @@ fn DeltaNodeId delta_lower_handler(
 ) @private
 {
 	HandlerExpr* source = &expression.data.handler;
+	bool stateful = source.initial_state != null;
+	if (stateful)
+	{
+		lowerer.program.feature_manifest.required |= DELTA_FEATURE_HANDLER_STATE;
+		lowerer.program.feature_manifest.optional &= ~DELTA_FEATURE_HANDLER_STATE;
+		lowerer.program.helper_abi.features = lowerer.program.feature_manifest;
+	}
 	usz handler_index = (usz)lowerer.handlers.len();
 	lowerer.handlers.push({ });
 	usz handler_order = lowerer.handler_order++;
+	DeltaNodeId initial_state = stateful
+		? delta_lower_expression(lowerer, source.initial_state, scope)
+		: DELTA_NODE_INVALID;
+	TypeId state_type = stateful
+		? delta_node_static_type(lowerer, initial_state) : TYPE_ID_INVALID;
 	DeltaNodeId handled = delta_lower_expression(lowerer, source.handled, scope);
 	DeltaHandlerClauseDescriptor[] clauses = alloc::new_array(
 		lowerer.allocator, DeltaHandlerClauseDescriptor, (sz)source.clauses.len
 	);
 	DeltaNodeId[] inputs = alloc::new_array(
-		lowerer.allocator, DeltaNodeId, (sz)source.clauses.len + 2
+		lowerer.allocator, DeltaNodeId, (sz)source.clauses.len + (stateful ? 3 : 2)
 	);
 	inputs[0] = handled;
+	String[1] state_names = { source.state_name };
+	TypeId[1] state_types = { state_type };
+	DeltaLowerScope state_scope = {
+		.parent = scope,
+		.names = state_names[..],
+		.types = state_types[..],
+	};
 	foreach (clause_index, &clause : source.clauses)
 	{
 		sz effect_index = delta_effect_index(lowerer.program, clause.effect_name);
@@ -460,12 +486,14 @@ fn DeltaNodeId delta_lower_handler(
 			.handler_index = handler_index,
 			.effect = concrete_effect,
 			.operation = source_operation.id,
-			.multi = effect.multi,
+			.multi = source_operation.multi,
 			.result_type = operation_result,
 			.resume_count = resume_count,
+			.stateful = stateful,
+			.state_type = state_type,
 		};
 		DeltaLowerScope clause_scope = {
-			.parent = scope,
+			.parent = stateful ? &state_scope : scope,
 			.names = clause.parameters,
 			.types = parameter_types,
 			.resume = &resume,
@@ -496,7 +524,7 @@ fn DeltaNodeId delta_lower_handler(
 			.body = body,
 			.span = delta_record_span(lowerer, clause.span),
 			.resume_count = resume_count,
-			.multi = effect.multi,
+			.multi = source_operation.multi,
 		};
 	}
 	HandlerReturnClause* return_clause = &source.return_clause;
@@ -505,12 +533,13 @@ fn DeltaNodeId delta_lower_handler(
 	String[1] return_name = { return_clause.parameter };
 	TypeId[1] return_types = { return_type };
 	DeltaLowerScope return_scope = {
-		.parent = scope,
+		.parent = stateful ? &state_scope : scope,
 		.names = return_name[..],
 		.types = return_types[..],
 	};
 	DeltaNodeId return_body = delta_lower_expression(lowerer, return_clause.body, &return_scope);
 	inputs[source.clauses.len + 1] = return_body;
+	if (stateful) inputs[source.clauses.len + 2] = initial_state;
 	DeltaHandlerDescriptor handler = {
 		.stable_id = (uint)handler_index + 1,
 		.handled = handled,
@@ -522,10 +551,17 @@ fn DeltaNodeId delta_lower_handler(
 		.source_order = handler_order,
 	};
 	lowerer.handlers[(sz)handler_index] = handler;
+	String handler_state_name = stateful
+		? source.state_name.copy(lowerer.allocator) : (String){};
+	TypeId[] handler_state_types = stateful
+		? alloc::new_array(lowerer.allocator, TypeId, 1) : (TypeId[]){};
+	if (stateful) handler_state_types[0] = state_type;
 	return delta_node_with_span(lowerer, {
 		.kind = DELTA_HANDLER,
 		.static_type = TYPE_ID_ANY,
 		.descriptor = handler_index,
+		.name = handler_state_name,
+		.types = handler_state_types,
 		.inputs = inputs,
 	}, expression.span);
 }
@@ -1128,10 +1164,49 @@ fn DeltaNodeId delta_lower_expression(
 				delta_lower_error(lowerer, "one-shot effect continuation is resumed more than once", expression.span);
 				return DELTA_NODE_INVALID;
 			}
-			DeltaNodeId[] resume_inputs = alloc::new_array(lowerer.allocator, DeltaNodeId, 1);
-			resume_inputs[0] = delta_lower_expression(lowerer, expression.data.resume.value, scope);
-			TypeId[] resume_types = alloc::new_array(lowerer.allocator, TypeId, 1);
+			bool has_next_state = expression.data.resume.next_state != null;
+			if (has_next_state != resume.stateful)
+			{
+				delta_lower_error(
+					lowerer,
+					resume.stateful
+						? "stateful handler resume requires an explicit next state"
+						: "stateless handler resume cannot provide a next state",
+					expression.span
+				);
+				return DELTA_NODE_INVALID;
+			}
+			usz input_count = resume.stateful ? 2 : 1;
+			DeltaNodeId[] resume_inputs = alloc::new_array(
+				lowerer.allocator, DeltaNodeId, (sz)input_count
+			);
+			resume_inputs[0] = delta_lower_expression(
+				lowerer, expression.data.resume.value, scope
+			);
+			TypeId[] resume_types = alloc::new_array(
+				lowerer.allocator, TypeId, (sz)input_count
+			);
 			resume_types[0] = resume.result_type;
+			if (resume.stateful)
+			{
+				resume_inputs[1] = delta_lower_expression(
+					lowerer, expression.data.resume.next_state, scope
+				);
+				resume_types[1] = resume.state_type;
+				TypeId actual_state = delta_node_static_type(
+					lowerer, resume_inputs[1]
+				);
+				if (resume.state_type != TYPE_ID_ANY
+					&& actual_state != TYPE_ID_ANY
+					&& resume.state_type != actual_state)
+				{
+					delta_lower_error(
+						lowerer,
+						"stateful handler resume next state has the wrong type",
+						expression.data.resume.next_state.span
+					);
+				}
+			}
 			return delta_node_with_span(lowerer, {
 				.kind = DELTA_RESUME,
 				.static_type = TYPE_ID_ANY,
@@ -1254,6 +1329,8 @@ fn DeltaConstructorDescriptor[] delta_build_constructors(
 			if (reserved <= TYPE_ID_SUPERPOSITION) constructor_type = reserved;
 		}
 		TypeDescriptor* type = type_descriptor(&lowerer.program.types, constructor_type);
+		SymbolKey* constructor_key = type && constructor_type <= TYPE_ID_CELL
+			? &type.key : &type_decl.key;
 		String[] parameters = alloc::new_array(
 			lowerer.allocator, String, type_decl.parameters.len
 		);
@@ -1281,7 +1358,7 @@ fn DeltaConstructorDescriptor[] delta_build_constructors(
 			}
 		}
 		constructors[cursor] = {
-			.key = clone_symbol_key(&type_decl.key, lowerer.allocator),
+			.key = clone_symbol_key(constructor_key, lowerer.allocator),
 			.id = (uint)cursor + 1,
 			.name = type_decl.name.copy(lowerer.allocator),
 			.runtime_type = type_decl.parameters.len ? TYPE_ID_INVALID : constructor_type,
@@ -1368,6 +1445,7 @@ fn void delta_copy_effect_section(
 				.span = delta_record_span(lowerer, effect.span),
 				.host_kind = host_kind,
 				.ordered = host_kind != DELTA_EFFECT_PURE,
+				.multi = operation.multi,
 			};
 		}
 		section.effects[effect_index] = {
@@ -1419,11 +1497,13 @@ fn void delta_preintern_aggregate_types(DeltaProgramLowerer* lowerer) @private
 	{
 		TypeDescriptor* descriptor = &lowerer.program.types.descriptors[(sz)index];
 		if (descriptor.kind == TYPE_DESCRIPTOR_ABSTRACT) continue;
+		TypeId descriptor_id = descriptor.id;
+		MitosSpan descriptor_span = descriptor.span;
 		(void)delta_intern_unary_runtime_type(
-			lowerer, TYPE_ID_SUPERPOSITION, descriptor.id, descriptor.span
+			lowerer, TYPE_ID_SUPERPOSITION, descriptor_id, descriptor_span
 		);
 		(void)delta_intern_unary_runtime_type(
-			lowerer, TYPE_ID_ARRAY, descriptor.id, descriptor.span
+			lowerer, TYPE_ID_ARRAY, descriptor_id, descriptor_span
 		);
 	}
 }

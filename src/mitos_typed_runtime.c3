@@ -8,6 +8,13 @@ import std::os;
 import std::thread;
 import std::io;
 
+enum TypedDeltaCellLifecycle : char
+{
+ TYPED_CELL_ACTIVE,
+ TYPED_CELL_FROZEN,
+ TYPED_CELL_RELEASED,
+}
+
 enum TypedDeltaValueKind : char
 {
  TYPED_VALUE_I64,
@@ -19,6 +26,7 @@ enum TypedDeltaValueKind : char
  TYPED_VALUE_TYPE,
  TYPED_VALUE_ARRAY,
  TYPED_VALUE_SUPERPOSITION,
+ TYPED_VALUE_CELL,
  TYPED_VALUE_EFFECT_REQUEST,
 }
 
@@ -91,6 +99,7 @@ struct TypedDeltaHandlerActivation
 	usz handler_index;
 	mitos::DeltaHandlerDescriptor* handler;
 	TypedDeltaEnvironment environment;
+	TypedDeltaEnvironment handled_environment;
 	mitos::DeltaNodeId handler_node;
 	mitos::DeltaNodeId handled_root;
 	mitos::DeltaNodeId hole;
@@ -103,6 +112,9 @@ struct TypedDeltaHandlerActivation
  ulong effect_replay_lineage;
  ulong replay_root_lineage;
 	bool multi;
+	bool stateful;
+	String state_name;
+	mitos::TypeId state_type;
 	bool aborted;
 }
 
@@ -131,6 +143,11 @@ struct TypedDeltaValue
  ulong effect_replay_lineage;
  mitos::TypeId effect_result_type;
  bool effect_host_suspended;
+ mitos::TypeId cell_element_type;
+ TypedDeltaValue* cell_payload;
+ mitos_storage::StorageRuntime* cell_storage;
+ ulong cell_program_identity;
+ TypedDeltaCellLifecycle cell_lifecycle;
 }
 struct TypedDeltaExecutionStats
 {
@@ -329,6 +346,69 @@ fn void TypedDeltaRetainedAllocator.release(
 	self.live_bytes -= header.allocation_bytes;
 	self.backing.release(header.base, false);
 }
+/** Serializes access to caller allocators shared by typed runtime workers. */
+struct TypedDeltaSynchronizedAllocator (Allocator) @private
+{
+	Allocator backing;
+	Mutex mutex;
+}
+
+fn bool TypedDeltaSynchronizedAllocator.init(
+	&self,
+	Allocator backing
+)
+{
+	*self = { .backing = backing };
+	if (catch self.mutex.init())
+	{
+		*self = { };
+		return false;
+	}
+	return true;
+}
+
+fn void TypedDeltaSynchronizedAllocator.deinit(&self)
+{
+	self.mutex.destroy();
+	*self = { };
+}
+
+fn void*? TypedDeltaSynchronizedAllocator.acquire(
+	&self,
+	sz size,
+	AllocInitType init_type,
+	sz alignment
+) @dynamic
+{
+	self.mutex.lock();
+	defer self.mutex.unlock();
+	return self.backing.acquire(size, init_type, alignment);
+}
+
+fn void*? TypedDeltaSynchronizedAllocator.resize(
+	&self,
+	void* old_pointer,
+	sz size,
+	sz alignment
+) @dynamic
+{
+	self.mutex.lock();
+	defer self.mutex.unlock();
+	return self.backing.resize(old_pointer, size, alignment);
+}
+
+fn void TypedDeltaSynchronizedAllocator.release(
+	&self,
+	void* old_pointer,
+	bool is_aligned
+) @dynamic
+{
+	self.mutex.lock();
+	defer self.mutex.unlock();
+	self.backing.release(old_pointer, is_aligned);
+}
+
+
 
 struct TypedDeltaCloneBudget @private
 {
@@ -935,24 +1015,25 @@ fn void typed_delta_clone_effects(
  destination.operations = alloc::new_array(
   allocator, mitos::DeltaOperationDescriptor, source.operations.len
  );
- foreach (index, &operation : source.operations)
- {
-  mitos::DeltaOperationDescriptor clone = {
-   .key = mitos::clone_symbol_key(&operation.key, allocator),
-   .id = operation.id,
-   .effect = operation.effect,
-   .name = operation.name.copy(allocator),
-   .parameter_patterns = typed_delta_clone_strings(
-    operation.parameter_patterns, allocator
-   ),
-   .result_pattern = operation.result_pattern.copy(allocator),
-   .result_type = mitos::clone_type_pattern(
-    &operation.result_type, allocator
-   ),
-   .span = operation.span,
-   .host_kind = operation.host_kind,
-   .ordered = operation.ordered,
-  };
+	foreach (index, &operation : source.operations)
+	{
+		mitos::DeltaOperationDescriptor clone = {
+			.key = mitos::clone_symbol_key(&operation.key, allocator),
+			.id = operation.id,
+			.effect = operation.effect,
+			.name = operation.name.copy(allocator),
+			.parameter_patterns = typed_delta_clone_strings(
+				operation.parameter_patterns, allocator
+			),
+			.result_pattern = operation.result_pattern.copy(allocator),
+			.result_type = mitos::clone_type_pattern(
+				&operation.result_type, allocator
+			),
+			.span = operation.span,
+			.host_kind = operation.host_kind,
+			.ordered = operation.ordered,
+			.multi = operation.multi,
+		};
   clone.parameter_types = alloc::new_array(
    allocator, mitos::TypePattern, operation.parameter_types.len
   );
@@ -1133,7 +1214,10 @@ fn mitos::DeltaProgram* typed_delta_clone_program(
 
 struct TypedDeltaContext
 {
- Allocator allocator;
+	Allocator allocator;
+	Allocator base_allocator;
+	TypedDeltaSynchronizedAllocator* synchronized_allocator;
+	bool owns_synchronized_allocator;
  mitos::DeltaProgram* program;
  List{TypedDeltaValue*} values;
  mitos::DeltaProgram* owned_program;
@@ -1492,6 +1576,327 @@ fn mitos::DeltaOperationDescriptor* typed_delta_operation(
  if (index >= context.program.effects.operations.len) return null;
  return &context.program.effects.operations[index];
 }
+fn bool typed_delta_cell_type(
+ TypedDeltaContext* context,
+ mitos::TypeId type_id,
+ mitos::TypeId* element_type
+) @private
+{
+ *element_type = mitos::TYPE_ID_INVALID;
+ typed_delta_lock_registry(context);
+ mitos::TypeDescriptor* descriptor = mitos::type_descriptor(
+  &context.program.types, type_id
+ );
+ bool valid = descriptor
+  && descriptor.kind == mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_INSTANCE
+  && descriptor.constructor == mitos::TYPE_ID_CELL
+  && descriptor.arguments.len == 1;
+ if (valid) *element_type = descriptor.arguments[0];
+ typed_delta_unlock_registry(context);
+ return valid;
+}
+
+fn bool typed_delta_value_has_live_cell(
+ TypedDeltaContext* context,
+ TypedDeltaValue* value,
+ usz depth = 0
+) @private
+{
+ if (!value) return false;
+ if (depth >= TYPED_DELTA_MAX_NATIVE_DEPTH)
+ {
+  typed_delta_fail(
+   context, "Cell reachability check exceeds its runtime depth bound"
+  );
+  return true;
+ }
+ if (value.kind == TYPED_VALUE_CELL)
+ {
+  return value.cell_lifecycle == TYPED_CELL_ACTIVE;
+ }
+ switch (value.kind)
+ {
+  case TYPED_VALUE_CONSTRUCTOR:
+   foreach (field : value.fields)
+    if (typed_delta_value_has_live_cell(context, field, depth + 1)) return true;
+  case TYPED_VALUE_ARRAY:
+   foreach (element : value.elements)
+    if (typed_delta_value_has_live_cell(context, element, depth + 1)) return true;
+  case TYPED_VALUE_SUPERPOSITION:
+   foreach (&alternative : value.alternatives)
+    if (typed_delta_value_has_live_cell(
+     context, alternative.value, depth + 1
+    )) return true;
+  case TYPED_VALUE_CLOSURE:
+   foreach (&binding : value.closure.environment.bindings)
+    if (typed_delta_value_has_live_cell(
+     context, binding.value, depth + 1
+    )) return true;
+  case TYPED_VALUE_EFFECT_REQUEST:
+   foreach (argument : value.effect_arguments)
+    if (typed_delta_value_has_live_cell(
+     context, argument, depth + 1
+    )) return true;
+  default:
+ }
+ return false;
+}
+
+fn bool typed_delta_environment_has_live_cell(
+ TypedDeltaContext* context,
+ TypedDeltaEnvironment environment
+) @private
+{
+ foreach (&binding : environment.bindings)
+  if (typed_delta_value_has_live_cell(context, binding.value)) return true;
+ return false;
+}
+
+fn bool typed_delta_immutable_copyable(
+ TypedDeltaContext* context,
+ TypedDeltaValue* value,
+ usz depth = 0
+) @private
+{
+ if (!value || depth >= TYPED_DELTA_MAX_NATIVE_DEPTH) return false;
+ if (value.kind == TYPED_VALUE_CELL
+  || value.kind == TYPED_VALUE_CLOSURE
+  || value.kind == TYPED_VALUE_EFFECT_REQUEST) return false;
+ mitos::LayoutDescriptor layout;
+ if (!typed_delta_layout(context, value.type_id, &layout)
+  || (layout.copy_policy != mitos::CopyPolicy.COPY_TRIVIAL
+   && layout.copy_policy
+    != mitos::CopyPolicy.COPY_SHARED_IMMUTABLE)) return false;
+ switch (value.kind)
+ {
+  case TYPED_VALUE_CONSTRUCTOR:
+   foreach (field : value.fields)
+    if (!typed_delta_immutable_copyable(context, field, depth + 1)) return false;
+  case TYPED_VALUE_ARRAY:
+   foreach (element : value.elements)
+    if (!typed_delta_immutable_copyable(
+     context, element, depth + 1
+    )) return false;
+  case TYPED_VALUE_SUPERPOSITION:
+   foreach (&alternative : value.alternatives)
+    if (!typed_delta_immutable_copyable(
+     context, alternative.value, depth + 1
+    )) return false;
+  default:
+ }
+ return true;
+}
+
+fn void typed_delta_fail_cell_storage(
+ TypedDeltaContext* context,
+ mitos_storage::StorageError error
+) @private
+{
+ if (context.shared_budget_mutex
+  && error == mitos_storage::StorageError.STORAGE_LIMIT)
+ {
+  context.shared_budget_exhausted = true;
+ }
+ switch (error)
+ {
+  case mitos_storage::StorageError.STORAGE_NOT_INITIALIZED:
+   typed_delta_fail(context, "Cell storage runtime is unavailable");
+  case mitos_storage::StorageError.STORAGE_INVALID_HANDLE:
+  case mitos_storage::StorageError.STORAGE_STALE_VIEW:
+  case mitos_storage::StorageError.STORAGE_ALREADY_RELEASED:
+   typed_delta_fail(context, "Cell storage capability is stale or released");
+  case mitos_storage::StorageError.STORAGE_POLICY_VIOLATION:
+   typed_delta_fail(context, "Cell storage policy validation failed");
+  case mitos_storage::StorageError.STORAGE_BOUNDS:
+  case mitos_storage::StorageError.STORAGE_ALIGNMENT:
+  case mitos_storage::StorageError.STORAGE_OVERFLOW:
+  case mitos_storage::StorageError.STORAGE_INVALID_LAYOUT:
+   typed_delta_fail(context, "Cell storage sentinel layout is invalid");
+  case mitos_storage::StorageError.STORAGE_LIMIT:
+   typed_delta_fail(context, "Cell storage resource limit exceeded");
+  case mitos_storage::StorageError.STORAGE_BUSY:
+   typed_delta_fail(context, "Cell storage has an outstanding view");
+  default:
+   typed_delta_fail(context, "Cell storage operation failed");
+ }
+}
+
+fn bool typed_delta_pattern_variable(
+ mitos::TypePattern* pattern,
+ String variable
+) @private
+{
+ return pattern.kind == mitos::TypePatternKind.TYPE_PATTERN_VARIABLE
+  && pattern.variable == variable && !pattern.constructor
+  && !pattern.arguments.len;
+}
+
+fn bool typed_delta_pattern_cell(
+ mitos::TypePattern* pattern,
+ String variable
+) @private
+{
+ return pattern.kind == mitos::TypePatternKind.TYPE_PATTERN_APPLICATION
+  && !pattern.variable.len && pattern.constructor == mitos::TYPE_ID_CELL
+  && pattern.arguments.len == 1
+  && typed_delta_pattern_variable(&pattern.arguments[0], variable);
+}
+
+fn bool typed_delta_pattern_exact(
+ mitos::TypePattern* pattern,
+ mitos::TypeId type_id
+) @private
+{
+ return pattern.kind == mitos::TypePatternKind.TYPE_PATTERN_EXACT
+  && !pattern.variable.len && pattern.constructor == type_id
+  && !pattern.arguments.len;
+}
+
+fn bool typed_delta_cells_operation_signature(
+ mitos::DeltaOperationDescriptor* operation,
+ usz ordinal,
+ String parameter
+) @private
+{
+ if (!operation
+  || operation.parameter_patterns.len != operation.parameter_types.len)
+ {
+  return false;
+ }
+ switch (ordinal)
+ {
+  case 0:
+   return operation.name == "create"
+    && operation.parameter_types.len == 1
+    && typed_delta_pattern_variable(
+     &operation.parameter_types[0], parameter
+    )
+    && typed_delta_pattern_cell(&operation.result_type, parameter);
+  case 1:
+   return operation.name == "read"
+    && operation.parameter_types.len == 1
+    && typed_delta_pattern_cell(&operation.parameter_types[0], parameter)
+    && typed_delta_pattern_variable(&operation.result_type, parameter);
+  case 2:
+   return operation.name == "write"
+    && operation.parameter_types.len == 2
+    && typed_delta_pattern_cell(&operation.parameter_types[0], parameter)
+    && typed_delta_pattern_variable(
+     &operation.parameter_types[1], parameter
+    )
+    && typed_delta_pattern_exact(
+     &operation.result_type, mitos::TYPE_ID_UNIT
+    );
+  case 3:
+   return operation.name == "freeze"
+    && operation.parameter_types.len == 1
+    && typed_delta_pattern_cell(&operation.parameter_types[0], parameter)
+    && typed_delta_pattern_variable(&operation.result_type, parameter);
+  default: return false;
+ }
+}
+
+fn bool typed_delta_cells_operation(
+ TypedDeltaContext* context,
+ mitos::DeltaNode* node,
+ mitos::DeltaOperationDescriptor* performed,
+ usz* operation_ordinal,
+ mitos::TypeId* element_type,
+ mitos::TypeId* cell_type
+) @private
+{
+ if (!(context.program.feature_manifest.required
+   & mitos::DELTA_FEATURE_AFFINE_CELLS)
+  || !performed || node.integer <= 0) return false;
+ mitos::DeltaEffectInstanceDescriptor* instance = null;
+ foreach (&candidate : context.program.effects.instances)
+ {
+  if (candidate.id == (mitos::EffectId)node.integer)
+  {
+   instance = candidate;
+   break;
+  }
+ }
+ if (!instance || !instance.constructor || instance.arguments.len != 1
+  || (usz)instance.constructor > context.program.effects.effects.len)
+ {
+  return false;
+ }
+ mitos::DeltaEffectDescriptor* effect =
+  &context.program.effects.effects[(usz)instance.constructor - 1];
+ if (effect.id != instance.constructor || effect.name != "Cells"
+  || effect.multi || effect.parameters.len != 1
+  || effect.operations.len != 4
+  || !mitos::symbol_key_is_canonical(&effect.key)
+  || effect.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
+  || effect.key.name != effect.name || effect.key.arity != 1
+  || !mitos::module_key_equal(
+   &effect.key.owner, &context.program.module_key
+  )
+  || !mitos::symbol_key_is_canonical(&instance.key)
+  || instance.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
+  || instance.key.name != effect.name || instance.key.arity != 1
+  || !mitos::module_key_equal(
+   &instance.key.owner, &context.program.module_key
+  )) return false;
+ usz matched = usz::max;
+ foreach (ordinal, operation_id : effect.operations)
+ {
+  if (!operation_id
+   || (usz)operation_id > context.program.effects.operations.len)
+  {
+   return false;
+  }
+  mitos::DeltaOperationDescriptor* operation =
+   &context.program.effects.operations[(usz)operation_id - 1];
+  if (operation.id != operation_id || operation.effect != effect.id
+   || operation.host_kind != mitos::DeltaEffectHostKind.DELTA_EFFECT_ORDERED
+   || !operation.ordered
+   || !mitos::symbol_key_is_canonical(&operation.key)
+   || operation.key.kind
+    != mitos::SymbolKind.SYMBOL_EFFECT_OPERATION
+   || operation.key.name != operation.name
+   || operation.key.arity != operation.parameter_types.len
+   || !mitos::module_key_equal(
+    &operation.key.owner, &context.program.module_key
+   )
+   || !typed_delta_cells_operation_signature(
+    operation, (usz)ordinal, effect.parameters[0]
+   )) return false;
+  if (operation == performed) matched = (usz)ordinal;
+ }
+ if (matched == usz::max) return false;
+ mitos::TypeId expected_element = instance.arguments[0];
+ mitos::TypeId expected_cell = matched == 0
+  ? node.result_type
+  : node.types.len ? node.types[0] : mitos::TYPE_ID_INVALID;
+ mitos::TypeId actual_element;
+ if (!typed_delta_cell_type(context, expected_cell, &actual_element)
+  || actual_element != expected_element) return false;
+ bool concrete = node.result_type
+  && node.types.len == performed.parameter_types.len + 1
+  && node.types[node.types.len - 1] == node.result_type;
+ switch (matched)
+ {
+  case 0:
+   concrete = concrete && node.types[0] == expected_element
+    && node.result_type == expected_cell;
+  case 1:
+  case 3:
+   concrete = concrete && node.types[0] == expected_cell
+    && node.result_type == expected_element;
+  case 2:
+   concrete = concrete && node.types[0] == expected_cell
+    && node.types[1] == expected_element
+    && node.result_type == mitos::TYPE_ID_UNIT;
+  default:
+ }
+ if (!concrete) return false;
+ *operation_ordinal = matched;
+ *element_type = expected_element;
+ *cell_type = expected_cell;
+ return true;
+}
 
 fn TypedDeltaValue* typed_delta_effect_request(
  TypedDeltaContext* context,
@@ -1590,6 +1995,273 @@ fn TypedDeltaValue* typed_delta_type(TypedDeltaContext* context, mitos::TypeId r
  });
 }
 
+fn TypedDeltaValue* typed_delta_cell_create(
+ TypedDeltaContext* context,
+ TypedDeltaValue* payload,
+ mitos::TypeId element_type,
+ mitos::TypeId cell_type
+) @private
+{
+ if (!payload || payload.type_id != element_type
+  || !typed_delta_immutable_copyable(context, payload)
+  || typed_delta_value_has_live_cell(context, payload))
+ {
+  if (!context.failed) typed_delta_fail(
+   context,
+   "Cell create payload must be immutable-copyable and contain no live Cell"
+  );
+  return null;
+ }
+ mitos::LayoutDescriptor descriptor;
+ if (!typed_delta_layout(context, cell_type, &descriptor)
+  || descriptor.copy_policy != mitos::CopyPolicy.COPY_AFFINE)
+ {
+  typed_delta_fail(context, "Cell type has no affine runtime layout");
+  return null;
+ }
+ mitos_storage::LayoutHandleResult layout = mitos_storage::register_layout(
+  context.storage, cell_type, &descriptor
+ );
+ if (layout.error != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, layout.error);
+  return null;
+ }
+ if (!typed_delta_charge(context, 1)) return null;
+ mitos_storage::StorageHandleResult allocated =
+  mitos_storage::allocate_affine_bytes(
+   context.storage, layout.handle, 1, 1, 1, 1
+  );
+ if (allocated.error != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, allocated.error);
+  return null;
+ }
+ context.storage_payload_bytes++;
+ TypedDeltaValue* cell = typed_delta_value(context, {
+  .kind = TYPED_VALUE_CELL,
+  .type_id = cell_type,
+  .storage = allocated.handle,
+  .storage_count = 1,
+  .storage_stride = 1,
+  .cell_element_type = element_type,
+  .cell_payload = payload,
+  .cell_storage = context.storage,
+  .cell_program_identity = context.program.runtime_identity,
+  .cell_lifecycle = TYPED_CELL_ACTIVE,
+ });
+ if (!cell)
+ {
+  (void)mitos_storage::release(context.storage, allocated.handle);
+ }
+ return cell;
+}
+
+fn bool typed_delta_validate_cell(
+ TypedDeltaContext* context,
+ TypedDeltaValue* cell,
+ mitos::TypeId element_type,
+ mitos::TypeId cell_type
+) @private
+{
+ if (!cell || cell.kind != TYPED_VALUE_CELL)
+ {
+  typed_delta_fail(context, "Cells operation requires a Cell value");
+  return false;
+ }
+ if (cell.cell_lifecycle == TYPED_CELL_FROZEN)
+ {
+  typed_delta_fail(context, "Cell is frozen and cannot be reused");
+  return false;
+ }
+ if (cell.cell_lifecycle == TYPED_CELL_RELEASED)
+ {
+  typed_delta_fail(context, "Cell is released and cannot be reused");
+  return false;
+ }
+ if (cell.cell_program_identity != context.program.runtime_identity)
+ {
+  typed_delta_fail(context, "Cell belongs to a different DeltaProgram");
+  return false;
+ }
+ if (!cell.cell_storage || cell.cell_storage != context.storage
+  || cell.storage.runtime_identity == 0)
+ {
+  typed_delta_fail(context, "Cell belongs to a different storage runtime");
+  return false;
+ }
+ mitos::TypeId actual_element;
+ if (cell.type_id != cell_type || cell.cell_element_type != element_type
+  || !typed_delta_cell_type(context, cell.type_id, &actual_element)
+  || actual_element != element_type || !cell.cell_payload
+  || cell.cell_payload.type_id != element_type)
+ {
+  typed_delta_fail(context, "Cell element type does not match the Cells instance");
+  return false;
+ }
+ if (!cell.storage.generation)
+ {
+  typed_delta_fail(context, "Cell storage capability is stale or released");
+  return false;
+ }
+ return true;
+}
+
+fn bool typed_delta_cell_view(
+ TypedDeltaContext* context,
+ TypedDeltaValue* cell,
+ mitos_storage::StorageView* view
+) @private
+{
+ mitos_storage::StorageViewResult opened = mitos_storage::view(
+  cell.cell_storage, cell.storage, 0, 1, 1, 1
+ );
+ if (opened.error != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, opened.error);
+  return false;
+ }
+ *view = opened.view;
+ return true;
+}
+
+fn TypedDeltaValue* typed_delta_cell_read(
+ TypedDeltaContext* context,
+ TypedDeltaValue* cell,
+ mitos::TypeId element_type,
+ mitos::TypeId cell_type
+) @private
+{
+ if (!typed_delta_validate_cell(
+  context, cell, element_type, cell_type
+ )) return null;
+ mitos_storage::StorageView view;
+ if (!typed_delta_cell_view(context, cell, &view)) return null;
+ char[1] sentinel;
+ mitos_storage::StorageError loaded = mitos_storage::load(
+  cell.cell_storage, &view, 0, sentinel[..]
+ );
+ mitos_storage::StorageError closed = mitos_storage::close_view(
+  cell.cell_storage, &view
+ );
+ if (loaded != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, loaded);
+  return null;
+ }
+ if (closed != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, closed);
+  return null;
+ }
+ return cell.cell_payload;
+}
+
+fn TypedDeltaValue* typed_delta_cell_write(
+ TypedDeltaContext* context,
+ TypedDeltaValue* cell,
+ TypedDeltaValue* payload,
+ mitos::TypeId element_type,
+ mitos::TypeId cell_type
+) @private
+{
+ if (!typed_delta_validate_cell(
+  context, cell, element_type, cell_type
+ )) return null;
+ if (!payload || payload.type_id != element_type
+  || !typed_delta_immutable_copyable(context, payload)
+  || typed_delta_value_has_live_cell(context, payload))
+ {
+  if (!context.failed) typed_delta_fail(
+   context,
+   "Cell write payload must be immutable-copyable and contain no live Cell"
+  );
+  return null;
+ }
+ mitos_storage::StorageView view;
+ if (!typed_delta_cell_view(context, cell, &view)) return null;
+ char[1] sentinel = { 1 };
+ mitos_storage::StorageError stored = mitos_storage::store(
+  cell.cell_storage, &view, 0, sentinel[..]
+ );
+ mitos_storage::StorageError closed = mitos_storage::close_view(
+  cell.cell_storage, &view
+ );
+ if (stored != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, stored);
+  return null;
+ }
+ if (closed != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, closed);
+  return null;
+ }
+ cell.cell_payload = payload;
+ return typed_delta_unit(context);
+}
+
+fn TypedDeltaValue* typed_delta_cell_freeze(
+ TypedDeltaContext* context,
+ TypedDeltaValue* cell,
+ mitos::TypeId element_type,
+ mitos::TypeId cell_type
+) @private
+{
+ if (!typed_delta_validate_cell(
+  context, cell, element_type, cell_type
+ )) return null;
+ mitos_storage::StorageHandleResult frozen = mitos_storage::freeze(
+  cell.cell_storage, cell.storage
+ );
+ if (frozen.error != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, frozen.error);
+  return null;
+ }
+ cell.cell_lifecycle = TYPED_CELL_FROZEN;
+ cell.storage = { };
+ mitos_storage::StorageError released = mitos_storage::release(
+  cell.cell_storage, frozen.handle
+ );
+ if (released != mitos_storage::StorageError.STORAGE_OK)
+ {
+  typed_delta_fail_cell_storage(context, released);
+  return null;
+ }
+ return cell.cell_payload;
+}
+
+fn TypedDeltaValue* typed_delta_execute_cell_operation(
+ TypedDeltaContext* context,
+ usz operation,
+ TypedDeltaValue*[] arguments,
+ mitos::TypeId element_type,
+ mitos::TypeId cell_type
+) @private
+{
+ switch (operation)
+ {
+  case 0:
+   return typed_delta_cell_create(
+    context, arguments[0], element_type, cell_type
+   );
+  case 1:
+   return typed_delta_cell_read(
+    context, arguments[0], element_type, cell_type
+   );
+  case 2:
+   return typed_delta_cell_write(
+    context, arguments[0], arguments[1], element_type, cell_type
+   );
+  case 3:
+   return typed_delta_cell_freeze(
+    context, arguments[0], element_type, cell_type
+   );
+  default: unreachable("validated Cells operation became unreachable");
+ }
+}
+
 fn mitos::TypeId typed_delta_aggregate_type(
 	TypedDeltaContext* context,
 	mitos::TypeId constructor,
@@ -1656,6 +2328,17 @@ fn TypedDeltaValue* typed_delta_superposition_owned(
 		);
 		typed_delta_free_alternatives(context, alternatives);
 		return null;
+	}
+	foreach (&alternative : alternatives)
+	{
+		if (typed_delta_value_has_live_cell(context, alternative.value))
+		{
+			if (!context.failed) typed_delta_fail(
+				context, "live Cell cannot be embedded in a superposition"
+			);
+			typed_delta_free_alternatives(context, alternatives);
+			return null;
+		}
 	}
 	mitos::TypeId element_type = mitos::TYPE_ID_INVALID;
 	foreach (&alternative : alternatives)
@@ -1807,6 +2490,15 @@ fn TypedDeltaValue* typed_delta_array_owned(
  mitos::TypeId element_type
 ) @private
 {
+ foreach (element : elements)
+ {
+  if (!typed_delta_value_has_live_cell(context, element)) continue;
+  if (!context.failed) typed_delta_fail(
+   context, "live Cell cannot be embedded in an Array"
+  );
+  alloc::free(context.allocator, elements);
+  return null;
+ }
  mitos::TypeId aggregate_type = typed_delta_aggregate_type(
   context, mitos::TYPE_ID_ARRAY, element_type
  );
@@ -2229,6 +2921,13 @@ fn bool typed_delta_host_view(
   .type_id = value ? value.type_id : mitos::TYPE_ID_INVALID,
  };
  if (!value) return true;
+ if (typed_delta_value_has_live_cell(context, value))
+ {
+  if (!context.failed) typed_delta_fail(
+   context, "external host ABI 2.0 cannot expose a live Cell"
+  );
+  return false;
+ }
  switch (value.kind)
  {
   case TYPED_VALUE_I64:
@@ -2646,6 +3345,18 @@ fn TypedDeltaValue* typed_delta_constructor_values(
 		typed_delta_fail(context, "constructor node disagrees with its field layout");
 		return null;
 	}
+	if (constructor.runtime_type == mitos::TYPE_ID_UNIT && !arguments.len)
+	{
+		return typed_delta_unit(context);
+	}
+	foreach (argument : arguments)
+	{
+		if (!typed_delta_value_has_live_cell(context, argument)) continue;
+		if (!context.failed) typed_delta_fail(
+			context, "live Cell cannot be embedded in a constructor value"
+		);
+		return null;
+	}
 	usz field_bytes = arguments.len * (usz)usz::size;
 	usz type_bytes = arguments.len * (usz)mitos::TypeId::size;
 	if (!typed_delta_charge(context, field_bytes + type_bytes)) return null;
@@ -3048,11 +3759,28 @@ fn TypedDeltaValue* typed_delta_effect_values(
  mitos::DeltaOperationDescriptor* operation = typed_delta_operation(
   context, node.descriptor
  );
+ bool lexically_handled = typed_delta_handler_scope_handles(
+  context, (mitos::EffectId)node.integer
+ );
+ if (!lexically_handled)
+ {
+  usz cell_operation;
+  mitos::TypeId cell_element_type;
+  mitos::TypeId cell_type;
+  if (typed_delta_cells_operation(
+   context, node, operation, &cell_operation, &cell_element_type, &cell_type
+  ))
+  {
+   TypedDeltaValue* cell_result = typed_delta_execute_cell_operation(
+    context, cell_operation, arguments, cell_element_type, cell_type
+   );
+   if (cell_result && !context.failed) context.stats.ordered_effect_commits++;
+   return cell_result;
+  }
+ }
  bool external_work = operation
   && operation.host_kind == DELTA_EFFECT_EXTERNAL
-  && !typed_delta_handler_scope_handles(
-   context, (mitos::EffectId)node.integer
-  );
+  && !lexically_handled;
  if (external_work)
  {
   TypedDeltaExternalResult* replay = typed_delta_external_slot(
@@ -3557,6 +4285,14 @@ fn TypedDeltaValue* typed_delta_lift_values(
 	if (!lifted) return typed_delta_scalar_lift_operation(
 		context, node, environment, inputs, operation, depth
 	);
+	foreach (input : inputs)
+	{
+		if (!typed_delta_value_has_live_cell(context, input)) continue;
+		if (!context.failed) typed_delta_fail(
+			context, "superposition lifting cannot replicate a live Cell"
+		);
+		return null;
+	}
 	if (inputs.len > usz::max / (
 		(usz)TypedDeltaSelection::size + (usz)usz::size
 	) || !typed_delta_charge(
@@ -3696,6 +4432,13 @@ fn TypedDeltaValue* typed_delta_collapse(
 		typed_delta_fail(context, "collapse strictly requires a superposition");
 		return null;
 	}
+	if (typed_delta_value_has_live_cell(context, value))
+	{
+		if (!context.failed) typed_delta_fail(
+			context, "collapse cannot replicate a live Cell"
+		);
+		return null;
+	}
 	usz bytes = value.alternatives.len * (usz)usz::size;
 	if (!typed_delta_charge(context, bytes)) return null;
 	TypedDeltaValue*[] elements = alloc::new_array(
@@ -3768,6 +4511,16 @@ fn TypedDeltaValue* typed_delta_handle_request(
 		typed_delta_fail(context, "effect request arguments disagree with the handler clause");
 		return null;
 	}
+	if (selected.multi && (
+		typed_delta_environment_has_live_cell(context, environment)
+		|| typed_delta_value_has_live_cell(context, request)
+	))
+	{
+		if (!context.failed) typed_delta_fail(
+			context, "multi-shot continuation cannot capture a live Cell"
+		);
+		return null;
+	}
 	TypedDeltaBinding[] clause_environment = typed_delta_environment(
 		context, environment, selected.parameters.len
 	);
@@ -3789,6 +4542,10 @@ fn TypedDeltaValue* typed_delta_handle_request(
 		.handler_index = node.descriptor,
 		.handler = handler,
 		.environment = environment,
+		.handled_environment = node.name.len && environment.bindings.len
+			? { .bindings = environment.bindings[
+				:(sz)(environment.bindings.len - 1)
+			] } : environment,
 		.handler_node = (mitos::DeltaNodeId)node.stable_id,
 		.handled_root = handler.handled,
 		.hole = request.effect_node,
@@ -3802,6 +4559,10 @@ fn TypedDeltaValue* typed_delta_handle_request(
 		.effect_replay_lineage = request.effect_replay_lineage,
 		.replay_root_lineage = replay_root_lineage,
 		.multi = selected.multi,
+		.stateful = node.name.len != 0,
+		.state_name = node.name,
+		.state_type = node.types.len == 1
+			? node.types[0] : mitos::TYPE_ID_INVALID,
 	};
 	context.activation = &activation;
 	context.stats.effects_handled++;
@@ -3830,35 +4591,74 @@ fn TypedDeltaValue* typed_delta_handler(
 		typed_delta_fail(context, "handler boundary has invalid Delta metadata");
 		return null;
 	}
- mitos::DeltaHandlerDescriptor* handler =
-  &context.program.effects.handlers[node.descriptor];
- ulong replay_root_lineage = context.replay_lineage;
- TypedDeltaHandlerScope scope = {
-  .parent = context.handler_scope,
-  .handler = handler,
- };
- context.handler_scope = &scope;
+	mitos::DeltaHandlerDescriptor* handler =
+		&context.program.effects.handlers[node.descriptor];
+	bool stateful = node.name.len != 0;
+	usz expected_inputs = handler.clauses.len + (stateful ? 3 : 2);
+	if (node.inputs.len != expected_inputs
+		|| node.types.len != (stateful ? 1 : 0))
+	{
+		typed_delta_fail(context, "handler boundary has invalid state metadata");
+		return null;
+	}
+	TypedDeltaEnvironment handler_environment = environment;
+	if (stateful)
+	{
+		TypedDeltaValue* initial_state = typed_delta_evaluate(
+			context, node.inputs[node.inputs.len - 1], environment, depth + 1
+		);
+		if (context.failed || typed_delta_is_effect(initial_state))
+		{
+			return initial_state;
+		}
+		if (!typed_delta_assert_type(
+			context, initial_state.type_id, node.types[0]
+		)) return null;
+		TypedDeltaBinding[] state_bindings = typed_delta_environment(
+			context, environment, 1
+		);
+		if (context.failed
+			|| state_bindings.len != environment.bindings.len + 1) return null;
+		state_bindings[environment.bindings.len] = {
+			.name = node.name,
+			.value = initial_state,
+		};
+		handler_environment = { .bindings = state_bindings };
+	}
+	ulong replay_root_lineage = context.replay_lineage;
+	TypedDeltaHandlerScope scope = {
+		.parent = context.handler_scope,
+		.handler = handler,
+	};
+	context.handler_scope = &scope;
 	TypedDeltaValue* handled = typed_delta_evaluate(
-  context, node.inputs[0], environment, depth + 1
- );
- context.handler_scope = scope.parent;
+		context, node.inputs[0], environment, depth + 1
+	);
+	context.handler_scope = scope.parent;
 	if (context.failed) return null;
 	if (typed_delta_is_effect(handled))
 	{
 		return typed_delta_handle_request(
-   context, node, environment, handled, replay_root_lineage, depth + 1
-  );
+			context, node, handler_environment, handled,
+			replay_root_lineage, depth + 1
+		);
 	}
 	TypedDeltaHandlerActivation activation = {
 		.handler_index = node.descriptor,
 		.handler = handler,
-		.environment = environment,
+		.environment = handler_environment,
+		.handled_environment = environment,
 		.handler_node = (mitos::DeltaNodeId)node.stable_id,
 		.handled_root = node.inputs[0],
 		.generation = context.program.effects.epoch,
 		.replay_root_lineage = replay_root_lineage,
+		.stateful = stateful,
+		.state_name = node.name,
+		.state_type = stateful ? node.types[0] : mitos::TYPE_ID_INVALID,
 	};
-	return typed_delta_handler_return(context, &activation, handled, depth + 1);
+	return typed_delta_handler_return(
+		context, &activation, handled, depth + 1
+	);
 }
 
 
@@ -3866,6 +4666,7 @@ fn TypedDeltaValue* typed_delta_resume_graph(
 	TypedDeltaContext* context,
 	TypedDeltaHandlerActivation* activation,
 	TypedDeltaValue* resumed,
+	TypedDeltaValue* next_state,
 	usz depth
 ) @private
 {
@@ -3885,20 +4686,60 @@ fn TypedDeltaValue* typed_delta_resume_graph(
 		.lineage = activation.effect_replay_lineage,
 		.replay_lineage = branch_lineage,
 	};
- usz previous_occurrence = context.current_occurrence_order;
- usz previous_source_order = context.parallel_source_order;
- ulong previous_lineage = context.replay_lineage;
- context.current_occurrence_order = 0;
- context.parallel_source_order = activation.effect_source_order;
- context.replay_lineage = activation.replay_root_lineage;
+	TypedDeltaHandlerActivation branch_activation = *activation;
+	if (activation.stateful)
+	{
+		if (!next_state || !typed_delta_assert_type(
+			context, next_state.type_id, activation.state_type
+		)) return null;
+		TypedDeltaBinding[] branch_bindings = typed_delta_environment(
+			context, activation.environment, 0
+		);
+		if (context.failed
+			|| branch_bindings.len != activation.environment.bindings.len)
+		{
+			return null;
+		}
+		bool rebound = false;
+		for (sz binding_index = branch_bindings.len - 1;
+			binding_index >= 0; binding_index--)
+		{
+			if (branch_bindings[binding_index].name != activation.state_name) continue;
+			branch_bindings[binding_index].value = next_state;
+			rebound = true;
+			break;
+		}
+		if (!rebound)
+		{
+			typed_delta_fail(
+				context, "stateful continuation lost its immutable state snapshot"
+			);
+			return null;
+		}
+		branch_activation.environment = { .bindings = branch_bindings };
+	}
+	else if (next_state)
+	{
+		typed_delta_fail(
+			context, "stateless continuation received an unexpected state snapshot"
+		);
+		return null;
+	}
+	usz previous_occurrence = context.current_occurrence_order;
+	usz previous_source_order = context.parallel_source_order;
+	ulong previous_lineage = context.replay_lineage;
+	context.current_occurrence_order = 0;
+	context.parallel_source_order = activation.effect_source_order;
+	context.replay_lineage = activation.replay_root_lineage;
 	context.substitution = &substitution;
- TypedDeltaHandlerScope replay_scope = {
-  .parent = context.handler_scope,
-  .handler = activation.handler,
- };
- context.handler_scope = &replay_scope;
+	TypedDeltaHandlerScope replay_scope = {
+		.parent = context.handler_scope,
+		.handler = activation.handler,
+	};
+	context.handler_scope = &replay_scope;
 	TypedDeltaValue* continued = typed_delta_evaluate(
-		context, activation.handled_root, activation.environment, depth + 1
+		context, activation.handled_root,
+		branch_activation.handled_environment, depth + 1
 	);
  context.handler_scope = replay_scope.parent;
 	if (context.failed)
@@ -3923,13 +4764,15 @@ fn TypedDeltaValue* typed_delta_resume_graph(
 			return null;
 		}
 		result = typed_delta_handle_request(
-			context, handler_node, activation.environment, continued,
+			context, handler_node, branch_activation.environment, continued,
 			activation.replay_root_lineage, depth + 1
 		);
 	}
 	else
 	{
-		result = typed_delta_handler_return(context, activation, continued, depth + 1);
+		result = typed_delta_handler_return(
+			context, &branch_activation, continued, depth + 1
+		);
 	}
  context.current_occurrence_order = previous_occurrence;
  context.parallel_source_order = previous_source_order;
@@ -3959,6 +4802,7 @@ fn void typed_delta_context_init(
 {
  *context = {
   .allocator = allocator,
+  .base_allocator = allocator,
   .program = program,
   .pool = pool,
   .host_entries = host_entries,
@@ -4210,6 +5054,105 @@ fn bool typed_delta_order_parallel_roots(
  return true;
 }
 
+fn bool typed_delta_value_reaches_cell(
+ TypedDeltaValue* value,
+ TypedDeltaValue* target,
+ usz depth = 0
+) @private
+{
+ if (!value || depth >= TYPED_DELTA_MAX_NATIVE_DEPTH) return false;
+ if (value == target) return true;
+ switch (value.kind)
+ {
+  case TYPED_VALUE_CONSTRUCTOR:
+   foreach (field : value.fields)
+    if (typed_delta_value_reaches_cell(field, target, depth + 1)) return true;
+  case TYPED_VALUE_ARRAY:
+   foreach (element : value.elements)
+    if (typed_delta_value_reaches_cell(element, target, depth + 1)) return true;
+  case TYPED_VALUE_SUPERPOSITION:
+   foreach (&alternative : value.alternatives)
+    if (typed_delta_value_reaches_cell(
+     alternative.value, target, depth + 1
+    )) return true;
+  case TYPED_VALUE_CLOSURE:
+   foreach (&binding : value.closure.environment.bindings)
+    if (typed_delta_value_reaches_cell(
+     binding.value, target, depth + 1
+    )) return true;
+  case TYPED_VALUE_EFFECT_REQUEST:
+   foreach (argument : value.effect_arguments)
+    if (typed_delta_value_reaches_cell(
+     argument, target, depth + 1
+    )) return true;
+  default:
+ }
+ return false;
+}
+
+fn bool typed_delta_root_references_name(
+ TypedDeltaContext* context,
+ mitos::DeltaNodeId node_id,
+ String name,
+ usz depth = 0
+) @private
+{
+ if (depth >= TYPED_DELTA_MAX_NATIVE_DEPTH) return true;
+ mitos::DeltaNode* node = mitos::delta_node(context.program, node_id);
+ if (!node) return true;
+ if (node.kind == DELTA_LAMBDA
+  || (node.kind == DELTA_LOCAL && node.name == name)) return true;
+ foreach (input : node.inputs)
+  if (typed_delta_root_references_name(
+   context, input, name, depth + 1
+  )) return true;
+ foreach (&branch : node.branches)
+  if (typed_delta_root_references_name(
+   context, branch.body, name, depth + 1
+  )) return true;
+ return false;
+}
+
+fn bool typed_delta_preflight_parallel_cells(
+ TypedDeltaContext* context,
+ mitos::DeltaNodeId[] nodes,
+ usz[] ordered_indices,
+ TypedDeltaEnvironment environment
+) @private
+{
+ if (nodes.len < 2 || !environment.bindings.len) return true;
+ foreach (cell : context.values)
+ {
+  if (cell.kind != TYPED_VALUE_CELL
+   || cell.cell_lifecycle != TYPED_CELL_ACTIVE) continue;
+  usz first_root = usz::max;
+  foreach (ordered_root, output_index : ordered_indices[:(sz)nodes.len])
+  {
+   bool reachable = false;
+   foreach (&binding : environment.bindings)
+   {
+    if (!typed_delta_value_reaches_cell(binding.value, cell)
+     || !typed_delta_root_references_name(
+      context, nodes[output_index], binding.name
+     )) continue;
+    reachable = true;
+    break;
+   }
+   if (!reachable) continue;
+   if (first_root != usz::max)
+   {
+    typed_delta_fail(
+     context,
+     "parallel roots cannot share reachability of the same live Cell"
+    );
+    return false;
+   }
+   first_root = (usz)ordered_root;
+  }
+ }
+ return true;
+}
+
 fn bool typed_delta_evaluate_parallel(
  TypedDeltaContext* context,
  mitos::DeltaNodeId[] nodes,
@@ -4223,6 +5166,9 @@ fn bool typed_delta_evaluate_parallel(
  usz[TYPED_DELTA_MAX_PARALLEL_ROOTS] ordered_indices;
  if (declared_roots && !typed_delta_order_parallel_roots(
   context, nodes, ordered_indices[..]
+ )) return false;
+ if (declared_roots && !typed_delta_preflight_parallel_cells(
+  context, nodes, ordered_indices[..], environment
  )) return false;
  if (!declared_roots || !context.pool || !context.pool.threads.len
   || context.worker_active || context.activation)
@@ -4431,6 +5377,13 @@ fn TypedDeltaValue* typed_delta_evaluate(
 		case DELTA_I64: return typed_delta_i64(context, node.integer);
 		case DELTA_STRING: return typed_delta_string(context, node.string_value);
 		case DELTA_LAMBDA:
+			if (typed_delta_environment_has_live_cell(context, environment))
+			{
+				if (!context.failed) typed_delta_fail(
+					context, "closure cannot capture a live Cell"
+				);
+				return null;
+			}
 			TypedDeltaBinding[] capture = typed_delta_environment(context, environment, 0);
 			if (context.failed || capture.len != environment.bindings.len) return null;
 			if (!node.runtime_type || !node.result_type)
@@ -4718,22 +5671,55 @@ fn TypedDeltaValue* typed_delta_evaluate(
 				);
 				return null;
 			}
+			usz expected_inputs = activation.stateful ? 2 : 1;
+			if (node.inputs.len != expected_inputs
+				|| node.types.len != expected_inputs)
+			{
+				typed_delta_fail(
+					context, "resume node has invalid immutable state metadata"
+				);
+				return null;
+			}
 			TypedDeltaValue* resumed = typed_delta_evaluate(
 				context, node.inputs[0], environment, depth + 1
 			);
 			if (context.failed || typed_delta_is_effect(resumed)) return resumed;
-			mitos::TypeId resumed_expected = node.types.len
-				? node.types[0] : activation.operation_result_type;
+			mitos::TypeId resumed_expected = node.types[0];
 			if (!typed_delta_assert_type(
 				context, resumed.type_id, resumed_expected
 			) || !typed_delta_assert_type(
 				context, resumed.type_id, activation.operation_result_type
 			)) return null;
+			TypedDeltaValue* next_state = null;
+			if (activation.stateful)
+			{
+				next_state = typed_delta_evaluate(
+					context, node.inputs[1], environment, depth + 1
+				);
+				if (context.failed || typed_delta_is_effect(next_state))
+				{
+					return next_state;
+				}
+				if (!typed_delta_assert_type(
+					context, next_state.type_id, node.types[1]
+				) || !typed_delta_assert_type(
+					context, next_state.type_id, activation.state_type
+				)) return null;
+			}
+			if (activation.multi
+				&& (typed_delta_value_has_live_cell(context, resumed)
+					|| typed_delta_value_has_live_cell(context, next_state)))
+			{
+				if (!context.failed) typed_delta_fail(
+					context, "multi-shot continuation cannot replicate a live Cell"
+				);
+				return null;
+			}
 			activation.resumes_used++;
 			context.stats.continuations_resumed++;
 			if (activation.multi) context.stats.replicator_branches++;
 			return typed_delta_resume_graph(
-				context, activation, resumed, depth + 1
+				context, activation, resumed, next_state, depth + 1
 			);
 		case DELTA_ABORT:
 			TypedDeltaValue* aborted = typed_delta_evaluate(context, node.inputs[0], environment, depth + 1);
@@ -5107,6 +6093,20 @@ fn bool typed_delta_reify_value(
 	usz depth
 ) @private
 {
+	if (value && value.kind == TYPED_VALUE_CELL)
+	{
+		typed_delta_fail(
+			context, "Cell values cannot be practically reified"
+		);
+		return false;
+	}
+	if (typed_delta_value_has_live_cell(context, value))
+	{
+		if (!context.failed) typed_delta_fail(
+			context, "practical reification cannot contain a live Cell"
+		);
+		return false;
+	}
 	if (!value || depth >= TYPED_DELTA_MAX_NATIVE_DEPTH)
 	{
 		typed_delta_fail(context, "typed value exceeds practical reification depth");
@@ -5208,7 +6208,20 @@ fn void typed_delta_context_free(TypedDeltaContext* context) @private
 	context.environments.free();
 	foreach (value : context.values)
 	{
-		if (value.storage.generation)
+		if (value.kind == TYPED_VALUE_CELL)
+		{
+			if (value.cell_lifecycle == TYPED_CELL_ACTIVE)
+			{
+				value.cell_lifecycle = TYPED_CELL_RELEASED;
+				mitos_storage::StorageHandle owner = value.storage;
+				value.storage = { };
+				if (owner.generation && value.cell_storage)
+				{
+					(void)mitos_storage::release(value.cell_storage, owner);
+				}
+			}
+		}
+		else if (value.storage.generation)
 		{
 			(void)mitos_storage::release(context.storage, value.storage);
 		}
@@ -5250,6 +6263,17 @@ fn void typed_delta_context_free(TypedDeltaContext* context) @private
 		context.owned_program = null;
 		context.program = null;
 	}
+ if (context.owns_synchronized_allocator
+  && context.synchronized_allocator)
+ {
+  TypedDeltaSynchronizedAllocator* synchronized =
+   context.synchronized_allocator;
+  context.owns_synchronized_allocator = false;
+  context.synchronized_allocator = null;
+  context.allocator = context.base_allocator;
+  synchronized.deinit();
+  alloc::free(context.base_allocator, synchronized);
+ }
 }
 
 fn bool typed_delta_materialize_root(
@@ -5450,6 +6474,12 @@ fn void typed_delta_finish_result(
  TypedDeltaExecutionResult* result
 ) @private
 {
+ if (!context.failed && typed_delta_value_has_live_cell(context, value))
+ {
+  if (!context.failed) typed_delta_fail(
+   context, "typed Delta final result cannot contain a live Cell"
+  );
+ }
  if (!context.failed)
  {
   Net result_net;
@@ -5498,6 +6528,11 @@ fn void typed_delta_finish_result(
  else
  {
   result.status = TYPED_DELTA_COMPLETE;
+ }
+ if (context.owns_synchronized_allocator && result.diagnostics.len)
+ {
+  foreach (&diagnostic : result.diagnostics)
+   diagnostic.allocator = context.base_allocator;
  }
  typed_delta_context_free(context);
 }
@@ -5660,7 +6695,8 @@ fn void destroy_typed_delta_suspension(TypedDeltaSuspension* suspension) @privat
 {
  if (!suspension) return;
  TypedDeltaContext* context = suspension.context;
- Allocator allocator = context ? context.allocator : mem;
+ Allocator allocator = context
+  ? context.base_allocator : mem;
  if (suspension.live && context)
  {
   suspension.live = false;
@@ -5678,7 +6714,7 @@ fn TypedDeltaExecutionResult resume_typed_delta_suspension(
  TypedDeltaSuspension** escaped
 ) @private
 {
- Allocator allocator = suspension.context.allocator;
+ Allocator allocator = suspension.context.base_allocator;
  TypedDeltaExecutionResult result = { .allocator = allocator };
  *escaped = null;
  if (!typed_delta_host_value_is_valid(suspension.context, result_value))
@@ -5738,8 +6774,9 @@ fn TypedDeltaExecutionResult resume_typed_delta_suspension(
  TypedDeltaValue* value = context.failed ? null : typed_delta_evaluate(
   context, context.program.entry, { }, 0
  );
- typed_delta_drive(context, value, &result, escaped);
  typed_delta_pool_stop(&pool, allocator);
+ context.pool = null;
+ typed_delta_drive(context, value, &result, escaped);
  if (!*escaped) alloc::free(allocator, context);
  suspension.context = null;
  suspension.live = false;
@@ -5825,9 +6862,31 @@ fn TypedDeltaExecutionResult run_typed_delta_program(
  TypedDeltaContext* context = alloc::new(
   allocator, TypedDeltaContext, { }
  );
+ TypedDeltaSynchronizedAllocator* synchronized_allocator = null;
+ Allocator runtime_allocator = allocator;
+ if (active_pool)
+ {
+  synchronized_allocator = alloc::new(
+   allocator, TypedDeltaSynchronizedAllocator, { }
+  );
+  if (!synchronized_allocator.init(allocator))
+  {
+   alloc::free(allocator, synchronized_allocator);
+   alloc::free(allocator, context);
+   typed_delta_pool_stop(&pool, allocator);
+   if (host_entries.len) alloc::free(allocator, host_entries);
+   return typed_delta_failure(
+    "failed to initialize typed Delta synchronized allocator", allocator
+   );
+  }
+  runtime_allocator = (Allocator)synchronized_allocator;
+ }
  typed_delta_context_init(
-  context, program, allocator, active_pool, host_entries, null, false, true
+  context, program, runtime_allocator, active_pool, host_entries, null, false, true
  );
+ context.base_allocator = allocator;
+ context.synchronized_allocator = synchronized_allocator;
+ context.owns_synchronized_allocator = synchronized_allocator != null;
  context.owns_host_entries = true;
  usz host_entry_bytes = 0;
  bool clone_budget_valid =
@@ -5894,8 +6953,9 @@ fn TypedDeltaExecutionResult run_typed_delta_program(
  TypedDeltaValue* value = context.failed ? null : typed_delta_evaluate(
   context, context.program.entry, { }, 0
  );
- typed_delta_drive(context, value, &result, escaped);
  typed_delta_pool_stop(&pool, allocator);
+ context.pool = null;
+ typed_delta_drive(context, value, &result, escaped);
  if (!*escaped) alloc::free(allocator, context);
  return result;
 }

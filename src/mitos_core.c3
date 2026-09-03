@@ -287,6 +287,7 @@ struct EffectOperationDecl
 {
 	SymbolKey key;
 	String name;
+	bool multi;
 	String[] parameters;
 	TypeAnnotation[] parameter_annotations;
 	TypeAnnotation result;
@@ -295,7 +296,6 @@ struct EffectOperationDecl
 
 struct EffectDecl
 {
-	bool multi;
 	String name;
 	TypeParameterDecl[] parameters;
 	EffectOperationDecl[] operations;
@@ -514,6 +514,8 @@ struct HandlerReturnClause
 struct HandlerExpr
 {
 	SurfaceExpr* handled;
+	String state_name;
+	SurfaceExpr* initial_state;
 	HandlerClause[] clauses;
 	HandlerReturnClause return_clause;
 }
@@ -521,6 +523,7 @@ struct HandlerExpr
 struct ResumeExpr
 {
 	SurfaceExpr* value;
+	SurfaceExpr* next_state;
 }
 
 union SurfaceExprData
@@ -714,6 +717,15 @@ fn void SurfaceExpr.deinit(&self, Allocator allocator)
 				self.data.handler.handled.deinit(allocator);
 				alloc::free(allocator, self.data.handler.handled);
 			}
+			if (self.data.handler.state_name.len)
+			{
+				alloc::free(allocator, self.data.handler.state_name);
+			}
+			if (self.data.handler.initial_state)
+			{
+				self.data.handler.initial_state.deinit(allocator);
+				alloc::free(allocator, self.data.handler.initial_state);
+			}
 			foreach (&clause : self.data.handler.clauses)
 			{
 				alloc::free(allocator, clause.effect_name);
@@ -742,6 +754,11 @@ fn void SurfaceExpr.deinit(&self, Allocator allocator)
 			{
 				self.data.resume.value.deinit(allocator);
 				alloc::free(allocator, self.data.resume.value);
+			}
+			if (self.data.resume.next_state)
+			{
+				self.data.resume.next_state.deinit(allocator);
+				alloc::free(allocator, self.data.resume.next_state);
 			}
 			break;
 		default:
@@ -967,7 +984,9 @@ fn void ValidationConstructorIndex.init(
 	self.allocator = allocator;
 	self.program = program;
 	self.buckets = alloc::new_array(
-		allocator, ConstructorRef, (sz)validation_index_capacity(constructor_count)
+		allocator,
+		ConstructorRef,
+		(sz)validation_index_capacity(constructor_count)
 	);
 	foreach (&entry : self.buckets) *entry = { };
 	usz mask = self.buckets.len - 1;
@@ -1020,6 +1039,7 @@ fn ConstructorRef ValidationConstructorIndex.find(&self, String name)
 	return { };
 }
 
+
 fn void add_validation_error(
 	List{MitosDiagnostic}* diagnostics,
 	Allocator allocator,
@@ -1062,7 +1082,6 @@ fn bool validation_scope_contains(
 	return false;
 }
 
-
 fn void validate_application(
 	Program* program,
 	ValidationConstructorIndex* constructors,
@@ -1073,7 +1092,7 @@ fn void validate_application(
 ) @private
 {
 	ApplicationExpr* application = &expression.data.application;
-	bool constructor_call        = false;
+	bool constructor_call = false;
 	if (application.callee && application.callee.kind == SURFACE_VARIABLE)
 	{
 		String callee_name = application.callee.data.variable.name;
@@ -1094,7 +1113,8 @@ fn void validate_application(
 		if (reference.found && !lexical_callee)
 		{
 			constructor_call = true;
-			VariantDecl* variant = &program.enums[(usz)reference.enum_index].variants[(usz)reference.variant_index];
+			VariantDecl* variant = &program.enums[(usz)reference.enum_index]
+				.variants[(usz)reference.variant_index];
 			if (application.arguments.len != variant.parameters.len)
 			{
 				add_validation_error(
@@ -1258,14 +1278,16 @@ fn void validate_expression(
 		case SURFACE_VARIABLE:
 			String variable_name = expression.data.variable.name;
 			ConstructorRef reference = constructors.find(variable_name);
-			if (reference.found && !validation_scope_contains(scope, variable_name)
-				&& program.enums[(usz)reference.enum_index]
-					.variants[(usz)reference.variant_index].parameters.len != 0)
+			if (reference.found && !validation_scope_contains(scope, variable_name))
 			{
+				VariantDecl* variant = &program.enums[(usz)reference.enum_index]
+					.variants[(usz)reference.variant_index];
 				add_validation_error(
 					diagnostics,
 					allocator,
-					"constructor must be applied to its declared argument count",
+					variant.parameters.len
+						? "constructor must be applied to its declared argument count"
+						: "constructor expressions require parentheses: use Name()",
 					expression.span
 				);
 			}
@@ -1392,15 +1414,28 @@ fn void validate_expression(
 				diagnostics, allocator
 			);
 		case SURFACE_HANDLER:
+			HandlerExpr* handler = &expression.data.handler;
 			validate_expression(
-				program, constructors, expression.data.handler.handled, scope,
+				program, constructors, handler.handled, scope,
 				diagnostics, allocator
 			);
-			foreach (clause_index, &clause : expression.data.handler.clauses)
+			if (handler.initial_state)
+			{
+				validate_expression(
+					program, constructors, handler.initial_state, scope,
+					diagnostics, allocator
+				);
+			}
+			String[1] state_name = { handler.state_name };
+			ValidationLexicalScope state_scope = {
+				.parent = scope,
+				.names = handler.state_name.len ? state_name[..] : (String[]){},
+			};
+			foreach (clause_index, &clause : handler.clauses)
 			{
 				for (sz previous_index = 0; previous_index < clause_index; previous_index++)
 				{
-					HandlerClause* previous = &expression.data.handler.clauses[(usz)previous_index];
+					HandlerClause* previous = &handler.clauses[(usz)previous_index];
 					if (previous.effect_name == clause.effect_name
 						&& previous.operation_name == clause.operation_name)
 					{
@@ -1408,7 +1443,7 @@ fn void validate_expression(
 					}
 				}
 				ValidationLexicalScope clause_scope = {
-					.parent = scope,
+					.parent = &state_scope,
 					.names = clause.parameters,
 				};
 				validate_expression(
@@ -1416,22 +1451,22 @@ fn void validate_expression(
 					diagnostics, allocator
 				);
 			}
-			if (!expression.data.handler.return_clause.body)
+			if (!handler.return_clause.body)
 			{
 				add_validation_error(diagnostics, allocator, "handler requires exactly one return clause", expression.span);
 			}
 			else
 			{
 				String[1] return_name = {
-					expression.data.handler.return_clause.parameter,
+					handler.return_clause.parameter,
 				};
 				ValidationLexicalScope return_scope = {
-					.parent = scope,
+					.parent = &state_scope,
 					.names = return_name[..],
 				};
 				validate_expression(
 					program, constructors,
-					expression.data.handler.return_clause.body, &return_scope,
+					handler.return_clause.body, &return_scope,
 					diagnostics, allocator
 				);
 			}
@@ -1440,6 +1475,13 @@ fn void validate_expression(
 				program, constructors, expression.data.resume.value, scope,
 				diagnostics, allocator
 			);
+			if (expression.data.resume.next_state)
+			{
+				validate_expression(
+					program, constructors, expression.data.resume.next_state, scope,
+					diagnostics, allocator
+				);
+			}
 		default:
 	}
 }

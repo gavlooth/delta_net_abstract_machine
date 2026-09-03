@@ -1328,7 +1328,8 @@ fn void aot_write_effects(AotWriter* writer, mitos::DeltaProgram* program)
 		)) return;
 		foreach (&pattern : operation.parameter_types) aot_write_type_pattern(writer, pattern);
 		writer.string(operation.result_pattern); aot_write_type_pattern(writer, &operation.result_type);
-		writer.u32(operation.span); writer.u32((uint)operation.host_kind); writer.u32(operation.ordered ? 1 : 0);
+		writer.u32(operation.span); writer.u32((uint)operation.host_kind);
+		writer.u32(operation.ordered ? 1 : 0); writer.u32(operation.multi ? 1 : 0);
 	}
 	if (!writer.count(
 		program.effects.instances.len,
@@ -1413,7 +1414,7 @@ fn void aot_read_effects(AotReader* reader, mitos::DeltaProgram* program)
 	if (!reader.count(
 		operation_count,
 		MITOS_AOT_MAX_EFFECT_OPERATIONS,
-		36,
+		40,
 		mitos::DeltaOperationDescriptor::size
 	)) return;
 	program.effects.operations = alloc::new_array(reader.allocator, mitos::DeltaOperationDescriptor, operation_count);
@@ -1445,6 +1446,7 @@ fn void aot_read_effects(AotReader* reader, mitos::DeltaProgram* program)
 			"AOT v4 effect host kind is invalid"
 		);
 		operation.ordered = reader.boolean();
+		operation.multi = reader.boolean();
 	}
 	uint instance_count = reader.u32();
 	if (!reader.count(
@@ -2697,7 +2699,7 @@ fn bool aot_type_descriptor_key_is_coherent(
 					|| descriptor.key.kind == mitos::SymbolKind.SYMBOL_ENUM)
 				&& descriptor.key.arity == (uint)descriptor.arity
 				&& !descriptor.key.canonical_signature.len
-				&& (descriptor.id <= mitos::TYPE_ID_SUPERPOSITION
+				&& (descriptor.id <= mitos::TYPE_ID_CELL
 					? !descriptor.parameters.len
 					: descriptor.parameters.len == descriptor.arity)
 				&& !descriptor.constructor && !descriptor.arguments.len
@@ -3175,7 +3177,7 @@ fn bool aot_custom_layout_is_coherent(
 	mitos::TypeDescriptor* descriptor
 )
 {
-	if (descriptor.id <= mitos::TYPE_ID_SUPERPOSITION) return true;
+	if (descriptor.id <= mitos::TYPE_ID_CELL) return true;
 	mitos::LayoutDescriptor expected = { };
 	switch (descriptor.kind)
 	{
@@ -3369,7 +3371,7 @@ fn mitos::DeltaEffectHostKind aot_expected_host_kind(
 	{
 		return mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL;
 	}
-	if (effect.name == "State")
+	if (effect.name == "State" || effect.name == "Cells")
 	{
 		return mitos::DeltaEffectHostKind.DELTA_EFFECT_ORDERED;
 	}
@@ -3493,6 +3495,11 @@ fn bool aot_builtin_layout_exact(
 			return layout.kind == mitos::LayoutKind.LAYOUT_CALLABLE
 				&& layout.copy_policy == mitos::CopyPolicy.COPY_AFFINE
 				&& !layout.sized && !layout.size && layout.alignment == 1 && !layout.stride;
+		case mitos::TYPE_ID_CELL:
+			return layout.kind == mitos::LayoutKind.LAYOUT_UNSIZED
+				&& layout.copy_policy == mitos::CopyPolicy.COPY_AFFINE
+				&& !layout.sized && !layout.size && layout.alignment == 1
+				&& !layout.stride;
 		default: return false;
 	}
 }
@@ -3533,7 +3540,7 @@ fn bool aot_valid_builtin_descriptor(
 
 fn bool aot_valid_superposition_bootstrap(mitos::DeltaProgram* program)
 {
-	return (usz)program.types.descriptors.len() >= (usz)mitos::TYPE_ID_SUPERPOSITION
+	return (usz)program.types.descriptors.len() >= (usz)mitos::TYPE_ID_CELL
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_ANY, "Any", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_ABSTRACT, mitos::TYPE_ID_INVALID, 0)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_NEVER, "Never", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 0)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_TYPE, "Type", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1)
@@ -3543,7 +3550,8 @@ fn bool aot_valid_superposition_bootstrap(mitos::DeltaProgram* program)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_STRING, "String", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 0)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_ARRAY, "Array", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_FUNCTION, "Function", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 0)
-		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_SUPERPOSITION, "Superposition", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1);
+		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_SUPERPOSITION, "Superposition", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1)
+		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_CELL, "Cell", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1);
 }
 
 fn bool aot_valid_unary_runtime_type(
@@ -4584,15 +4592,42 @@ fn bool aot_verify_callable_effects(
 			}
 			mitos::DeltaHandlerDescriptor* handler =
 				&verifier.program.effects.handlers[node.descriptor];
+			bool stateful = node.name.len != 0;
+			String[1] state_names = { node.name };
+			mitos::TypeId[1] state_types = {
+				stateful ? node.types[0] : mitos::TYPE_ID_INVALID
+			};
+			mitos::DeltaNodeId[1] state_values = {
+				stateful ? node.inputs[node.inputs.len - 1]
+					: mitos::DELTA_NODE_INVALID
+			};
+			AotCallableBindings state_bindings = {
+				.parent = bindings,
+				.names = stateful ? state_names[..] : (String[]){},
+				.types = stateful ? state_types[..] : (mitos::TypeId[]){},
+				.values = stateful ? state_values[..] : (mitos::DeltaNodeId[]){},
+				.value_bindings = bindings,
+			};
+			AotCallableBindings* handler_bindings =
+				stateful ? &state_bindings : bindings;
+			if (stateful && !aot_verify_callable_effects(
+				verifier,
+				state_values[0],
+				bindings,
+				expected,
+				active_count,
+				depth + 1,
+				application
+			)) return false;
 			String[1] return_names = { handler.return_parameter };
 			mitos::TypeId[1] return_types = { handler.return_type };
 			mitos::DeltaNodeId[1] return_values = { handler.handled };
 			AotCallableBindings return_bindings = {
-				.parent = bindings,
+				.parent = handler_bindings,
 				.names = return_names[..],
 				.types = return_types[..],
 				.values = return_values[..],
-				.value_bindings = bindings,
+				.value_bindings = handler_bindings,
 			};
 			if (!aot_verify_callable_effects(
 				verifier,
@@ -4606,7 +4641,7 @@ fn bool aot_verify_callable_effects(
 			foreach (&clause : handler.clauses)
 			{
 				AotCallableBindings clause_bindings = {
-					.parent = bindings,
+					.parent = handler_bindings,
 					.names = clause.parameters,
 					.types = clause.parameter_types,
 				};
@@ -4741,7 +4776,33 @@ fn bool aot_verify_node_effects(
 				|| active_count >= verifier.active_handlers.len) return false;
 			mitos::DeltaHandlerDescriptor* handler =
 				&verifier.program.effects.handlers[node.descriptor];
+			bool stateful = node.name.len != 0;
+			String[1] state_names = { node.name };
+			mitos::TypeId[1] state_types = {
+				stateful ? node.types[0] : mitos::TYPE_ID_INVALID
+			};
+			mitos::DeltaNodeId[1] state_values = {
+				stateful ? node.inputs[node.inputs.len - 1]
+					: mitos::DELTA_NODE_INVALID
+			};
+			AotCallableBindings state_bindings = {
+				.parent = bindings,
+				.names = stateful ? state_names[..] : (String[]){},
+				.types = stateful ? state_types[..] : (mitos::TypeId[]){},
+				.values = stateful ? state_values[..] : (mitos::DeltaNodeId[]){},
+				.value_bindings = bindings,
+			};
+			AotCallableBindings* handler_bindings =
+				stateful ? &state_bindings : bindings;
 			verifier.active_handlers[active_count] = handler;
+			if (stateful && !aot_verify_node_effects(
+				verifier,
+				state_values[0],
+				bindings,
+				expected,
+				active_count,
+				depth + 1
+			)) return false;
 			if (!aot_verify_node_effects(
 				verifier,
 				handler.handled,
@@ -4753,7 +4814,7 @@ fn bool aot_verify_node_effects(
 			foreach (&clause : handler.clauses)
 			{
 				AotCallableBindings clause_bindings = {
-					.parent = bindings,
+					.parent = handler_bindings,
 					.names = clause.parameters,
 					.types = clause.parameter_types,
 				};
@@ -4770,11 +4831,11 @@ fn bool aot_verify_node_effects(
 			mitos::TypeId[1] return_types = { handler.return_type };
 			mitos::DeltaNodeId[1] return_values = { handler.handled };
 			AotCallableBindings return_bindings = {
-				.parent = bindings,
+				.parent = handler_bindings,
 				.names = return_names[..],
 				.types = return_types[..],
 				.values = return_values[..],
-				.value_bindings = bindings,
+				.value_bindings = handler_bindings,
 			};
 			return aot_verify_node_effects(
 				verifier,
@@ -5419,9 +5480,19 @@ fn bool validate_aot_delta_program(mitos::DeltaProgram* program)
 				if (node.descriptor >= program.effects.handlers.len) return false;
 				mitos::DeltaHandlerDescriptor* handler =
 					&program.effects.handlers[node.descriptor];
-				if (node.inputs.len != handler.clauses.len + 2
+				bool stateful = node.name.len != 0;
+				if (node.inputs.len != handler.clauses.len
+						+ (stateful ? 3 : 2)
+					|| node.types.len != (stateful ? 1 : 0)
+					|| (stateful
+						&& (!mitos::source_identifier_is_valid(node.name)
+							|| !aot_valid_type(program, node.types[0])
+							|| aot_node_metadata_type(
+								program, node.inputs[handler.clauses.len + 2]
+							) != node.types[0]))
 					|| node.inputs[0] != handler.handled
-					|| node.inputs[node.inputs.len - 1] != handler.return_body)
+					|| node.inputs[handler.clauses.len + 1]
+						!= handler.return_body)
 				{
 					return false;
 				}
@@ -5430,9 +5501,27 @@ fn bool validate_aot_delta_program(mitos::DeltaProgram* program)
 					if (node.inputs[(usz)clause_index + 1] != clause.body) return false;
 				}
 			case DELTA_RESUME:
-				if (node.descriptor >= program.effects.handlers.len
-					|| node.inputs.len != 1 || node.types.len != 1
-					|| node.types[0] != node.result_type) return false;
+				if (node.descriptor >= program.effects.handlers.len) return false;
+				mitos::DeltaNode* handler_node = null;
+				foreach (&candidate : program.image.nodes)
+				{
+					if (candidate.kind != DELTA_HANDLER
+						|| candidate.descriptor != node.descriptor) continue;
+					if (handler_node) return false;
+					handler_node = candidate;
+				}
+				if (!handler_node) return false;
+				bool handler_stateful = handler_node.name.len != 0;
+				usz expected_resume_inputs = handler_stateful ? 2 : 1;
+				if (node.inputs.len != expected_resume_inputs
+					|| node.types.len != expected_resume_inputs
+					|| node.types[0] != node.result_type
+					|| (handler_stateful
+						&& (!aot_valid_type(program, node.types[1])
+							|| handler_node.types.len != 1
+							|| node.types[1] != handler_node.types[0]
+							|| aot_node_metadata_type(program, node.inputs[1])
+								!= handler_node.types[0]))) return false;
 			case DELTA_ABORT:
 				if (!aot_valid_abort_node(program, node)) return false;
 			case DELTA_SUPERPOSE:
@@ -5707,7 +5796,7 @@ fn bool validate_aot_delta_program(mitos::DeltaProgram* program)
 				)
 				|| !aot_valid_node(program, clause.body)
 				|| !aot_valid_type(program, clause.result_type)
-				|| clause.multi != effect.multi
+				|| clause.multi != operation.multi
 				|| (clause.span && (usz)clause.span > program.spans.len))
 			{
 				return false;

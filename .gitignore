@@ -6,3 +6,8 @@ obj/
 
 # Large generated HTML exports
 *.html
+
+# Local Python fuzzing state
+.hypothesis/
+__pycache__/
+.venv/

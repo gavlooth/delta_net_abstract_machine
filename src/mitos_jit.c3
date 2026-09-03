@@ -15,7 +15,9 @@ const usz JIT_MAX_SUPERPOSE_BRANCHES = 65_536;
 const mitos::DeltaFeatureBits MIR_SUPPORTED_DELTA_FEATURES =
 	mitos::DELTA_FEATURE_ALL_KNOWN
 		& ~mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES
-		& ~mitos::DELTA_FEATURE_SUSPENSION;
+		& ~mitos::DELTA_FEATURE_SUSPENSION
+		& ~mitos::DELTA_FEATURE_HANDLER_STATE
+		& ~mitos::DELTA_FEATURE_AFFINE_CELLS;
 
 fn bool mir_supports_required_features(mitos::DeltaProgram* program)
 {
@@ -2184,9 +2186,9 @@ fn LoweredValue lower_handle_request(
 		return { };
 	}
 	mitos::DeltaEffectDescriptor* effect = lower_effect_descriptor(lowerer, operation.effect);
-	if (!effect || selected.multi != effect.multi)
+	if (!effect || selected.multi != operation.multi)
 	{
-		lowerer.fail("MIR handler continuation mode disagrees with its effect epoch metadata");
+		lowerer.fail("MIR handler continuation mode disagrees with its operation metadata");
 		return { };
 	}
 	uint[] registers = alloc::new_array(lowerer.allocator, uint, (sz)selected.parameters.len);
@@ -3244,6 +3246,18 @@ fn LoweredValue lower_node(
 				lowerer.fail("MIR JIT constructor node disagrees with its typed field layout");
 				return { };
 			}
+			if (constructor.runtime_type == mitos::TYPE_ID_UNIT
+				&& !node.inputs.len)
+			{
+				uint unit = new_register(lowerer);
+				emit(lowerer, {
+					.opcode = MAKE_CONSTRUCTOR,
+					.destination = unit,
+					.a = 2,
+					.b = (uint)mitos::TYPE_ID_UNIT,
+				});
+				return { .register = unit, .type_id = mitos::TYPE_ID_UNIT };
+			}
 			uint[] fields = alloc::new_array(lowerer.allocator, uint, (sz)node.inputs.len);
 			defer alloc::free(lowerer.allocator, fields);
 			mitos::TypeId[] field_types = alloc::new_array(
@@ -4252,7 +4266,8 @@ fn bool initialize_metadata(DeltaMirLowerer* lowerer)
 			.abi_minor = lowerer.source.helper_abi.minor,
 			.flags = (operation.ordered ? 1u : 0u)
 				| (operation.host_kind
-					== mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL ? 2u : 0u),
+					== mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL ? 2u : 0u)
+				| (operation.multi ? 4u : 0u),
 		};
 	}
 	return true;
@@ -4553,6 +4568,20 @@ fn MitosMirLowerResult lower_delta_program_to_mir(
 		return {
 			.allocator = allocator,
 			.diagnostic = "MIR lowering requires a DeltaProgram".copy(allocator),
+		};
+	}
+	if (program.feature_manifest.required & mitos::DELTA_FEATURE_AFFINE_CELLS)
+	{
+		return {
+			.allocator = allocator,
+			.diagnostic = "MIR backend does not support affine Cell capabilities; use generic Delta execution".copy(allocator),
+		};
+	}
+	if (program.feature_manifest.required & mitos::DELTA_FEATURE_HANDLER_STATE)
+	{
+		return {
+			.allocator = allocator,
+			.diagnostic = "MIR backend does not support immutable State handler snapshots; use generic Delta execution".copy(allocator),
 		};
 	}
 	if (program.feature_manifest.required & mitos::DELTA_FEATURE_SUSPENSION)

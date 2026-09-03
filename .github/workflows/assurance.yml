@@ -1,0 +1,81 @@
+name: Assurance
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assurance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  C3_VERSION: 0.8.2
+  C3_ARCHIVE: c3-linux.tar.gz
+  C3_SHA256: dda062e791359d01549c5d1aefbac5ac88dcd9c6f84e0b2d3309e92f8f6600aa
+  MITOS_FUZZ_MAX_EXAMPLES: 10
+  MITOS_FUZZ_STEPS: 12
+  MITOS_FUZZ_TIMEOUT: 20
+  MITOS_FUZZ_WORKERS: 1,2
+  MITOS_FUZZ_SEED: 79
+  MITOS_FUZZ_STATEFUL_SEED: 83
+
+jobs:
+  assurance:
+    name: Build, regression, bounded fuzz, and ASan checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install pinned C3 compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/$C3_ARCHIVE"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            --output "$archive" \
+            "https://github.com/c3lang/c3c/releases/download/v${C3_VERSION}/${C3_ARCHIVE}"
+          echo "${C3_SHA256}  ${archive}" | sha256sum --check --strict
+          tar --extract --gzip --file "$archive" --directory "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/c3" >> "$GITHUB_PATH"
+
+      - name: Verify toolchain
+        run: |
+          c3c --version
+          test "$(c3c --version | sed -n 's/^C3 Compiler Version:[[:space:]]*//p')" = "$C3_VERSION"
+
+      - name: Install fuzz dependencies
+        run: python -m pip install --requirement tools/fuzz/requirements.txt
+
+      - name: Run reusable assurance smoke
+        env:
+          MITOS_FUZZ_FAILURE_DIR: ${{ runner.temp }}/mitos-fuzz-failures
+        run: scripts/run-assurance.sh
+
+      - name: Run address sanitizer smoke
+        env:
+          MITOS_SANITIZER_TIMEOUT: 60
+          ASAN_OPTIONS: halt_on_error=1:abort_on_error=1
+        run: scripts/run-sanitizers.sh address
+
+      - name: Upload retained fuzz failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mitos-fuzz-failures-${{ github.run_id }}
+          path: ${{ runner.temp }}/mitos-fuzz-failures
+          if-no-files-found: ignore
+          retention-days: 14

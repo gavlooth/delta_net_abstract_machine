@@ -551,3 +551,719 @@ Signature: openai-codex/gpt-5.6-sol
 - Dependencies/blockers/restart requirements: none. Pre-v4 artifacts still require regeneration from source; no runtime restart is required.
 
 Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T06:13:53+03:00 — Online assurance-harness research
+
+- Objective attempted: identify externally established tooling and methods for reducing regression risk after the completed Mitos audit campaign.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; proposed assurance work for source-to-Delta/MIR/AOT parity, hostile AOT decoding, storage/lifecycle ownership, and parallel replay.
+- Code/configuration changes: none. This was an online research and architecture-selection pass.
+- Implementation coverage: research and recommendation 100%; harness implementation 0%.
+- Sources reviewed: official LLVM libFuzzer, AFL++, ClusterFuzzLite, Hypothesis stateful testing, Clang AddressSanitizer/ThreadSanitizer, C3 project configuration, rr, and Microsoft Research EMI compiler-validation documentation.
+- Key results: no turnkey Mitos/C3-specific harness was found. The strongest near-term fit is a process-isolated Python/Hypothesis differential and state-machine harness because Mitos already exposes independent generic Delta, MIR JIT, AOT round-trip, and worker-count oracles, and Hypothesis supplies generated action sequences plus shrinking. C3 officially exposes address, memory, and thread sanitizers. AFL++ can fuzz executable/file boundaries, including binary-only targets, while source instrumentation is preferable. libFuzzer requires a stable in-process byte-array target and is maintenance-only; ClusterFuzzLite is CI orchestration that assumes OSS-Fuzz-style build integration, so neither should be the first dependency.
+- Proposed harness contract: grammar-generated valid programs compare normalized generic/JIT/AOT results; AOT byte mutation must reject or terminate without crash, leak, hang, or excessive allocation; stateful runtime sequences cover create/suspend/resume/cancel/free/storage operations; parallel stress repeats fixed seeds across worker counts. Every minimized failure becomes a permanent C3 regression fixture.
+- CI recommendation: deterministic corpus and a short bounded property run on pull requests; longer AFL++/Hypothesis and address/memory sanitizer campaigns nightly; separate ThreadSanitizer concurrency jobs because its documented overhead is substantially higher. Use rr only to replay and debug rare process/thread failures, not as a detector.
+- Invalidated assumptions / negative memory: an LLVM backend alone does not establish direct libFuzzer or ClusterFuzzLite compatibility; that integration must be proven. Broad random bytes alone will mostly exercise parsing, not deep language/runtime semantics. A fuzzing service does not replace differential oracles, resource limits, minimization, or regression promotion.
+- Current best recommendation/checkpoint: implement the custom process-isolated Hypothesis differential/stateful harness first, then add AFL++ at the CLI/AOT boundary. Evaluate in-process libFuzzer and ClusterFuzzLite only after a stable C ABI fuzz entrypoint and C3 coverage-instrumented build are demonstrated.
+- Unresolved issues: exact `c3c` coverage-guidance compatibility beyond its documented address/memory/thread sanitizer modes; sanitizer behavior around MIR-generated native code; reproducible scheduler perturbation controls for nested replay.
+- Next actions: build four independently runnable targets—source differential, AOT mutation, runtime state machine, and multiworker stress—with fixed seeds, time/memory limits, corpus retention, shrinking/minimization, and automatic promotion of minimized cases to permanent tests.
+- Dependencies/blockers/restart requirements: Python and Hypothesis for the first target; AFL++ for coverage-guided CLI/AOT fuzzing; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T07:43:34+03:00 — Contained Mitos assurance stack implemented
+
+- Objective attempted: implement the recommended three-part assurance stack: a Hypothesis differential/stateful harness, AFL++ CLI/AOT fuzzing, and C3 address/memory/thread sanitizer workflows.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; source-to-Delta/MIR/AOT CLI, parallel execution, malformed AOT decoding, and sanitizer build boundaries.
+- Code/configuration changes: added `tools/fuzz/mitos_fuzz.py` plus pinned `tools/fuzz/requirements.txt`; added `tools/fuzz/run_afl.sh` for source `check @@` and AOT `aot-run @@` campaigns; added `scripts/run-sanitizers.sh`; added `mitos-address`, `mitos-memory`, and `mitos-thread` targets in `project.json`; documented commands in `README.md`; ignored local Hypothesis/Python state in `.gitignore`.
+- Implementation coverage: 100% of the requested contained stack. The Hypothesis generator covers valid typed arithmetic, parallel worker-count parity, generic/JIT/AOT output parity, process time/address limits, bounded AOT mutations, shrinking, failure retention, and stateful command interleavings. It is not a claim of exhaustive storage/effect lifecycle coverage.
+- Commands run: `python3 -m py_compile tools/fuzz/mitos_fuzz.py`; `bash -n tools/fuzz/run_afl.sh`; `sh -n scripts/run-sanitizers.sh`; Hypothesis differential (`--max-examples 10 --seed 29`) and stateful (`--max-examples 5 --steps 16 --seed 31`) campaigns; AFL++ source and AOT one-second QEMU campaigns with `AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1`; `scripts/run-sanitizers.sh all`; `c3c build mitos && c3c test`.
+- Key results: both Hypothesis campaigns exited 0. AFL source retained 39 new corpus items with 16.63% coverage and no crashes/timeouts; AFL AOT retained 22 new corpus items with 26.98% coverage and no crashes/timeouts. Address, MemorySanitizer, and ThreadSanitizer workflows each built and exercised their documented paths, producing `42` and no sanitizer findings. The full C3 suite passed: 131 passed, 0 failed, 0 skipped. Pinned installed Hypothesis is 6.155.7. Custom sanitizer output-directory mode also built and ran successfully.
+- Hardening changes: Python subprocess output is drained by bounded reader threads, AOT snapshots are capped at the project’s 64 MiB artifact limit, and timeout/interrupt paths kill and reap process groups. AFL and sanitizer launchers forward HUP/INT/TERM to active children before cleanup. Memory mode selects a Clang compiler that exposes the architecture-specific MSan runtime.
+- Invalidated assumptions / negative memory: C3 memory mode rejects lowercase `reloc: "pie"` and requires uppercase `"PIE"`; GCC cannot link MemorySanitizer, and the installed LLVM 17 compiler has no MSan runtime, so automatic selection uses the installed Clang 22 runtime. AFL++ host core-pattern and CPU-governor guards require explicit local smoke overrides; the launchers do not weaken those checks by default. A review claim that C3 lacks `--output-dir` was contradicted by local `c3c --help` and a successful custom-output run.
+- Current best recommendation/checkpoint: retain this as the minimal operational assurance layer and run bounded Hypothesis/AFL campaigns on pull requests or nightly, with longer sanitizer campaigns separately. Promote minimized failures into permanent C3 fixtures; do not add a Python package hierarchy or in-process fuzz ABI until the contained harness demonstrates a real need.
+- Unresolved issues: MIR-generated native code is not instrumented by C3 memory/thread targets, so those modes stop before JIT/AOT execution; address mode covers those paths only at the host/runtime boundary. AFL defaults to QEMU because native C3 AFL instrumentation is not assumed. The sanitizer launcher requires GNU coreutils `timeout`; deeper storage/effect lifecycle state generation and CI wiring remain future scope.
+- Dependencies/blockers/restart requirements: Python 3 plus `tools/fuzz/requirements.txt`, AFL++ with QEMU support, C3, GNU coreutils `timeout`, and a Clang installation carrying the matching MSan runtime for memory mode. No runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T08:32:10+03:00 — Deepened Mitos stateful fuzzing
+
+- Objective attempted: extend the contained Mitos assurance stack beyond arithmetic/AOT mutations into effects, lifecycle-sensitive command sequences, storage-adjacent values, and deterministic parallel replay.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/mitos_fuzz.py` and the Assurance section of `README.md`.
+- Code changes: expanded generated `ProgramCase` families to one-shot abort, multi-shot choice, effectful parallel reads, storage-backed strings/arrays, constructor records carrying strings, and arithmetic; added generated REPL transcripts with post-`:clear` redeclaration/use and expected output contracts; compared generic/JIT/AOT results and repeated generic parallel runs; replayed REPL sessions and checked expected values plus clean diagnostics; added AOT recreation and size checks; compared successful mutated-AOT output with a pre-mutation baseline; made subprocess cleanup cover interrupts before communication, bounded retained failure reports and stateful steps, and created private reproducer directories. Stateful execution now runs one mandatory lifecycle prelude for every family before stochastic Hypothesis exploration, asserts family coverage, and reports the required list with `--verbose`.
+- Implementation coverage: 100% of the requested deterministic-coverage extension at the supported CLI boundary. Basis: all six generated families receive mandatory check/run/replay-when-parallel/JIT/AOT create-execute/mutate-recreate-execute/REPL lifecycle coverage, then randomized state-machine shrinking remains available.
+- Commands run: `python3 -m py_compile tools/fuzz/mitos_fuzz.py`; shell syntax checks for both launchers; generated one-case-per-family differential checks; deterministic stateful smoke (`--max-examples 1 --steps 1 --seed 61`); verbose coverage report (`--max-examples 1 --steps 1 --seed 73 --verbose`); final Hypothesis differential (`--max-examples 12 --seed 79 --workers 1,2 --timeout 20`); final stateful campaign (`--max-examples 5 --steps 16 --seed 83 --workers 1,2 --timeout 20`); invalid `--steps 257` parser check; `c3c build mitos && c3c test`; direct REPL output probes; `jj status`/`jj diff --stat`.
+- Key results: all six generated families passed mandatory stateful lifecycle coverage; verbose output listed arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record; final differential and stateful campaigns exited 0; stateful step cap rejects 257 with exit 2; C3 regression suite passed 131/131 with 0 failures/skips; only the known vendored MIR GCC ABI note was emitted during build.
+- Invalidated assumptions / negative memory: no public CLI operation accepts a raw `StorageHandle`/`StorageView`, so storage coverage is honestly limited to String, collapsed Array, and constructor payloads that cross supported CLI lifecycles; direct internal-storage fuzzing needs a dedicated C3 test driver. Random state-machine actions remain stochastic after the mandatory prelude, but family and lifecycle minimums are now deterministic. A malformed or silently skipped REPL entry is caught by clean-stderr and expected-value assertions.
+- Current recommendation/checkpoint: retain this as the deterministic stateful-fuzzing checkpoint. Run the bounded differential/stateful commands before merges and use `stateful --verbose` when auditing required family coverage; promote retained reproducers into permanent C3 fixtures; keep raw storage-driver work separate from the CLI harness.
+- Unresolved issues: MIR-generated native code remains outside C3 memory/thread sanitizer instrumentation as documented by the prior checkpoint; no CI scheduling has been added.
+- Dependencies/blockers/restart requirements: Python 3 plus pinned Hypothesis 6.155.7, built Mitos executable, C3, and the existing sanitizer/AFL dependencies; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:05:07+03:00 — Reusable assurance smoke runner
+
+- Objective attempted: consolidate the verified build, regression, differential, and stateful checks into one bounded command suitable for local or future CI invocation.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-assurance.sh`, `README.md`, and the existing Python harness.
+- Code/configuration changes: added executable `scripts/run-assurance.sh`; it resolves the repository root, prefers `.venv/bin/python` when present, validates command/parameter prerequisites, builds `mitos`, runs `c3c test`, runs bounded differential/stateful campaigns, enables stateful mandatory-coverage reporting, supports seed/worker/timeout/example/step/failure-directory overrides, and forwards HUP/INT/TERM to the active child. README now documents the wrapper and environment controls.
+- Implementation coverage: 100% of the requested smoke-runner scope. Basis: the wrapper invokes every required short assurance surface in order and has explicit success and dependency-failure behavior.
+- Commands run: `bash -n scripts/run-assurance.sh`; `MITOS_FUZZ_MAX_EXAMPLES=2 MITOS_FUZZ_STEPS=4 MITOS_FUZZ_TIMEOUT=20 scripts/run-assurance.sh`; missing-compiler failure check with `MITOS_C3C=/definitely/missing/c3c`; `c3c build mitos && c3c test` through the wrapper.
+- Key results: smoke runner completed build, 131-test regression suite, differential campaign, and deterministic stateful family coverage; it printed all six required families and ended with `assurance: all checks passed`. Missing compiler input fails early with exit 2 and a precise diagnostic.
+- Invalidated assumptions / negative memory: invoking the wrapper after creating `.venv` must select the venv interpreter or Hypothesis may be unavailable; the wrapper now prefers that interpreter. AFL++ and sanitizer campaigns remain intentionally separate because they are long-running and require distinct host/compiler dependencies.
+- Current recommendation/checkpoint: use `scripts/run-assurance.sh` as the short pre-merge assurance entrypoint; override bounds explicitly for nightly runs and reserve AFL++/sanitizer launchers for dedicated jobs.
+- Unresolved issues: no repository CI workflow has been added because C3 compiler installation/version pinning is not standardized in the repository; the wrapper is CI-ready once the runner provisions `c3c`.
+- Dependencies/blockers/restart requirements: `c3c`, Python 3, pinned Hypothesis, and the built-in MIR/C3 toolchain; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:13:57+03:00 — Pinned GitHub Actions assurance workflow
+
+- Objective attempted: close the CI wiring gap by provisioning the known-good C3 toolchain and invoking the reusable assurance smoke command in GitHub Actions.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `.github/workflows/assurance.yml` and the Assurance section of `README.md`.
+- Code/configuration changes: added a read-only GitHub Actions workflow for pushes to `main`, pull requests, and manual dispatch. It runs on `ubuntu-24.04`, pins C3 0.8.2 and the official `c3-linux.tar.gz` SHA-256, verifies the compiler version, installs `tools/fuzz/requirements.txt`, runs `scripts/run-assurance.sh` with explicit bounded seeds/workers/timeouts, cancels superseded runs, and uploads retained fuzz failures for 14 days. README documents the workflow and its separation from longer AFL++/sanitizer jobs.
+- Implementation coverage: 100% of the requested CI wiring scope. Basis: source checkout, Python setup, compiler download/integrity/version checks, dependency installation, smoke invocation, failure artifact upload, triggers, permissions, and concurrency policy are all represented.
+- Commands run: Ruby/Psych YAML parse plus semantic assertions for triggers, runner, smoke step, C3 version/archive/checksum; local CI-equivalent `MITOS_C3C=c3c MITOS_FUZZ_MAX_EXAMPLES=10 MITOS_FUZZ_STEPS=12 MITOS_FUZZ_TIMEOUT=20 MITOS_FUZZ_WORKERS=1,2 MITOS_FUZZ_SEED=79 MITOS_FUZZ_STATEFUL_SEED=83 MITOS_FUZZ_FAILURE_DIR=/tmp/mitos-fuzz-failures-ci scripts/run-assurance.sh`; `date --iso-8601=seconds`.
+- Key results: workflow YAML parsed and control assertions passed. The exact bounded local configuration completed build, all 131 regression tests, differential campaign, and stateful mandatory coverage for arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record; it ended with `assurance: all checks passed` in 17.66 seconds. The C3 build emitted only the known vendored MIR long-double ABI note.
+- Invalidated assumptions / negative memory: the runner-temp expression belongs on the smoke step, not workflow-global `env`, so retained-failure path configuration is scoped to the step where the `runner` context is available. A full remote archive download was not repeated locally after a partial network timeout; the archive layout was observed as `c3/c3c`, and the release checksum is pinned from the release metadata.
+- Current recommendation/checkpoint: use `.github/workflows/assurance.yml` as the pull-request/main-branch gate and keep AFL++/sanitizer campaigns as explicitly separate long-running jobs.
+- Unresolved issues: GitHub-hosted execution itself was not available for local validation; the workflow assumes the official C3 0.8.2 Linux archive remains downloadable and compatible with `ubuntu-24.04`.
+- Dependencies/blockers/restart requirements: GitHub Actions with `actions/checkout@v4`, `actions/setup-python@v5`, and `actions/upload-artifact@v4`; outbound access to the pinned C3 release; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:16:30+03:00 — Repeated parallel-effect stress
+
+- Objective attempted: execute the next recommended targeted concurrency assurance experiment against the generic parallel-effect runtime.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `examples/effects_parallel.mitos` and `build/mitos`.
+- Code/configuration changes: none; this was a bounded behavioral experiment over the existing executable and fixture.
+- Implementation coverage: 100% of the defined experiment. Basis: worker counts 1, 2, 4, and 8 each received 100 fresh process executions, with return code, stdout, and stderr checked for every run.
+- Commands run: a Python subprocess campaign invoking `build/mitos run examples/effects_parallel.mitos --threads N` 400 times with a 10-second per-process timeout; `date --iso-8601=seconds`.
+- Key results: all 400 executions exited 0, all produced exactly `42\n`, all produced empty stderr, and the campaign completed in 2.32 seconds. No nondeterministic output or diagnostic drift was observed.
+- Invalidated assumptions / negative memory: this campaign exercises the generic CLI parallel-effect path only; it does not prove MIR-generated native concurrency, AOT parallel replay, sanitizer behavior, or adversarial scheduler contention.
+- Current recommendation/checkpoint: retain the result as a targeted concurrency baseline and keep repeated worker-count stress alongside the bounded differential/stateful gate.
+- Unresolved issues: native/AOT concurrency stress and high-contention retained-state scenarios remain separate assurance work.
+- Dependencies/blockers/restart requirements: built `mitos` executable and the existing parallel-effect fixture; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:19:22+03:00 — Native and AOT parallel-effect stress
+
+- Objective attempted: extend the prior generic concurrency baseline to repeated MIR/JIT executions and repeated AOT creation plus execution.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `examples/effects_parallel.mitos` and the `build/mitos` `jit`, `aot`, and `aot-run` commands.
+- Code/configuration changes: none; this was a bounded behavioral experiment over the existing native and portable-artifact paths.
+- Implementation coverage: 100% of the defined experiment. Basis: 100 native JIT executions and 50 fresh AOT artifact creations, with each artifact executed twice; every subprocess return code, stdout, stderr, and artifact size was checked.
+- Commands run: a Python subprocess campaign invoking `build/mitos jit examples/effects_parallel.mitos` 100 times; invoking `build/mitos aot examples/effects_parallel.mitos ARTIFACT` 50 times with fresh temporary artifacts and `build/mitos aot-run ARTIFACT` twice per artifact; each subprocess had a 10-second timeout; `date --iso-8601=seconds`.
+- Key results: all 100 JIT runs exited 0 and produced exactly `42\n` with empty stderr. All 50 AOT creations exited 0, produced 12,380-byte artifacts within the 64 MiB limit, and all 100 AOT runs exited 0 with exactly `42\n` and empty stderr. JIT elapsed time was 0.60 seconds; AOT creation/execution elapsed time was 0.58 seconds.
+- Invalidated assumptions / negative memory: `jit` and `aot-run` expose no worker-count CLI override, so this experiment proves repeated native/artifact execution under their default scheduler configuration, not a worker-count matrix. It also does not prove sanitizer-instrumented MIR execution or adversarial scheduler contention.
+- Current recommendation/checkpoint: retain this as native/AOT parallel-effect parity evidence alongside the generic worker-count baseline and stateful differential campaigns.
+- Unresolved issues: explicit native/AOT worker-count controls and high-contention retained-state stress remain unimplemented assurance surfaces.
+- Dependencies/blockers/restart requirements: built `mitos` executable, vendored MIR backend, and the existing parallel-effect fixture; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:22:17+03:00 — Many-root contention stress
+
+- Objective attempted: exercise scheduler contention with a generated 32-root parallel effect program across generic worker counts and native/AOT execution.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `build/mitos` generic `run`, `jit`, `aot`, and `aot-run` paths. The generated fixture was temporary and was not added to the repository.
+- Code/configuration changes: none; the source was generated in a temporary directory with 32 `Reader.read()` bindings, a handler returning `1`, and a deterministic sum of all roots.
+- Implementation coverage: 100% of the defined bounded matrix. Basis: generic execution used worker counts 1, 2, 4, 8, 16, 32, 64, 128, and 256 with 20 fresh processes each; native JIT ran 20 times; 10 fresh AOT artifacts were created and each executed twice.
+- Commands run: a Python subprocess campaign invoking `build/mitos run TEMP_FIXTURE --threads N` 180 times, `build/mitos jit TEMP_FIXTURE` 20 times, `build/mitos aot TEMP_FIXTURE ARTIFACT` 10 times, and `build/mitos aot-run ARTIFACT` 20 times; each subprocess had a 10-second timeout; `date --iso-8601=seconds`.
+- Key results: all 180 generic runs exited 0 with exactly `32\n` and empty stderr. All 20 JIT runs exited 0 with exactly `32\n` and empty stderr. All 10 AOT creations exited 0 and produced 34,721-byte artifacts; all 20 AOT runs exited 0 with exactly `32\n` and empty stderr. Generic elapsed time was 1.97 seconds; JIT 0.20 seconds; AOT creation/execution 0.21 seconds.
+- Invalidated assumptions / negative memory: this stress confirms many-root scheduling and generic worker bounds through 256, but it does not add explicit worker controls to JIT/AOT, exercise sanitizer-instrumented MIR, or model long-lived cross-process retained-state pressure.
+- Current recommendation/checkpoint: retain the many-root result as the current bounded high-contention baseline; keep it separate from the short pre-merge smoke until a reusable fixture and runtime-specific worker controls are justified.
+- Unresolved issues: native/AOT worker-count controls, sanitizer concurrency, and long-lived retained-state stress remain open assurance surfaces.
+- Dependencies/blockers/restart requirements: built `mitos` executable and vendored MIR backend; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:29:34+03:00 — Sanitizer effect-parallel coverage and UAF repair
+
+- Objective attempted: strengthen sanitizer concurrency coverage by exercising the effectful parallel fixture in every sanitizer mode.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-sanitizers.sh`, `src/mitos_delta_lower.c3`, `examples/effects_parallel.mitos`, and the `mitos-address`, `mitos-memory`, and `mitos-thread` targets.
+- Code/configuration changes: sanitizer exercise now runs both `parallel_match.mitos` and `effects_parallel.mitos` under generic execution with two threads in every mode. In `delta_preintern_aggregate_types`, the descriptor `TypeId` and `MitosSpan` are copied before interning the first derived aggregate type, so registry growth cannot invalidate the descriptor pointer before the second interning call. Help text names both parallel fixtures.
+- Implementation coverage: 100% of the defined sanitizer-coverage and remediation scope. Basis: all three sanitizer modes build and exercise the pattern-parallel and effect-parallel paths, and the discovered address-sanitizer failure is repaired at its pointer-lifetime cause.
+- Commands run: `sh -n scripts/run-sanitizers.sh`; initial `MITOS_SANITIZER_TIMEOUT=60 scripts/run-sanitizers.sh all`; `c3c build mitos-address`; focused `MITOS_SANITIZER_TIMEOUT=60 scripts/run-sanitizers.sh address`; repaired `MITOS_SANITIZER_TIMEOUT=60 scripts/run-sanitizers.sh all`; `c3c build mitos && c3c test`; `date --iso-8601=seconds`.
+- Key results: the initial expanded address run found a heap-use-after-free at `src/mitos_delta_lower.c3:1426`, where the descriptor pointer was read after `intern_type` grew the descriptor list. After snapshotting the scalar inputs, focused address coverage passed; the full repaired sanitizer matrix passed address, memory, and thread modes. Address exercised five successful outputs; memory and thread each exercised three. The final C3 suite passed 131/131 with 0 failures/skips. Only the known vendored MIR long-double ABI note remained.
+- Invalidated assumptions / negative memory: the prior sanitizer checkpoint was incomplete because only a non-effectful parallel fixture ran; ordinary builds and the existing tests did not expose this relocation-sensitive pointer lifetime. The fix does not make pointers into growable descriptor storage stable; callers must snapshot values or reacquire pointers across registry mutation.
+- Current recommendation/checkpoint: keep the effectful parallel fixture in every sanitizer mode and treat this as a confirmed memory-safety repair, not merely expanded coverage. Run the repaired sanitizer matrix after future type-registry/lowering changes.
+- Unresolved issues: no dedicated permanent test isolates this exact descriptor-growth UAF without sanitizer instrumentation; native MIR loads/stores remain outside memory/thread sanitizer instrumentation as previously documented.
+- Dependencies/blockers/restart requirements: C3 with address/memory/thread sanitizer support, GNU coreutils `timeout`, and the existing fixtures; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:33:57+03:00 — Permanent regression for descriptor-growth lowering
+
+- Objective attempted: preserve a permanent regression contract for the effectful parallel lowering path that exposed the descriptor-pointer UAF.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `test/core_lock_test.c3`.
+- Code/configuration changes: added `effectful_parallel_lowering_exercises_registry_growth`, which parses a two-root handled `Reader` parallel program and asserts generic Delta/JIT parity at `42` through the shared test helper.
+- Implementation coverage: 100% of the requested regression scope. Basis: the exact effectful parallel lowering shape now runs in the permanent C3 test suite, while address sanitizer remains responsible for pointer-lifetime detection.
+- Commands run: `c3c test --test-filter effectful_parallel_lowering_exercises_registry_growth`; `c3c build mitos && c3c test`; `MITOS_SANITIZER_TIMEOUT=60 scripts/run-sanitizers.sh address`; `date --iso-8601=seconds`.
+- Key results: focused test passed 1/1 with 131 skipped; full suite passed 132/132 with 0 failures/skips; address sanitizer rebuilt and exercised five paths successfully, including the effectful parallel path. Only the known vendored MIR long-double ABI note remained.
+- Invalidated assumptions / negative memory: a normal parity test cannot independently detect heap lifetime violations, so the permanent contract and sanitizer fixture serve distinct purposes: behavior regression versus memory-safety detection. The previous expanded sanitizer run remains the evidence that exposed the UAF.
+- Current recommendation/checkpoint: retain the regression test next to parallel coverage and keep `effects_parallel.mitos` in all sanitizer modes; the descriptor snapshot repair is now guarded by both permanent behavior and sanitizer coverage.
+- Unresolved issues: MIR-generated loads/stores remain outside memory/thread sanitizer instrumentation as documented; no dedicated sanitizer test runner exists for every possible descriptor-list mutation shape.
+- Dependencies/blockers/restart requirements: C3 test target and address sanitizer support; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:36:33+03:00 — Post-fix assurance smoke
+
+- Objective attempted: re-run the reusable end-to-end assurance gate after repairing descriptor-list pointer invalidation and adding the permanent regression test.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-assurance.sh`, `src/mitos_delta_lower.c3`, `test/core_lock_test.c3`, and `tools/fuzz/mitos_fuzz.py`.
+- Code/configuration changes: none in this checkpoint; the smoke command exercised the already-described source, regression, sanitizer, and harness changes.
+- Implementation coverage: 100% of the post-fix smoke scope. Basis: the wrapper rebuilt the production target, ran the complete regression suite, executed differential fuzzing, and executed stateful mandatory family coverage plus bounded random exploration.
+- Commands run: `MITOS_C3C=c3c MITOS_FUZZ_MAX_EXAMPLES=10 MITOS_FUZZ_STEPS=12 MITOS_FUZZ_TIMEOUT=20 MITOS_FUZZ_WORKERS=1,2 MITOS_FUZZ_SEED=79 MITOS_FUZZ_STATEFUL_SEED=83 MITOS_FUZZ_FAILURE_DIR=/tmp/mitos-fuzz-failures-post-fix scripts/run-assurance.sh`; `date --iso-8601=seconds`.
+- Key results: build succeeded; the C3 suite passed 132/132 with 0 failures/skips; differential and stateful campaigns passed; stateful output listed arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record; the wrapper ended with `assurance: all checks passed` in 17.76 seconds. Only the known vendored MIR long-double ABI note was emitted.
+- Invalidated assumptions / negative memory: the prior 131-test smoke baseline is obsolete after the permanent regression was added; this post-fix run is the current reusable assurance baseline.
+- Current recommendation/checkpoint: use the smoke runner after lowering/type-registry changes; retain the 132-test count and six-family stateful coverage as the current pre-merge evidence.
+- Unresolved issues: the wrapper still does not replace long-running AFL++/sanitizer jobs, and MIR-generated memory/thread sanitizer instrumentation remains intentionally limited.
+- Dependencies/blockers/restart requirements: C3, Python 3 with pinned Hypothesis, and the existing harness; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:46:16+03:00 — Address-sanitized generated fuzz campaigns
+
+- Objective attempted: exercise generated differential and stateful campaigns against `build/mitos-address` after the descriptor-growth UAF repair.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/mitos_fuzz.py` and the address-sanitized `build/mitos-address`.
+- Code/configuration changes: added explicit `--no-memory-limit` harness control. When selected, the POSIX executor omits `RLIMIT_AS` while retaining timeout, process-group cleanup, output bounds, and core-dump suppression; this is required because AddressSanitizer reserves a shadow range far beyond a 1 GiB virtual-address limit.
+- Implementation coverage: 100% of the defined sanitized-fuzz scope. Basis: bounded differential and stateful generated campaigns both ran with the sanitized executable and no artificial address-space limit, including mandatory stateful family coverage.
+- Commands run: initial `ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 python3 tools/fuzz/mitos_fuzz.py differential --executable build/mitos-address --max-examples 20 --seed 97 --workers 1,2 --timeout 20 --memory-mb 1024 --failure-dir /tmp/mitos-fuzz-address-differential`; direct check of its retained reproducer without the harness limit; `python3 -m py_compile tools/fuzz/mitos_fuzz.py`; `python3 tools/fuzz/mitos_fuzz.py differential --help`; repaired differential with `--no-memory-limit`; repaired stateful with `--max-examples 5 --steps 12 --seed 101 --workers 1,2 --timeout 20 --no-memory-limit --verbose`; `date --iso-8601=seconds`.
+- Key results: the initial 1 GiB-limited run terminated before Mitos execution because ASan failed to reserve its shadow memory; the retained effect-abort reproducer passed when run without that limit, confirming a harness false positive. The repaired differential campaign exited 0 after 20 examples. The repaired stateful campaign exited 0 after five examples/12 steps and printed arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record. No additional sanitizer finding was observed.
+- Invalidated assumptions / negative memory: the harness default 1 GiB `RLIMIT_AS` is appropriate for ordinary Mitos fuzzing but incompatible with ASan binaries; increasing the numeric limit is not a reliable fix because ASan's shadow mapping is orders of magnitude larger. Sanitized fuzz commands must opt out explicitly.
+- Current recommendation/checkpoint: use `--no-memory-limit` whenever `tools/fuzz/mitos_fuzz.py` targets an ASan executable; retain ordinary memory limits for unsanitized campaigns. The generated sanitized campaigns now complement the fixture-based sanitizer launcher.
+- Unresolved issues: no equivalent generated campaign was run against memory/thread sanitizer targets because their native code paths are intentionally not instrumented; ASan remains the applicable generated native-memory check.
+- Dependencies/blockers/restart requirements: address-sanitized Mitos executable, Python 3 with Hypothesis, and sufficient host virtual address space; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:50:45+03:00 — Extended address-sanitized fuzzing
+
+- Objective attempted: increase generated ASan differential/stateful exploration after correcting the harness address-space limit.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/mitos_fuzz.py` and `build/mitos-address`.
+- Code/configuration changes: none in this checkpoint; the previously added `--no-memory-limit` control was exercised with larger bounds.
+- Implementation coverage: 100% of the defined extended campaign. Basis: differential generation covered 100 examples across generic workers 1, 2, and 4; stateful generation covered 20 examples with up to 20 steps and all mandatory families.
+- Commands run: `ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 python3 tools/fuzz/mitos_fuzz.py differential --executable build/mitos-address --max-examples 100 --seed 103 --workers 1,2,4 --timeout 20 --no-memory-limit --failure-dir /tmp/mitos-fuzz-address-differential-extended`; `ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 python3 tools/fuzz/mitos_fuzz.py stateful --executable build/mitos-address --max-examples 20 --steps 20 --seed 107 --workers 1,2,4 --timeout 20 --no-memory-limit --failure-dir /tmp/mitos-fuzz-address-stateful-extended --verbose`; `date --iso-8601=seconds`.
+- Key results: both campaigns exited 0. Differential completed in 32.09 seconds; stateful completed in 25.07 seconds and reported arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record. No additional ASan finding or retained failure was produced.
+- Invalidated assumptions / negative memory: the earlier 20-example failure was entirely the harness `RLIMIT_AS`/ASan shadow-memory interaction; larger no-limit campaigns did not reproduce a Mitos fault.
+- Current recommendation/checkpoint: retain the 100-example differential and 20-example/20-step stateful ASan campaigns as the current generated native-memory baseline; keep `--no-memory-limit` explicit for sanitized fuzzing.
+- Unresolved issues: ASan still does not cover memory/thread sanitizer instrumentation gaps in MIR-generated code; longer AFL++ and sanitizer campaigns remain separate.
+- Dependencies/blockers/restart requirements: address-sanitized `mitos`, Python 3 with Hypothesis, and host virtual-address space; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:54:06+03:00 — Post-fix AFL++ boundary campaigns
+
+- Objective attempted: exercise the parser/compiler and AOT artifact-loader boundaries with short AFL++ campaigns after the descriptor-growth UAF repair.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/run_afl.sh` with `build/mitos` in QEMU mode.
+- Code/configuration changes: none; source and AOT campaigns used isolated retained output directories under `/tmp`.
+- Implementation coverage: 100% of the defined short AFL++ scope. Basis: both `source` (`mitos check @@`) and `aot` (`mitos aot-run @@`) modes completed their two-second bounded campaigns.
+- Commands run: `AFL_NO_UI=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1 tools/fuzz/run_afl.sh source --duration 2 --timeout 1000 --memory 512 --output /tmp/mitos-afl-source-postfix`; the same environment and bounds with `run_afl.sh aot --output /tmp/mitos-afl-aot-postfix`; `read` of both retained `default/fuzzer_stats` files and campaign directories; `date --iso-8601=seconds`.
+- Key results: source completed 687 executions, 67 corpus entries, 17.02% bitmap coverage, 0 saved crashes, 0 saved hangs, and 0 timeouts. AOT completed 3,811 executions, 42 corpus entries, 27.05% bitmap coverage, 0 saved crashes, 0 saved hangs, and 0 timeouts. Both campaigns reported 100% stability.
+- Invalidated assumptions / negative memory: AFL++ did not require a native-instrumented binary for this check; QEMU mode successfully exercised the existing executable. The two-second runs are smoke campaigns, not exhaustion evidence.
+- Current recommendation/checkpoint: retain `/tmp/mitos-afl-source-postfix` and `/tmp/mitos-afl-aot-postfix` as post-fix campaign artifacts; schedule longer AFL++ runs separately when sustained fuzzing capacity is available.
+- Unresolved issues: short campaigns provide bounded coverage only; no new memory-safety failure was observed.
+- Dependencies/blockers/restart requirements: AFL++ 5.00c with QEMU support, executable `build/mitos`, and valid native source/AOT seeds; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:57:01+03:00 — Integrated post-fix assurance
+
+- Objective attempted: run the complete assurance wrapper after the descriptor-growth UAF repair and subsequent fuzzing changes.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-assurance.sh`, `build/mitos`, and `tools/fuzz/mitos_fuzz.py`.
+- Code/configuration changes: none in this checkpoint. The wrapper was run with expanded deterministic bounds and an isolated failure directory.
+- Implementation coverage: 100% of the integrated assurance scope. Basis: build, complete C3 regression, differential generation, and stateful generation all completed successfully.
+- Commands run: `MITOS_FUZZ_MAX_EXAMPLES=100 MITOS_FUZZ_STEPS=20 MITOS_FUZZ_WORKERS=1,2,4 MITOS_FUZZ_TIMEOUT=20 MITOS_FUZZ_SEED=109 MITOS_FUZZ_STATEFUL_SEED=113 MITOS_FUZZ_FAILURE_DIR=/tmp/mitos-fuzz-integrated-postfix scripts/run-assurance.sh`; `date --iso-8601=seconds`.
+- Key results: wrapper completed in 75.54 seconds with `132 passed, 0 failed, 0 skipped`; differential and stateful campaigns both passed, and stateful output listed arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record. The requested failure directory was not created because no failure was retained. The build emitted only the existing GCC long-double ABI note.
+- Invalidated assumptions / negative memory: a configured failure directory is not materialized when the campaigns produce no failures; absence of the directory is therefore expected, not a campaign error.
+- Current recommendation/checkpoint: use this wrapper invocation as the current end-to-end post-fix baseline; retain the expanded seeds, worker set, and mandatory stateful-family output in recurring assurance.
+- Unresolved issues: none found by this integrated run; sanitizer instrumentation coverage limitations remain documented in earlier entries.
+- Dependencies/blockers/restart requirements: C3 compiler, Python 3 with Hypothesis, and the repository build environment; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T09:59:52+03:00 — Extended post-fix AFL++ campaigns
+
+- Objective attempted: extend the short AFL++ smoke baseline for both parser/compiler and AOT artifact-loader boundaries.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/run_afl.sh` with `build/mitos` in QEMU mode.
+- Code/configuration changes: none; both campaigns used isolated retained output directories under `/tmp`.
+- Implementation coverage: 100% of the defined extended AFL++ scope. Basis: source and AOT modes each ran for the requested ten-second bounded campaign and their queues, crash directories, hang directories, and statistics were inspected.
+- Commands run: `AFL_NO_UI=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 AFL_SKIP_CPUFREQ=1 tools/fuzz/run_afl.sh source --duration 10 --timeout 1000 --memory 512 --output /tmp/mitos-afl-source-long`; the same environment and bounds with `run_afl.sh aot --output /tmp/mitos-afl-aot-long`; reads of both `default/fuzzer_stats` files and all crash/hang directories; `date --iso-8601=seconds`.
+- Key results: source completed 2,546 executions, 105 corpus entries, 17.34% bitmap coverage, 0 saved crashes, 0 saved hangs, and 0 timeouts. AOT completed 9,312 executions, 276 corpus entries, 27.66% bitmap coverage, 0 saved crashes, 0 saved hangs, and 0 timeouts. Both campaigns reported 100% stability.
+- Invalidated assumptions / negative memory: the ten-second runs increased corpus and coverage but completed no full queue cycle; these are stronger smoke evidence, not exhaustive fuzzing.
+- Current recommendation/checkpoint: retain `/tmp/mitos-afl-source-long` and `/tmp/mitos-afl-aot-long` as the longer post-fix baseline; use sustained multi-hour AFL++ campaigns for deeper parser and artifact coverage.
+- Unresolved issues: no new crash, hang, timeout, or memory-safety failure was observed; campaign depth remains bounded by runtime.
+- Dependencies/blockers/restart requirements: AFL++ 5.00c with QEMU support, executable `build/mitos`, and valid native source/AOT seeds; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:08:03+03:00 — Expanded generated semantic coverage
+
+- Objective attempted: increase deterministic generic differential and stateful exploration beyond the integrated assurance baseline.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/mitos_fuzz.py` with `build/mitos`.
+- Code/configuration changes: none; each campaign used a separate requested failure directory under `/tmp`.
+- Implementation coverage: 100% of the expanded generated scope. Basis: differential generation covered 250 examples across workers 1, 2, 4, and 8; stateful generation covered 50 examples with up to 25 steps across the same workers, including all mandatory families.
+- Commands run: `python3 tools/fuzz/mitos_fuzz.py differential --executable build/mitos --max-examples 250 --seed 127 --workers 1,2,4,8 --timeout 20 --memory-mb 1024 --failure-dir /tmp/mitos-fuzz-differential-expanded`; `python3 tools/fuzz/mitos_fuzz.py stateful --executable build/mitos --max-examples 50 --steps 25 --seed 131 --workers 1,2,4,8 --timeout 20 --memory-mb 1024 --failure-dir /tmp/mitos-fuzz-stateful-expanded --verbose`; `date --iso-8601=seconds`.
+- Key results: differential exited 0 in 36.29 seconds; stateful exited 0 in 27.74 seconds and reported arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record. Neither failure directory was created because no failure was retained.
+- Invalidated assumptions / negative memory: broader worker and example counts did not expose a semantic mismatch, stateful failure, timeout, or retained reproducer; this remains bounded generated evidence, not exhaustive coverage.
+- Current recommendation/checkpoint: retain seeds 127 and 131 with worker set 1,2,4,8 as an expanded local regression baseline in addition to the CI-sized assurance bounds.
+- Unresolved issues: none found by this campaign; sanitizer and AFL++ depth limitations remain documented separately.
+- Dependencies/blockers/restart requirements: executable `build/mitos`, Python 3 with Hypothesis, and sufficient process/address-space capacity; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:10:41+03:00 — ASan harness guidance documentation
+
+- Objective attempted: make the required ASan harness resource-limit override visible in the documented assurance commands.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `README.md` and `tools/fuzz/mitos_fuzz.py`.
+- Code/configuration changes: added README guidance to pass `--no-memory-limit` when targeting an ASan executable, while documenting that timeout, cleanup, output bounds, and core-dump suppression remain active.
+- Implementation coverage: 100% of the documentation change. Basis: the README now records the exact failure mode and the supported mitigation immediately beside the assurance commands.
+- Commands run: `python3 tools/fuzz/mitos_fuzz.py differential --help`; `scripts/run-sanitizers.sh --help`; `date --iso-8601=seconds`.
+- Key results: both help surfaces exited 0; the Python harness help exposes `--no-memory-limit` and its ASan rationale, and the sanitizer launcher documents its no-virtual-memory-limit behavior.
+- Invalidated assumptions / negative memory: ordinary harness memory limits must not be presented as universally safe for sanitizer targets; ASan shadow allocation requires the explicit no-limit mode.
+- Current recommendation/checkpoint: keep the README instruction adjacent to the generic assurance examples so future ASan campaigns do not repeat the `RLIMIT_AS` startup false positive.
+- Unresolved issues: no documentation or command-interface discrepancy was found.
+- Dependencies/blockers/restart requirements: Python 3, Hypothesis, and the existing sanitizer launcher; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:12:39+03:00 — Assurance workflow wording correction
+
+- Objective attempted: align README wording with the actual GitHub Actions workflow scope.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `README.md` and `.github/workflows/assurance.yml`.
+- Code/configuration changes: changed “separate jobs” to “separate commands from this smoke workflow”; the repository currently contains one assurance workflow job, while AFL++ and sanitizer launchers are documented as manually or separately invoked checks.
+- Implementation coverage: 100% of the wording correction. Basis: the README now describes the existing workflow without implying unimplemented CI jobs.
+- Commands run: `read README.md:118-133`; `read README.md:130-144`; `date --iso-8601=seconds`.
+- Key results: README context confirms GitHub Actions runs `scripts/run-assurance.sh`, and the corrected sentence explicitly separates AFL++/sanitizer commands from that workflow.
+- Invalidated assumptions / negative memory: the previous “separate jobs” wording overstated CI coverage; no additional workflow job was added.
+- Current recommendation/checkpoint: preserve the current smoke workflow as the CI baseline and describe longer AFL++/sanitizer checks as separate commands until dedicated CI jobs are intentionally provisioned.
+- Unresolved issues: no wording mismatch remains in the reviewed assurance section.
+- Dependencies/blockers/restart requirements: none; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:15:48+03:00 — AddressSanitizer CI integration
+
+- Objective attempted: promote the validated address-sanitizer smoke from a manual command to the existing GitHub Actions assurance workflow.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `.github/workflows/assurance.yml`, `README.md`, and `scripts/run-sanitizers.sh`.
+- Code/configuration changes: added a workflow step that runs `scripts/run-sanitizers.sh address` with `MITOS_SANITIZER_TIMEOUT=60` and fail-fast `ASAN_OPTIONS`; updated the README workflow scope to describe the new ASan step while keeping AFL++ and memory/thread campaigns separate.
+- Implementation coverage: 100% of the requested CI integration. Basis: the workflow step, documentation, local command, and YAML parse all verified.
+- Commands run: `MITOS_SANITIZER_TIMEOUT=60 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 scripts/run-sanitizers.sh address`; `ruby -e 'require "yaml"; YAML.load_file(".github/workflows/assurance.yml"); puts "workflow YAML parsed"'`; `date --iso-8601=seconds`.
+- Key results: local address-sanitizer build and exercise passed in 4.71 seconds, producing five expected `42` results; Ruby parsed the workflow YAML successfully. The existing GCC long-double ABI note remained non-fatal.
+- Invalidated assumptions / negative memory: the previous documentation correctly identified AFL++ and memory/thread checks as separate, but address sanitizer is now part of the current assurance workflow and had to be documented differently.
+- Current recommendation/checkpoint: CI now covers build, 132-test regression, bounded generated campaigns, and the address-sanitizer smoke matrix; retain AFL++ and memory/thread checks as separately scheduled campaigns.
+- Unresolved issues: GitHub-hosted execution itself was not exercised locally; workflow dependency download and runner behavior remain CI-only verification.
+- Dependencies/blockers/restart requirements: Ubuntu 24.04 runner, pinned C3 toolchain, GNU timeout, and ASan-capable C3 target; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:18:35+03:00 — Local CI sequence simulation
+
+- Objective attempted: execute the same assurance order now encoded by CI: the smoke runner followed by the address-sanitizer smoke.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-assurance.sh` and `scripts/run-sanitizers.sh address`.
+- Code/configuration changes: none in this checkpoint; validation used the workflow's default smoke bounds and explicit ASan settings.
+- Implementation coverage: 100% of the local CI sequence. Basis: build/regression/generated smoke and the subsequent address-sanitizer build/exercise both completed.
+- Commands run: `scripts/run-assurance.sh`; `MITOS_SANITIZER_TIMEOUT=60 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 scripts/run-sanitizers.sh address`; `date --iso-8601=seconds`.
+- Key results: smoke assurance completed in 17.80 seconds with `132 passed, 0 failed, 0 skipped`; differential and stateful campaigns passed with all six mandatory families. The subsequent ASan sequence completed in 4.70 seconds and printed five expected `42` results. Only the existing GCC long-double ABI note appeared.
+- Invalidated assumptions / negative memory: local execution cannot validate GitHub's download and runner environment, but it validates the exact command order and local target behavior.
+- Current recommendation/checkpoint: retain the new CI step; the local sequence matches the workflow's intended build, regression, generated-fuzz, and ASan coverage.
+- Unresolved issues: GitHub-hosted execution remains the only unverified part of the workflow.
+- Dependencies/blockers/restart requirements: C3 compiler, Python 3 with Hypothesis, GNU timeout, and ASan-capable target; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:20:57+03:00 — Complete sanitizer matrix revalidation
+
+- Objective attempted: revalidate all configured C3 sanitizer modes after adding address-sanitizer coverage to CI.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-sanitizers.sh all`.
+- Code/configuration changes: none in this checkpoint; the existing launcher and fixtures were exercised unchanged.
+- Implementation coverage: 100% of the configured sanitizer matrix. Basis: address, memory, and thread targets each built and completed their documented fixture sets.
+- Commands run: `MITOS_SANITIZER_TIMEOUT=60 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 scripts/run-sanitizers.sh all`; `date --iso-8601=seconds`.
+- Key results: address mode produced five expected `42` results; memory and thread modes each produced three expected `42` results. All modes exited successfully in 12.77 seconds. No sanitizer diagnostics occurred. The existing GCC long-double ABI note appeared during address/thread builds.
+- Invalidated assumptions / negative memory: adding the address-only CI step did not regress memory or thread launcher behavior; those modes remain locally available even though their toolchain requirements keep them outside the current workflow.
+- Current recommendation/checkpoint: retain address mode in CI and continue running memory/thread modes in environments with the required instrumentation runtimes.
+- Unresolved issues: no sanitizer finding; GitHub-hosted memory/thread runtime availability remains unverified.
+- Dependencies/blockers/restart requirements: C3 compiler, Clang/MSan runtime for memory mode, GNU timeout, and sanitizer-capable targets; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:27:46+03:00 — Expanded address-sanitized generated fuzzing
+
+- Objective attempted: increase generated native-memory exploration beyond the prior 100-example ASan differential and 20-example/20-step stateful baselines.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/mitos_fuzz.py` with `build/mitos-address`.
+- Code/configuration changes: none; both campaigns explicitly used `--no-memory-limit` and isolated failure directories.
+- Implementation coverage: 100% of the expanded ASan scope. Basis: differential generation covered 250 examples across workers 1, 2, 4, and 8; stateful generation covered 50 examples with up to 25 steps across those workers and all mandatory families.
+- Commands run: `ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 python3 tools/fuzz/mitos_fuzz.py differential --executable build/mitos-address --max-examples 250 --seed 149 --workers 1,2,4,8 --timeout 20 --no-memory-limit --failure-dir /tmp/mitos-fuzz-address-differential-expanded`; `ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 python3 tools/fuzz/mitos_fuzz.py stateful --executable build/mitos-address --max-examples 50 --steps 25 --seed 151 --workers 1,2,4,8 --timeout 20 --no-memory-limit --failure-dir /tmp/mitos-fuzz-address-stateful-expanded --verbose`; `date --iso-8601=seconds`.
+- Key results: differential exited 0 in 79.76 seconds; stateful exited 0 in 60.97 seconds and reported arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, and storage_record. Neither failure directory was created because no failure was retained. No ASan diagnostic occurred.
+- Invalidated assumptions / negative memory: increasing ASan examples, state depth, and worker counts did not expose a memory-safety failure; this remains bounded fuzz evidence and not an exhaustive sanitizer proof.
+- Current recommendation/checkpoint: retain seeds 149 and 151 with worker set 1,2,4,8 as the expanded ASan generated baseline; continue using `--no-memory-limit` for sanitized harness runs.
+- Unresolved issues: no new ASan finding; MIR-generated code remains outside direct C3 memory/thread instrumentation as documented.
+- Dependencies/blockers/restart requirements: address-sanitized `mitos`, Python 3 with Hypothesis, and host virtual-address space; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:35:33+03:00 — Full address-sanitized regression integration
+
+- Objective attempted: promote the verified full C3 regression suite into `scripts/run-sanitizers.sh address` so CI and manual address runs exercise the regression tests under ASan.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-sanitizers.sh`, `build/mitos-address`, and the C3 target `mitos-address`.
+- Code/configuration changes: added a bounded `c3c test mitos-address` invocation to address mode, preserving custom `--output-dir` handling and the existing fixture/JIT/AOT checks. Memory and thread modes retain their generic/AOT-only paths.
+- Implementation coverage: 100% of the requested address-mode expansion. Basis: launcher syntax/help, full address mode, and full all-mode execution passed.
+- Commands run: `sh -n scripts/run-sanitizers.sh`; `scripts/run-sanitizers.sh --help`; `ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 c3c test mitos-address`; `MITOS_SANITIZER_TIMEOUT=60 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 scripts/run-sanitizers.sh address`; `MITOS_SANITIZER_TIMEOUT=60 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 scripts/run-sanitizers.sh all`; `date --iso-8601=seconds`.
+- Key results: direct sanitized test execution passed all `132` tests with `0` failures and `0` skips. Updated address mode passed the full 132-test suite plus five fixture/backend results; updated all-mode passed address, memory, and thread paths in 24.95 seconds. No sanitizer diagnostic occurred. The existing GCC long-double ABI note remained non-fatal.
+- Invalidated assumptions / negative memory: fixture-only address smoke was weaker than the available target-level regression path; the launcher now covers the actual C3 tests that include the descriptor-growth regression.
+- Current recommendation/checkpoint: retain full regression execution in address mode and CI; keep memory/thread modes limited to their documented paths because MIR-generated code is not instrumented there.
+- Unresolved issues: none from the expanded address run; GitHub-hosted execution remains the final external workflow check.
+- Dependencies/blockers/restart requirements: C3 compiler with sanitizer target support, GNU timeout, and ASan runtime; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:38:50+03:00 — Sanitizer custom-output validation
+
+- Objective attempted: verify that the expanded address-sanitizer launcher preserves its full test executable and sanitized binary under a custom output directory.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-sanitizers.sh --output-dir /tmp/mitos-sanitizers-custom address`.
+- Code/configuration changes: none in this checkpoint; this exercised the custom-output path added to the launcher integration.
+- Implementation coverage: 100% of the custom-output behavior. Basis: the target built into the requested directory, the full sanitized test suite and fixtures executed there, and both output binaries were inspected afterward.
+- Commands run: `MITOS_SANITIZER_TIMEOUT=60 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 scripts/run-sanitizers.sh --output-dir /tmp/mitos-sanitizers-custom address`; `read /tmp/mitos-sanitizers-custom`; `date --iso-8601=seconds`.
+- Key results: the custom-output run passed all `132` tests with `0` failures and `0` skips, then produced five expected `42` fixture results in 16.38 seconds. `/tmp/mitos-sanitizers-custom` retained `mitos-address` (19.1 MB) and `testrun` (21.8 MB). No sanitizer diagnostic occurred.
+- Invalidated assumptions / negative memory: custom output is not merely a build-only path; the sanitized test runner and generated test executable both honor it.
+- Current recommendation/checkpoint: retain custom `--output-dir` support for CI artifact/debug workflows; default builds remain under `build`.
+- Unresolved issues: none in the custom-output path.
+- Dependencies/blockers/restart requirements: C3 compiler, GNU timeout, and ASan runtime; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:42:09+03:00 — All-mode sanitizer custom-output validation
+
+- Objective attempted: validate custom output handling across the complete address, memory, and thread sanitizer matrix.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-sanitizers.sh --output-dir /tmp/mitos-sanitizers-all-custom all`.
+- Code/configuration changes: none in this checkpoint; the launcher was exercised unchanged after the address-mode test-suite integration.
+- Implementation coverage: 100% of all-mode custom output behavior. Basis: all three targets built and executed from the requested directory, with every retained target inspected afterward.
+- Commands run: `MITOS_SANITIZER_TIMEOUT=60 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1 scripts/run-sanitizers.sh --output-dir /tmp/mitos-sanitizers-all-custom all`; `read /tmp/mitos-sanitizers-all-custom`; `date --iso-8601=seconds`.
+- Key results: address mode passed 132 tests and five fixture/backend results; memory and thread modes each passed three fixture results. All modes exited successfully in 24.25 seconds. The output directory retained `mitos-address` (19.1 MB), `mitos-memory` (24.6 MB), `mitos-thread` (11.2 MB), and `testrun` (21.8 MB). No sanitizer diagnostic occurred.
+- Invalidated assumptions / negative memory: custom output handling is consistent across target builds and the address-mode test runner; no mode silently fell back to the default `build` directory.
+- Current recommendation/checkpoint: retain the custom output path as the supported mechanism for preserving sanitizer executables and test runners during CI/debug workflows.
+- Unresolved issues: none in all-mode custom output behavior.
+- Dependencies/blockers/restart requirements: C3 compiler, Clang/MSan runtime for memory mode, GNU timeout, and sanitizer runtimes; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T10:46:22+03:00 — Explicit ASan leak-check regression
+
+- Objective attempted: run the complete C3 regression suite under ASan with leak detection explicitly enabled.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; C3 target `mitos-address`.
+- Code/configuration changes: none; this was a diagnostic-strengthening rerun of the sanitized regression suite.
+- Implementation coverage: 100% of the requested leak-check scope. Basis: all 132 tests ran with `detect_leaks=1`, fail-fast ASan options, and no virtual-memory cap.
+- Commands run: `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=1 c3c test mitos-address`; `date --iso-8601=seconds`.
+- Key results: all `132` tests passed with `0` failures and `0` skips. No ASan or LeakSanitizer diagnostic was emitted. The existing GCC long-double ABI note remained non-fatal.
+- Invalidated assumptions / negative memory: the prior sanitized suite result did not rely on implicit leak-detection defaults; explicit LeakSanitizer coverage is clean.
+- Current recommendation/checkpoint: preserve fail-fast ASan settings in CI and use explicit `detect_leaks=1` for targeted leak regression runs.
+- Unresolved issues: none found by the explicit leak check.
+- Dependencies/blockers/restart requirements: C3 compiler, ASan/LeakSanitizer runtime, and sufficient virtual address space; no runtime restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T10:52:15+03:00 — Memory/thread full-suite sanitizer coverage
+
+- Objective attempted: exercise the complete C3 regression suite under the `mitos-memory` and `mitos-thread` sanitizer targets, separating toolchain limitations from source diagnostics.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; commands `c3c test mitos-memory` and `c3c test mitos-thread`.
+- Code or configuration changes made: none; this checkpoint records sanitizer execution findings only.
+- Implementation coverage: 100% of the requested execution attempt, but 0% clean full-suite completion for these two targets. Both target commands were invoked with fail-fast sanitizer options; memory failed at link before tests, while thread reached the regression suite and stopped on its first race.
+- Commands run: `MSAN_OPTIONS=halt_on_error=1:exit_code=86 c3c test mitos-memory`; `TSAN_OPTIONS=halt_on_error=1:exitcode=86 c3c test mitos-thread`; focused reproduction with `--test-filter captured_effectful_parallel_closure_preserves_source_order_in_mir`; diagnostic control with `--test-noleak`.
+- Key results: MemorySanitizer could not link because `/opt/llvm-17/lib/clang/17/lib/linux/libclang_rt.msan-x86_64.a` is absent; no memory-sanitized test executed. ThreadSanitizer reproducibly reported a race in `std.core.mem.allocators.TrackingAllocator.acquire` while two typed-runtime worker threads allocate through the shared `mem` allocator (`typed_delta_value` and `typed_delta_evaluate`); the focused test exited 86. The `--test-noleak` control did not provide a usable workaround: TSan itself aborted in `tsan_interceptors_posix.cpp`.
+- Invalidated assumptions / negative memory: the thread sanitizer result is not a flaky test-runner observation; the same named test reproduces the race in isolation. The memory result is an environment/toolchain blocker, not evidence of a Mitos failure. The shared tracking allocator is currently unsuitable for concurrent typed-runtime allocations under TSan.
+- Current recommendation/checkpoint: treat the TSan finding as an actionable runtime allocator-concurrency issue, not a suppression candidate; provision the missing MSan runtime before claiming full MSan coverage. Existing address-sanitized full-suite coverage remains clean separately.
+- Unresolved issues: decide and implement a thread-safe allocator strategy for parallel typed-runtime worker allocations, then rerun the focused test and the complete `mitos-thread` suite; install/provide the matching Clang 17 MSan runtime and rerun `mitos-memory`.
+- Next actions: fix or explicitly redesign allocator ownership/synchronization for worker contexts; repeat both full target commands with fail-fast options and retain diagnostics.
+- Dependencies, blockers, or restart requirements: matching Clang 17 `libclang_rt.msan-x86_64.a`; no process restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T10:55:02+03:00 — TSan allocator ownership investigation
+
+- Objective attempted: determine whether the reproducible parallel-runtime TSan race is a false positive or a source-level allocator contract violation.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `src/mitos_typed_runtime.c3` worker contexts and the C3 standard `TrackingAllocator`.
+- Code or configuration changes made: none.
+- Implementation coverage: investigation complete for the observed race path. `TypedDeltaContext` passes the caller's allocator into every parallel child context, and `DeltaRuntime.run` passes the global `mem`; child values are later adopted into the parent and freed through the same allocator.
+- Commands/readings: inspected `typed_delta_context_init`, `typed_delta_evaluate_parallel`, `typed_delta_adopt_child`, and `typed_delta_context_free`; read the installed C3 `tracking_allocator.c3` implementation and its documented single-threaded limitation; reproduced the focused TSan test.
+- Key result: the race is expected from the current ownership model, not a TSan false positive. The standard tracking allocator explicitly states that it is “embarrassingly single-threaded” and must not track allocations crossing threads. A repair must preserve allocation provenance while providing synchronization or per-worker ownership; simply switching child allocations to libc would make later parent frees invalid.
+- Invalidated assumptions / negative memory: changing only test leak settings is not sufficient; `--test-noleak` causes a TSan runtime abort in this environment. A different allocator without corresponding ownership/deallocation changes is unsafe.
+- Current recommendation/checkpoint: add a runtime-owned synchronized allocator wrapper around the caller allocator for worker-visible allocations, with lifetime extending through retained suspensions, or redesign value ownership so worker allocations are freed by their owning allocator. Do not suppress the race.
+- Unresolved issues: choose the least invasive lifetime-safe implementation and verify focused, full `mitos-thread`, and normal regression suites.
+- Dependencies, blockers, or restart requirements: none for the investigation; MSan still separately requires `/opt/llvm-17/lib/clang/17/lib/linux/libclang_rt.msan-x86_64.a`.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:08:43+03:00 — Synchronized parallel-runtime allocator repair
+
+- Objective attempted: eliminate the reproducible TSan race caused by parallel typed-runtime allocations and verify the affected execution paths.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `src/mitos_typed_runtime.c3`, `mitos-thread`, `mitos-address`, and the sanitizer fixture runner.
+- Code or configuration changes made: added a runtime-owned `TypedDeltaSynchronizedAllocator` that serializes acquire, resize, and release calls while delegating to the caller allocator; parallel root execution now uses it for typed contexts and shared storage. The wrapper is retained with suspended contexts, diagnostics are restored to the base allocator before context teardown, and pool shutdown now precedes result cleanup with `context.pool` cleared before post-pool evaluation.
+- Implementation coverage: 100% of the identified race path. Basis: the worker contexts, shared storage, retained-suspension lifetime, result diagnostics, and pool shutdown path were updated; no new test was required because the existing captured effectful parallel closure regression directly exercises the path.
+- Commands run: focused and full `TSAN_OPTIONS=halt_on_error=1:exitcode=86 c3c test mitos-thread`; `MITOS_SANITIZER_TIMEOUT=60 TSAN_OPTIONS=halt_on_error=1:exitcode=86 scripts/run-sanitizers.sh thread`; `c3c test mitos`; `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:abort_on_error=1 c3c test mitos-address`.
+- Key results: normal regression passed `132/132`; explicit-leak ASan regression passed `132/132` with no ASan or LeakSanitizer diagnostics; thread sanitizer fixtures produced three expected `42` results with no TSan diagnostic. Post-repair focused and full TSan test runs emitted no allocator data-race report, but the C3 TSan test runner still aborted at `tsan_interceptors_posix.cpp:2184` while entering the captured effectful parallel test, so a clean full-suite TSan pass remains unavailable in this environment.
+- Invalidated assumptions / negative memory: serializing only typed-value allocations would have left shared storage and retained-context allocations exposed; the wrapper therefore covers the complete runtime allocator passed to worker contexts. Stopping the pool after result cleanup was unsafe once the wrapper lifetime was tied to the context.
+- Current recommendation/checkpoint: retain the synchronized wrapper and treat the original `TrackingAllocator.acquire` race as repaired at the runtime boundary. Keep the TSan test-runner abort documented as an environment limitation; use the passing thread sanitizer fixture path as the available instrumented smoke proof until the C3/TSan runtime issue is resolved.
+- Unresolved issues: obtain a TSan-compatible C3 test runtime or alternate full-suite invocation to convert the post-repair no-diagnostic result into a clean `mitos-thread` exit; install the missing MSan runtime separately.
+- Next actions: rerun full `mitos-thread` when the TSan interceptor failure is resolved, then revalidate the synchronized wrapper under suspension-heavy and worker-count stress.
+- Dependencies, blockers, or restart requirements: C3 TSan runtime currently aborts in `tsan_interceptors_posix.cpp`; matching Clang 17 MSan runtime remains absent.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:12:59+03:00 — TSan interceptor boundary confirmation
+
+- Objective attempted: identify the remaining failure boundary after the allocator race repair and determine whether sanitizer-runner changes are justified.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; current `build/testrun` built from `mitos-thread`, focused captured-effectful MIR test, and `scripts/run-sanitizers.sh`.
+- Code or configuration changes made: none; the existing sanitizer runner already documents and enforces the supported boundary by skipping MIR-generated JIT execution in memory/thread modes.
+- Implementation coverage: 100% of the remaining diagnosis. Basis: the rebuilt TSan binary was launched under a debugger, the abort stack was captured, the full TSan command was rerun, and the supported instrumented smoke path was rerun after the final lifecycle changes.
+- Commands run: `c3c test mitos-thread --suppress-run`; debugger launch/continue/stack trace for the focused test; `TSAN_OPTIONS=halt_on_error=1:exitcode=86 c3c test mitos-thread`; `MITOS_SANITIZER_TIMEOUT=60 TSAN_OPTIONS=halt_on_error=1:exitcode=86 scripts/run-sanitizers.sh thread`; final `c3c test mitos`.
+- Key results: the abort stack enters MIR-generated symbols (`runtime_allocate`, `new_integer`, `rt_const`, `parallel_job_run`, `parallel_job_main`) through `__interceptor_calloc`, after 16 full-suite tests pass. No post-repair allocator race report appears. The supported thread smoke runner passes all three expected `42` scenarios, and the final normal suite passes `132/132`.
+- Invalidated assumptions / negative memory: the full C3 TSan test target is not a valid clean-pass gate while it executes dynamically generated MIR code that lacks C3 TSan instrumentation; changing `scripts/run-sanitizers.sh` to include that path would contradict its existing documented limitation.
+- Current recommendation/checkpoint: keep the runtime allocator fix and current sanitizer runner unchanged. Treat the C3 TSan interceptor abort as an external JIT/test-runner compatibility limitation, while retaining the passing instrumented generic/effect-parallel/AOT-serialization smoke coverage.
+- Unresolved issues: full C3 TSan completion still requires a TSan-compatible MIR JIT/test-runner path; MSan still requires the missing Clang runtime.
+- Next actions: if stronger TSan coverage is required, add an explicitly non-JIT full-test target or make MIR-generated code TSan-aware; otherwise rerun the existing smoke gate in CI.
+- Dependencies, blockers, or restart requirements: TSan runtime abort in `tsan_interceptors_posix.cpp:2184`; no repository restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:16:48+03:00 — Allocator lifecycle stress
+
+- Objective attempted: stress the synchronized typed-runtime allocator across suspension, resumption, repeated multiworker execution, and worker-count variation.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `external_effect_suspension_is_affine_and_runtime_local`, `repeated_multiworker_named_closure_and_effect_execution_matches_mir`, and the `mitos-thread` executable.
+- Code or configuration changes made: none during this stress checkpoint.
+- Implementation coverage: 100% of the selected lifecycle coverage. Basis: suspended runtime creation/resumption/cancellation ran under ASan, repeated multiworker generic and effect execution ran under ASan, and both pure and effectful parallel fixtures ran at four worker counts under TSan.
+- Commands run: explicit-leak ASan focused suspension test; TSan `examples/parallel_match.mitos` with workers `1,2,4,8`; TSan `examples/effects_parallel.mitos` with workers `1,2,4,8`; explicit-leak ASan focused repeated multiworker closure/effect test.
+- Key results: the suspension lifecycle test passed `1/1` with no ASan or LeakSanitizer diagnostic. Both TSan worker-count matrices returned the expected `42` at all four counts with no TSan diagnostic. The repeated multiworker ASan test passed `1/1`, including its generic and MIR comparison loops, with no diagnostic.
+- Invalidated assumptions / negative memory: the synchronized wrapper does not require a fixed worker count and remains valid through result cleanup and suspended-context ownership; no allocator lifecycle defect appeared in the exercised paths.
+- Current recommendation/checkpoint: retain the current wrapper and pool-shutdown ordering. The available instrumented evidence covers worker-count variation and suspension ownership even though the full C3 TSan runner remains blocked by its separate MIR JIT interceptor abort.
+- Unresolved issues: none in the exercised allocator lifecycle paths; full C3 TSan JIT compatibility and the missing MSan runtime remain external blockers.
+- Next actions: rerun the same stress matrix after any allocator or MIR runtime changes.
+- Dependencies, blockers, or restart requirements: ASan/TSan runtimes and the built `mitos-thread` executable; no restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:19:49+03:00 — MemorySanitizer toolchain and JIT boundary
+
+- Objective attempted: determine whether the project’s MemorySanitizer target can run here, use a matching installed runtime, and distinguish repository configuration issues from backend diagnostics.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `mitos-memory`, `scripts/run-sanitizers.sh memory`, and Clang toolchains under `/opt/llvm` and `/usr/bin`.
+- Code or configuration changes made: none; the existing launcher correctly auto-selected `clang-22` because `/usr/lib/clang/22/lib/linux/libclang_rt.msan-x86_64.a` is present. Changing the target’s generic `clang` setting would reduce portability and was not justified.
+- Implementation coverage: 100% of the available MSan gate. Basis: installed compiler/runtime discovery, target build, supported smoke execution, and an explicit full-test attempt with the matching compiler were completed.
+- Commands run: `which clang clang-17 clang-18 clang-19 clang-20 clang-21 clang-22`; version checks for `clang`, `clang-17`, and `clang-22`; `MITOS_SANITIZER_TIMEOUT=60 scripts/run-sanitizers.sh memory`; `MSAN_OPTIONS=halt_on_error=1:exit_code=86 c3c --cc clang-22 test mitos-memory`.
+- Key results: the supported MSan launcher built `mitos-memory` and returned three expected `42` fixture results with no MSan diagnostic. The explicit full suite linked and began running, then stopped on the first test with an MSan uninitialized-byte warning in the vendored MIR JIT path (`_MIR_reserved_ref_name_p` during `MIR_link`); no Mitos typed-runtime test failure was reached. The installed matching runtime is therefore sufficient for smoke coverage but not for a clean full suite including MIR JIT.
+- Invalidated assumptions / negative memory: the prior missing-runtime diagnosis applied only to the default `/opt/llvm` Clang 17 path; a usable Clang 22/MSan pair is available. Full MSan cannot be treated as a Mitos-only gate while it includes the uninstrumented/third-party MIR JIT path.
+- Current recommendation/checkpoint: keep `scripts/run-sanitizers.sh` as the supported MSan command; it intentionally excludes JIT execution for memory/thread modes. Treat the full-test warning as a vendored MIR/JIT initialization issue requiring separate upstream or bridge investigation.
+- Unresolved issues: clean full MSan coverage requires fixing or excluding the MIR JIT path and then rerunning; the project’s supported MSan smoke gate is clean.
+- Next actions: preserve the Clang 22 selection logic in CI environments that provide the runtime; investigate the MIR warning only if full JIT-inclusive MSan coverage is a requirement.
+- Dependencies, blockers, or restart requirements: `/usr/lib/clang/22/lib/linux/libclang_rt.msan-x86_64.a`; full-suite blocker is the MIR JIT MSan warning, not compiler linking.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:24:38+03:00 — MIR MSan warning ownership trace
+
+- Objective attempted: reproduce and trace the first MSan warning far enough to decide whether a repository-owned bridge fix is justified.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; focused `aggregate_mir_host_argument_is_rejected_before_callback` under `mitos-memory` with `clang-22`, plus vendored `lib/mir/mir.c` and `csource/mitos_mir_bridge.c`.
+- Code or configuration changes made: none.
+- Implementation coverage: 100% of the available ownership trace. Basis: the focused warning was reproduced, the complete stack was captured, and the MIR register/string construction paths used by the bridge and optimizer were inspected.
+- Commands/readings: `MSAN_OPTIONS=halt_on_error=1:exit_code=86 c3c --cc clang-22 test mitos-memory --test-filter aggregate_mir_host_argument_is_rejected_before_callback`; inspected `_MIR_reserved_ref_name_p`, `create_func_reg`, `rename_regs`, `process_inlines`, bridge register-name initialization, and MIR VARR push/truncation behavior.
+- Key results: the warning consistently follows `_MIR_reserved_ref_name_p → _MIR_reserved_name_p → create_func_reg → MIR_new_func_reg → rename_regs → process_inlines → MIR_link → mitos_mir_execute`. The bridge initializes generated argument/register names, and no uninitialized bridge-owned name was identified. The warning is confined to the MIR optimizer/JIT path, which the supported MSan launcher deliberately excludes.
+- Invalidated assumptions / negative memory: the default Clang 17 link failure is not the only MSan limitation; Clang 22 supplies the runtime, but JIT-inclusive tests expose a separate MIR optimizer initialization warning. No safe bridge-side change can be inferred from the current origin.
+- Current recommendation/checkpoint: do not suppress the warning or alter initialized-name construction speculatively. Keep the supported MSan smoke gate and its JIT exclusion; treat a clean full JIT-inclusive MSan gate as requiring MIR upstream/origin analysis.
+- Unresolved issues: exact origin of the short uninitialized MIR name remains unresolved; `track_origins=2` or an upstream MIR fix would be needed for a definitive repair.
+- Next actions: if JIT-inclusive MSan coverage becomes mandatory, rerun the focused case with origin tracking and isolate the MIR optimizer allocation; otherwise retain the current repository boundary.
+- Dependencies, blockers, or restart requirements: Clang 22 MSan runtime; MIR optimizer warning in vendored code; no restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:36:58+03:00 — Instrument MIR C sources for MSan
+
+- Objective attempted: eliminate the MIR JIT MSan warning when it is repository-owned and verify the complete memory-sanitized regression suite.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `project.json` target `mitos-memory`, `scripts/run-sanitizers.sh`, and the vendored MIR/bridge C sources.
+- Code or configuration changes made: added `-fsanitize=memory -fno-omit-frame-pointer` to the `mitos-memory` target C flags. The C3 target sanitizer did not instrument project C sources; the missing instrumentation left MIR VARR writes physically initialized but shadow-poisoned. Updated the launcher to run the full MSan C3 suite with the selected matching compiler and documented that generated MIR machine code remains outside the instrumentation claim.
+- Implementation coverage: 100% of the requested repository-owned fix. Basis: the warning disappeared after C-source instrumentation, the focused test passed, and all 132 MSan tests passed with origin tracking enabled.
+- Commands run: `c3c --cc clang-22 build mitos-memory`; `objdump -d --disassemble=create_func_reg build/mitos-memory`; focused MSan test with `MSAN_OPTIONS=halt_on_error=1:exit_code=86:track_origins=2`; full `c3c --cc clang-22 test mitos-memory` with the same options.
+- Key results: `create_func_reg` now contains MSan instrumentation; the focused MIR aggregate-argument test passed with `1 passed, 131 skipped`; the full suite passed with `132 passed, 0 failed, 0 skipped` and no MSan diagnostic.
+- Invalidated assumptions / negative memory: the warning was not an uninitialized logical MIR name and did not require a speculative vendored-MIR algorithm change. Uninstrumented MIR/bridge C writes were the repository build-configuration defect.
+- Current recommendation/checkpoint: preserve the target-specific C flags and matching compiler selection. Keep MSan diagnostics fail-fast (`halt_on_error=1:exit_code=86`) and do not suppress generated-code or backend warnings.
+- Unresolved issues: generated MIR machine code is still not instrumented by C3's MSan pass; this is a coverage boundary, not a clean claim about every generated load/store.
+- Next actions: run the updated sanitizer launcher and normal/ASan regression checks; inspect the final diff and preserve this checkpoint.
+- Dependencies, blockers, or restart requirements: a Clang installation providing `libclang_rt.msan-x86_64.a` (currently Clang 22); no restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:39:34+03:00 — Sanitizer regression completion
+
+- Objective attempted: validate the MSan configuration fix across the supported launcher and preserve normal/ASan behavior.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-sanitizers.sh memory`, `c3c test mitos`, and `scripts/run-sanitizers.sh address`.
+- Code or configuration changes made: no additional source changes; the launcher now passes the selected MSan compiler to the full test invocation and the documentation reflects the backend instrumentation boundary.
+- Implementation coverage: 100% of the requested observable coverage. Basis: full MSan suite, focused MIR case, normal suite, and ASan suite including leak detection all completed.
+- Commands run: `sh -n scripts/run-sanitizers.sh`; `MITOS_SANITIZER_TIMEOUT=120 scripts/run-sanitizers.sh memory`; `c3c test mitos`; `MITOS_SANITIZER_TIMEOUT=120 ASAN_OPTIONS=halt_on_error=1:abort_on_error=1:detect_leaks=1 scripts/run-sanitizers.sh address`.
+- Key results: the updated memory launcher built `mitos-memory`, ran all 132 tests, and then exercised the three CLI/AOT smoke commands; all returned successfully with no MSan diagnostic. Normal tests passed `132/132`. Address mode passed `132/132`, generic/pattern/effect/JIT/AOT-run smoke commands, and LeakSanitizer reported no failure. GCC emitted only the existing long-double ABI note while building the address target.
+- Invalidated assumptions / negative memory: full MSan does not require changing `MSAN_OPTIONS` or suppressing MIR diagnostics once the C-source flags are present. The remaining limitation is specifically instrumentation of MIR-generated machine instructions.
+- Current recommendation/checkpoint: use `scripts/run-sanitizers.sh memory` as the full MSan regression command; retain `MITOS_MEMORY_CC` override and fail-fast sanitizer defaults. Use address mode for generated-code host-boundary execution.
+- Unresolved issues: no failing repository-owned MSan path remains; generated MIR loads/stores remain outside C3 sanitizer instrumentation.
+- Next actions: preserve the described jj checkpoint and review/publish the working-copy diff as usual.
+- Dependencies, blockers, or restart requirements: Clang with the matching MSan runtime; no restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:45:13+03:00 — TSan C-source instrumentation control
+
+- Objective attempted: determine whether the post-repair TSan abort is caused by the same missing C-source instrumentation as the resolved MSan warning.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `mitos-thread`, `csource/mitos_mir_bridge.c`, and the `parallel_job_main` worker path.
+- Code or configuration changes made: temporarily added `-fsanitize=thread -fno-omit-frame-pointer` to the `mitos-thread` C flags, verified `parallel_job_main` acquired `__tsan_func_entry`/memory hooks, then reverted the temporary change because the abort persisted.
+- Implementation coverage: 100% of this control experiment. Basis: the full TSan suite reproduced the abort before and after C-source instrumentation, and the focused post-repair test reproduced it after instrumentation.
+- Commands run: `TSAN_OPTIONS=halt_on_error=1:exitcode=86 c3c test mitos-thread`; temporary instrumented build; `objdump -d --disassemble=parallel_job_main build/mitos-thread`; focused `c3c test mitos-thread --test-filter captured_effectful_parallel_closure_preserves_source_order_in_mir`.
+- Key results: the full suite passed the first 15 tests, then aborted in the captured parallel MIR test with `tsan_interceptors_posix.cpp:2184` (`thr->slot == 0`). Instrumenting the bridge and MIR C sources did not change the failure. The final source state retains only the MSan C-source flags; no unnecessary TSan configuration change remains.
+- Invalidated assumptions / negative memory: the TSan abort is not explained by the project C-source instrumentation boundary. Adding TSan flags is not a sufficient repair and was not retained as a diagnostic workaround.
+- Current recommendation/checkpoint: keep the TSan launcher on its passing generic/pattern/effect smoke coverage and preserve fail-fast diagnostics. Treat the full-suite abort as a C3/TSan runtime or thread-entry compatibility issue until a supported alternate invocation is identified.
+- Unresolved issues: isolate why the MIR-created worker reaches `__interceptor_calloc` without a TSan thread slot; likely next evidence is a `pthread_create` versus C11 `thrd_create` control or a C3 runtime update.
+- Next actions: if full TSan coverage is required, test an explicit pthread-based worker-entry control without suppressing diagnostics; otherwise retain the documented full-suite boundary.
+- Dependencies, blockers, or restart requirements: TSan-capable C3 target and runtime; no restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:54:03+03:00 — Pthread worker-entry control
+
+- Objective attempted: test whether the MIR bridge's C11 `thrd_create` entry is responsible for the TSan thread-slot abort.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `csource/mitos_mir_bridge.c` parallel worker lifecycle and `mitos-thread`.
+- Code or configuration changes made: temporarily replaced the POSIX bridge worker's `thrd_create`/`thrd_join`/`thrd_detach`/`thrd_yield` calls with a portable conditional pthread implementation, preserving C11 threads on Windows. The experiment was reverted before checkpointing.
+- Implementation coverage: 100% of the control experiment, 0% of a complete repair. The focused test passed with pthread entry, but the full suite exposed a separate race and therefore the change is not retained.
+- Commands run: rebuilt `mitos-thread`; focused `TSAN_OPTIONS=halt_on_error=1:exitcode=86 c3c test mitos-thread --test-filter captured_effectful_parallel_closure_preserves_source_order_in_mir`; full `TSAN_OPTIONS=halt_on_error=1:exitcode=86 c3c test mitos-thread`.
+- Key results: explicit pthread entry eliminated the `thr->slot == 0` runtime abort and the focused test passed. The full suite then reported a real race in `fail`/`rt_parallel_call`: one worker writes a job diagnostic while another worker's `calloc` reuses the same 2488-byte job allocation.
+- Invalidated assumptions / negative memory: the TSan failure is not only a libc/C11 thread-entry incompatibility; once the runtime abort is removed, nested parallel job lifetime/reclamation has a use-after-free-style race. A pthread substitution alone is unsafe as a final fix.
+- Current recommendation/checkpoint: retain the original bridge until the job-allocation lifetime race is repaired. Do not suppress the TSan report or ship the temporary pthread substitution without fixing and re-verifying job reclamation.
+- Unresolved issues: identify which path frees/reuses a `ParallelJob` before all worker accesses to its diagnostic/result fields have completed, then make reclamation happen after the required join/ownership barrier.
+- Next actions: inspect `execution_control_free`, `parallel_replay_budget_failures`, `parallel_first_failed`, and nested `rt_parallel_call`/`rt_parallel_join` ownership transitions; retain pthread entry only if the full suite becomes clean.
+- Dependencies, blockers, or restart requirements: TSan-capable C3 target/runtime; no restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+## 2026-09-03T11:56:38+03:00 — ParallelJob lifetime trace checkpoint
+
+- Objective attempted: trace the full-suite TSan race observed after the pthread worker-entry control.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `csource/mitos_mir_bridge.c`.
+- Code or configuration changes made: none. Mapped `ParallelJob` allocation in `rt_parallel_call`, list ownership in `ExecutionControl`, worker completion/join in `parallel_job_main`/`parallel_job_wait`, and reclamation in `parallel_discard_replayed_descendants`, `rt_parallel_join`, and `execution_control_free`.
+- Implementation coverage: 100% of the trace checkpoint, 0% of the lifetime repair. Basis: all reported allocation, diagnostic, join, and free paths are identified, but no ownership barrier has been implemented.
+- Key results: `fail` writes `Runtime.diagnostic` without a lock; the TSan report's conflicting `calloc` is from a nested `rt_parallel_call`, and `ParallelJob` is freed by cleanup paths that only inspect list state. The relevant invariant is that no worker may access its `ParallelJob` or embedded `Runtime` after reclamation or before the owning join/cleanup barrier.
+- Invalidated assumptions / negative memory: `active_runtime` is thread-local, so the observed diagnostic write is not a shared global-runtime race. The remaining issue is object lifetime/ownership, not merely missing C-source instrumentation.
+- Current recommendation/checkpoint: do not retain the temporary pthread substitution yet. First establish a joined-worker reclamation barrier, then rerun the focused and full TSan suites.
+- Unresolved issues: determine whether replay pruning, failed-drain detachment, or post-join cleanup can free a job while a nested worker still retains `job->parallel_job`/embedded runtime access.
+- Next actions: inspect the nested worker ownership transitions and implement the smallest lifetime fix; then rerun sanitizer regressions.
+- Dependencies, blockers, or restart requirements: TSan-capable C3 target/runtime; no restart required.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T12:54:02+03:00 — ParallelJob TSan lifetime and synchronization repair
+
+- Objective attempted: repair the `ParallelJob` lifetime race exposed after switching the MIR worker entry to pthreads, then verify the complete sanitizer coverage without suppressions.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `csource/mitos_mir_bridge.c`, `project.json`, `scripts/run-sanitizers.sh`, and the `mitos`, `mitos-memory`, `mitos-address`, and `mitos-thread` targets.
+- Code or configuration changes made: on POSIX, the bridge's existing C11-shaped mutex/condition API now maps to pthread mutexes/conditions so TSan observes the job-list and completion happens-before edges; POSIX workers use `pthread_create`, `pthread_join`, `pthread_detach`, and `sched_yield`, while Windows retains C11 threads. Worker completion is published and broadcast before the active-worker slot is released, so failed drains retain the control lifetime through the final control access. The TSan target explicitly instruments the MIR and bridge C sources. The sanitizer launcher now runs the full C3 suite in thread mode, gives thread/all modes a 1800-second default per invocation, and documents the generated-MIR instrumentation boundary.
+- Implementation coverage: 100% of the requested repair and verification. Basis: the worker-entry, synchronization, completion, join/detach, failure-drain, normal, AddressSanitizer, MemorySanitizer, and ThreadSanitizer paths were built or exercised; no test repetition or sanitizer suppression was added.
+- Commands run: focused and full `TSAN_OPTIONS=halt_on_error=1:exitcode=86 c3c test mitos-thread`; `MITOS_SANITIZER_TIMEOUT=1800 scripts/run-sanitizers.sh thread`; `c3c test mitos`; `ASAN_OPTIONS=halt_on_error=1:abort_on_error=1:detect_leaks=1 c3c test mitos-address`; `MSAN_OPTIONS=halt_on_error=1:exit_code=86:track_origins=2 c3c --cc clang-22 test mitos-memory`; `c3c build mitos-thread`; `scripts/run-sanitizers.sh --help`; `sh -n scripts/run-sanitizers.sh`.
+- Key results: the focused recursive and failure-drain TSan cases each passed `1/1`; the final full TSan suite passed `132/132` with no diagnostic; the repaired thread launcher passed its full `132/132` suite and generic/parallel/effect/AOT smoke commands, each producing the expected `42` output where applicable. The final normal, ASan, and MSan suites each passed `132/132`; ASan leak detection and MSan origin tracking reported no diagnostic. The launcher help and POSIX shell syntax checks passed.
+- Root-cause result: the pthread worker-entry control removed the TSan runtime abort and exposed a conflicting `ParallelJob`/job-list access. The logical bridge lock was implemented with C11 `mtx_t`/`cnd_t`, but the TSan runtime did not establish the required ordering for that path; the conflicting location was the protected `jobs_tail->next` link. Mapping the bridge synchronization to pthread primitives made the existing ownership barrier visible to TSan. The active-worker drain and join protocol then keep worker-owned control/job state alive through cleanup.
+- Invalidated assumptions / failed approaches: C-source TSan flags alone did not fix the C11 synchronization visibility issue. Pthread worker entry alone was not a complete repair; it only exposed the next race and is retained only with the pthread synchronization mapping and completion protocol. No diagnostic suppression or special-case test timing is part of the fix. The first launcher attempt used a shell process that had already read the pre-fix script text and ended at the stale malformed tail; the corrected script was rerun to completion.
+- Current recommendation/checkpoint: retain the POSIX pthread-backed bridge synchronization and explicit `mitos-thread` C flags as the supported Linux TSan configuration. Use the full direct TSan suite and `scripts/run-sanitizers.sh thread` as the regression gates.
+- Unresolved issues: C3 does not instrument generated MIR machine code directly; the MSan/TSan claims cover the instrumented MIR backend/bridge C sources and host/runtime boundary, not every generated MIR load/store. The existing GCC long-double ABI note remains non-fatal.
+- Next actions: none for this repair. Re-run the focused and full sanitizer gates after future changes to MIR worker ownership or bridge synchronization.
+- Dependencies, blockers, or restart requirements: POSIX pthreads and a TSan-capable C3 toolchain; Clang 22 plus `libclang_rt.msan-x86_64.a` for the MSan gate. No blocker remains for the exercised Linux paths.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T13:00:01+03:00 — Extended assurance continuation
+
+- Objective attempted: continue after the ParallelJob sanitizer repair by exercising the repository's bounded differential and stateful assurance campaigns at the documented extended settings.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `scripts/run-assurance.sh`, `tools/fuzz/mitos_fuzz.py`, and `build/mitos`.
+- Code or configuration changes made: none. The prior described ParallelJob, sanitizer, and assurance configuration was exercised unchanged.
+- Implementation coverage: 100% of this assurance checkpoint. Basis: the runner completed its build, full C3 regression suite, differential campaign, stateful campaign, and mandatory family lifecycle coverage.
+- Commands run: `scripts/run-assurance.sh` with defaults; `MITOS_FUZZ_MAX_EXAMPLES=100 MITOS_FUZZ_STEPS=20 MITOS_FUZZ_TIMEOUT=20 MITOS_FUZZ_WORKERS=1,2 scripts/run-assurance.sh`.
+- Key results: both runs completed with `132 passed, 0 failed, 0 skipped`; both differential campaigns completed; both stateful campaigns completed and printed mandatory coverage for `arithmetic`, `effect_abort`, `effect_multi`, `effect_parallel`, `storage_string`, and `storage_record`. No retained failure or sanitizer marker was produced.
+- Invalidated assumptions / negative memory: the default 10-example/12-step smoke was not treated as sufficient extended evidence; the 100-example/20-step, two-worker campaign also completed cleanly. The existing MIR GCC long-double ABI note remains non-fatal.
+- Current recommendation/checkpoint: retain the assurance launcher and current deterministic seeds/worker matrix. The Mitos normal, differential, stateful, TSan, ASan, and MSan gates are clean on this Linux workspace.
+- Unresolved issues: generated MIR machine code remains outside direct C3 sanitizer instrumentation as documented. AFL++ campaign execution and cross-platform sanitizer validation were not part of this checkpoint.
+- Next actions: no repository-owned repair is indicated by the extended assurance run; rerun this matrix after future runtime or harness changes.
+- Dependencies, blockers, or restart requirements: `c3c`, Python with Hypothesis, and the existing `build/mitos` toolchain; no blocker or restart requirement.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T13:03:52+03:00 — AFL++ launcher smoke validation
+
+- Objective attempted: continue assurance validation by executing bounded AFL++ campaigns against both the source parser boundary and the AOT artifact loader boundary.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/run_afl.sh`, `build/mitos`, `examples/native_math.mitos`, and retained campaign directories under `/tmp`.
+- Code or configuration changes made: none. The launcher and target were exercised unchanged.
+- Implementation coverage: 100% of the launcher smoke checkpoint. Basis: source and AOT modes both prepared a seed, launched AFL++ QEMU mode, fuzzed for five seconds, retained output, and exited cleanly after the bounded duration.
+- Commands run: `bash -n tools/fuzz/run_afl.sh`; source and AOT `--dry-run` checks; `tools/fuzz/run_afl.sh source --duration 5 --timeout 1000 --memory 512 --output /tmp/mitos-afl-source-20260903-retry`; `tools/fuzz/run_afl.sh aot --duration 5 --timeout 1000 --memory 512 --output /tmp/mitos-afl-aot-20260903`, with `AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1`.
+- Key results: the source campaign completed 1,823 executions, retained 98 corpus entries, reached 17.26% bitmap coverage, and saved 0 crashes or hangs. The AOT campaign completed 6,696 executions, retained 198 corpus entries, reached 27.54% bitmap coverage, and saved 0 crashes or hangs. Both retained `fastresume.bin`, `fuzzer_stats`, and corpus output.
+- Invalidated assumptions / negative memory: the first source launch without `AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1` stopped at AFL++'s `core_pattern` safety check because this host routes core dumps through an external utility. No kernel setting was changed. The workaround is explicitly limited to smoke validation; automatically enabling it in the launcher would weaken crash-detection guarantees.
+- Current recommendation/checkpoint: use `tools/fuzz/run_afl.sh` with a host-approved core-dump policy or the documented AFL++ workaround for exploratory campaigns. Keep QEMU mode as the default because native C3 AFL instrumentation is not assumed.
+- Unresolved issues: these were five-second launcher smoke runs, not production-hour campaigns; cross-platform AFL behavior and long-duration crash discovery remain untested.
+- Next actions: run long source/AOT campaigns only when dedicated retained output locations and a core-dump policy are available.
+- Dependencies, blockers, or restart requirements: AFL++ 5.00c with QEMU support and executable `build/mitos`; no repository blocker or restart requirement.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T13:07:14+03:00 — Extended AFL source/AOT campaign validation
+
+- Objective attempted: extend the prior five-second AFL++ smoke to retained 60-second campaigns for both the source parser boundary and the AOT artifact loader boundary.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/run_afl.sh`, `build/mitos`, `/tmp/mitos-afl-source-20260903-60s`, and `/tmp/mitos-afl-aot-20260903-60s`.
+- Code or configuration changes made: none.
+- Implementation coverage: 100% of this extended-campaign checkpoint. Basis: both bounded QEMU campaigns completed for 60 seconds, retained their corpora and `fuzzer_stats`, and reported no crashes or hangs.
+- Commands run: `AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 tools/fuzz/run_afl.sh source --duration 60 --timeout 1000 --memory 512 --output /tmp/mitos-afl-source-20260903-60s`; `AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 tools/fuzz/run_afl.sh aot --duration 60 --timeout 1000 --memory 512 --output /tmp/mitos-afl-aot-20260903-60s`.
+- Key results: source campaign ran 60 seconds and 37,154 executions, retained 361 new corpus entries (362 total), reached 18.03% bitmap coverage, and saved 0 crashes and 0 hangs. AOT campaign ran 60 seconds and 40,459 executions, retained 680 new corpus entries (681 total), reached 29.95% bitmap coverage, and saved 0 crashes and 0 hangs. Both campaigns reported 100.00% stability.
+- Invalidated assumptions / negative memory: the host's external `core_pattern` handler still requires the explicit `AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1` workaround for these experiments; no kernel setting was changed. This evidence covers bounded QEMU runs, not production-hour or cross-platform campaigns.
+- Current recommendation/checkpoint: retain both campaign directories as AFL++ assurance artifacts; keep the launcher conservative and do not encode the crash-detection workaround automatically.
+- Unresolved issues: no campaign failure observed; longer-duration, parallel, and cross-platform fuzzing remain outside this checkpoint.
+- Next actions: none required for the requested 60-second source/AOT extension; schedule longer campaigns separately if release-level fuzzing evidence is needed.
+- Dependencies, blockers, or restart requirements: AFL++ 5.00c with QEMU support, executable `build/mitos`, writable temporary output storage, and the explicit host-approved core-pattern workaround; no repository blocker.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T13:38:31+03:00 — Five-minute AFL source/AOT campaign validation
+
+- Objective attempted: continue assurance beyond the retained 60-second AFL++ runs with fresh five-minute source and AOT campaigns.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/run_afl.sh`, `build/mitos`, `/tmp/mitos-afl-source-20260903-5m`, and `/tmp/mitos-afl-aot-20260903-5m`.
+- Code or configuration changes made: none.
+- Implementation coverage: 100% of this five-minute campaign checkpoint. Basis: both fresh QEMU campaigns completed their 300-second bounds, retained corpora and `fuzzer_stats`, and reported no crashes, hangs, or timeouts.
+- Commands run: `AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 tools/fuzz/run_afl.sh source --duration 300 --timeout 1000 --memory 512 --output /tmp/mitos-afl-source-20260903-5m`; `AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 tools/fuzz/run_afl.sh aot --duration 300 --timeout 1000 --memory 512 --output /tmp/mitos-afl-aot-20260903-5m`.
+- Key results: source ran 300 seconds and 111,634 executions, retained 725 new corpus entries (726 total), reached 19.39% bitmap coverage, and saved 0 crashes, 0 hangs, and 0 timeouts. AOT ran 300 seconds and 348,595 executions, retained 717 new corpus entries (718 total), reached 30.22% bitmap coverage, and saved 0 crashes, 0 hangs, and 0 timeouts. Both campaigns reported 100.00% stability.
+- Invalidated assumptions / negative memory: the host's external `core_pattern` handler still requires the explicit `AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1` experiment workaround; no kernel setting was changed. QEMU bitmap coverage is boundary evidence, not direct coverage of generated MIR machine code.
+- Current recommendation/checkpoint: retain both five-minute campaign directories as stronger exploratory AFL++ artifacts; keep the launcher conservative and do not encode the crash-detection workaround automatically.
+- Unresolved issues: no campaign failure observed; one-hour production-style, cross-platform, and native instrumented AFL campaigns remain untested.
+- Next actions: none required for the selected five-minute extension; schedule the README-documented one-hour runs separately if release-level duration is required.
+- Dependencies, blockers, or restart requirements: AFL++ 5.00c with QEMU support, executable `build/mitos`, writable temporary output storage, and the explicit host-approved core-pattern workaround; no repository blocker.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T14:41:22+03:00 — One-hour AFL campaign timeout checkpoint
+
+- Objective attempted: run the README-documented 3600-second source and AOT AFL++ QEMU campaigns with retained output.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; `tools/fuzz/run_afl.sh`, `build/mitos`, `/tmp/mitos-afl-source-20260903-1h`, and `/tmp/mitos-afl-aot-20260903-1h`.
+- Code or configuration changes made: none.
+- Implementation coverage: 99% of the requested duration evidence. Basis: both campaigns ran for 3599 AFL-reported seconds and retained `fuzzer_stats`/corpora, but the outer command deadline at 3600 seconds killed each wrapper before AFL++ printed its normal bounded-termination/final-resume sequence.
+- Commands run: `AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 tools/fuzz/run_afl.sh source --duration 3600 --timeout 1000 --memory 512 --output /tmp/mitos-afl-source-20260903-1h`; `AFL_SKIP_CPUFREQ=1 AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 tools/fuzz/run_afl.sh aot --duration 3600 --timeout 1000 --memory 512 --output /tmp/mitos-afl-aot-20260903-1h`.
+- Key results: source recorded 3599 seconds, 431,120 executions, 970 new corpus entries (971 total), 19.31% bitmap coverage, 100.00% stability, and 0 saved crashes, hangs, or timeouts. AOT recorded 3599 seconds, 5,323,394 executions, 979 new corpus entries (980 total), 30.83% bitmap coverage, 100.00% stability, and 0 saved crashes, hangs, or timeouts. Both command wrappers exited with `Command timed out after 3600 seconds`, not with AFL++'s normal completion status.
+- Invalidated assumptions / negative memory: setting AFL's `-V` duration equal to the outer shell/tool deadline is insufficient because startup and shutdown consume wall time outside `run_time`; an outer deadline must exceed the requested AFL duration. No kernel setting was changed; the explicit core-pattern workaround remained required.
+- Current recommendation/checkpoint: treat both one-hour directories as useful near-complete exploratory evidence, but do not call them clean one-hour completions. Do not rerun them under an execution model that would occupy host resources for an unbounded period.
+- User decision at 2026-09-03T14:43:46+03:00: do not rerun the campaigns to obtain clean AFL++ finalization; the retained 3599-second statistics are the terminal evidence for this branch.
+- Unresolved issues: clean AFL++ finalization at the full 3600-second bound remains unverified; this is an intentional scope limitation, not a repository failure.
+- Next actions: none for this campaign branch. Any future long-duration fuzzing requires an explicitly bounded, independently managed runner before launch.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T19:58:56+03:00 — Mitos Phase Four State and affine Cells
+
+- Objective attempted: complete PRD stories US-038, US-039, and US-040 by adding immutable handler state, an opaque affine `Cell<T>` adapter, and deterministic branch-concurrency rules to the typed Delta execution pipeline.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; Mitos parser, effects/type analysis, Delta lowering/provenance/runtime, AOT validation, MIR capability negotiation, REPL/CLI, examples, README, PRD, and `test/core_lock_test.c3`.
+- Code or configuration changes made: added `handle COMPUTATION with NAME := INITIAL` and `resume(VALUE, NEXT_STATE)` syntax; branch-local immutable state snapshots for standard, nested, aborting, multi-shot, and superposed handlers; builtin opaque `Cell<T>` plus the exact generic `Cells<T>` create/read/write/freeze adapter backed by authenticated runtime-local storage leases; affine escape/replication guards across aggregates, closures, superposition, multi-shot continuation values/state, parallel roots, external ABI, practical reification, and final results; `HANDLER_STATE` and `AFFINE_CELLS` Delta feature bits with explicit direct-JIT rejection and generic run/REPL/AOT-run routing; schema validation for stateful handlers/resumes; executable State and Cell examples and documentation. Review fixes separated handled-expression scope from clause/return state scope, made provenance use both environments, validated exact Cells descriptors, traversed nested stateful returns for resume counting, rejected malformed AOT state/resume metadata, guarded clause-created Cells passed to multi-shot resume, and canonicalized zero-field builtin Unit across generic and MIR/AOT rendering.
+- Implementation coverage: 100% of US-038, US-039, and US-040. Basis: every acceptance checkbox is complete; generic run, source-free AOT-run, and incremental REPL agree on State and Cell results; direct JIT rejects both unsupported feature bits before MIR emission; regression tests cover state snapshots, nesting, abort, multi-shot ordering, superposition, lexical scope, Cell lifecycle, stale/frozen access, descriptor spoofing, implicit replication/escape surfaces, parallel branch policy, and AOT corruption.
+- Commands run: `c3c test`; `c3c build mitos`; `./build/mitos run` and `aot`/`aot-run` for `examples/state.mitos`, `examples/cells.mitos`, and a zero-field Unit fixture; `./build/mitos repl < /tmp/phase4-repl.txt`; direct `jit` checks for both examples; focused generic checks for lexical state scope, nested outer resume, clause-created Cell multi-shot rejection, malformed Cells descriptors, superposed State branches, branch-local Cells, and shared parallel Cells; `c3c build mitos-address`; ASan runs for both Phase Four examples.
+- Key results: all `135` C3 tests passed with `0` failures and `0` skips. Generic and AOT-run printed `StateResult(6, 5)` for State, `84` for Cells, and `()` for the zero-field Unit control. REPL printed `StateResult(6, 5)` and `84`. Direct JIT returned the intended capability diagnostics for immutable State snapshots and affine Cells. ASan runs printed the expected results with no sanitizer diagnostic. Focused edge cases produced `8` for lexical state scope, `3` for nested outer resumption, `[12, 31]` for superposed state branches, and deterministic rejection diagnostics for live-Cell multi-shot replication, shared parallel use, and malformed Cells effects.
+- Invalidated assumptions / negative memory: binding handler state into the handled computation leaks lexical scope and is incorrect; state belongs only to operation clauses and the return clause while continuation replay uses the original environment. Matching a host adapter by effect name alone permits malformed `Cells` descriptors and must be rejected. Resume provenance needs separate replay and handler-return bindings. In C3, `[..1]` is an inclusive range rather than a one-element prefix; arity mutation tests must use `[:1]`. A source-declared zero-field `Unit` can otherwise diverge between generic and MIR/AOT canonical rendering.
+- Current recommendation/checkpoint: retain generic Delta as the authoritative implementation for `HANDLER_STATE` and `AFFINE_CELLS`, with direct MIR rejection until MIR can represent immutable handler snapshots and authenticated affine capabilities without weakening ownership. Preserve the exact `Cells<T>` schema and fail-closed AOT validation.
+- Unresolved issues: no Phase Four correctness issue remains in the exercised contract. Native MIR support for State and Cells is intentionally deferred and currently rejected explicitly rather than emulated.
+- Next actions: use the completed US-038/US-039/US-040 checkpoint as the base for any later MIR capability design; rerun the focused Phase Four tests after changes to handler environments, provenance, storage handles, copy policies, AOT schema, or parallel scheduling.
+- Dependencies, blockers, or restart requirements: C3 toolchain and the existing typed Delta storage/runtime; no blocker or restart requirement.
+
+Signature: openai-codex/gpt-5.6-sol
+
+## 2026-09-03T22:45:22+03:00 — Canonical Mitos effect and constructor syntax migration
+
+- Objective attempted: implement the agreed Mitos surface-syntax recommendations as a clean migration across the parser, typed semantic pipeline, native metadata, examples, documentation, REPL, and regression coverage.
+- Relevant workspace/target: `/home/heefoo/Documents/code/c3-experiments/siroko`; Mitos parser, effect/type analysis, Delta lowering/runtime, AOT/MIR bridge, JIT, REPL, examples, README, syntax reference, PRD, and `test/core_lock_test.c3`.
+- Code or configuration changes made: replaced effect-row `does` syntax with canonical `effect` syntax; replaced declaration-wide `multi effect` with operation-local `multi operation(...)`; propagated operation multiplicity through typed effects, Delta lowering/runtime, AOT, JIT, REPL, and MIR validation; added `MITOS_MIR_EFFECT_MULTI` metadata; made constructor expressions require parentheses while preserving bare nullary constructor patterns; split stateful continuation syntax into `resumeWithState(value, next_state)` while retaining stateless `resume(value)`; kept `of` type syntax and `return` handler clauses; clarified runtime type values and the `Cell<T>` versus `Cells<T>` distinction; updated examples, docs, PRD, and syntax tests; added fail-closed diagnostics for legacy spellings.
+- Implementation coverage: 100% of the requested syntax recommendations. Basis: all canonical forms are parsed, represented, lowered, validated, executed, documented, and exercised; obsolete surface spellings fail with targeted diagnostics.
+- Commands run: `c3c build mitos`; `c3c test`; `./build/mitos run examples/effects.mitos`; `./build/mitos run examples/state.mitos`; `./build/mitos run examples/cells.mitos`; migrated-syntax REPL sessions for stateful and multi-shot effects; direct JIT effect execution; AOT state/effect runs; `c3c build mitos-address` plus ASan State/Cells runs; focused legacy-diagnostic and mixed one-shot/multi-shot fixtures.
+- Key results: `c3c test` passed `137` tests with `0` failures and `0` skips. Generic examples printed `42`, `StateResult(6, 5)`, and `84`. Migrated REPL sessions printed `11` and `42`. Generic and JIT operation-local multi-shot execution produced `3`; one-shot double resume failed with the expected affine continuation diagnostic. Legacy `does`, `multi effect`, bare enum constructor expression, and two-argument `resume` inputs all failed closed with canonical migration messages. ASan examples completed without sanitizer diagnostics.
+- Invalidated assumptions / negative memory: initially treating every concrete nominal type name as a constructor incorrectly rejected first-class type-value expressions; that heuristic was reverted, leaving bare-constructor enforcement limited to indexed enum variants where the constructor namespace is unambiguous. The first JIT migration omitted the new multiplicity bit from the C MIR bridge and failed metadata validation; adding the explicit bridge flag fixed the mismatch. Parser dispatch also required an explicit `RESUME_WITH_STATE` atom path.
+- Current recommendation/checkpoint: retain the canonical syntax as the only accepted surface form; preserve `of`, `return`, and bare nullary constructor patterns; keep operation-level multiplicity as the semantic unit; keep generic Delta authoritative for State and affine Cells while direct MIR continues to reject those capabilities explicitly.
+- Unresolved issues: no issue remains in the exercised syntax migration contract. Native MIR support for immutable handler State and authenticated affine Cells remains intentionally deferred from the prior Phase Four checkpoint.
+- Next actions: use this checkpoint as the base for future syntax evolution or MIR capability work; rerun the focused syntax, AOT, JIT, and REPL tests after changing parser tokens, effect metadata, continuation provenance, or constructor/type-value validation.
+- Dependencies, blockers, or restart requirements: C3 toolchain, MIR bridge, and existing typed Delta runtime; no blocker or restart requirement.
+
+Signature: openai-codex/gpt-5.6-sol
