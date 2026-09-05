@@ -217,6 +217,7 @@ struct SourceLexicalScope
 {
 	SourceLexicalScope* parent;
 	String[] names;
+ uint type_variables;
 }
 
 fn bool source_scope_contains(SourceLexicalScope* scope, String name) @private
@@ -224,6 +225,8 @@ fn bool source_scope_contains(SourceLexicalScope* scope, String name) @private
 	for (; scope; scope = scope.parent)
 	{
 		foreach (binding : scope.names) if (binding == name) return true;
+  if (name.len == 1 && name[0] >= 'A' && name[0] <= 'Z'
+   && (scope.type_variables & ((uint)1 << (name[0] - 'A')))) return true;
 	}
 	return false;
 }
@@ -341,24 +344,30 @@ fn SymbolKey* source_resolve_name(SourceModuleLoader* loader, usz module_index, 
 	return key;
 }
 
-fn void source_resolve_type(SourceModuleLoader* loader, usz index, TypeExpr* expression, TypeParameterDecl[] parameters, bool effect = false) @private
+fn void source_resolve_type(SourceModuleLoader* loader, usz index, TypeExpr* expression, TypeParameterDecl[] parameters, bool effect = false, uint* type_variables = null) @private
 {
 	if (!expression) return;
 	expression.span.source_id = (uint)index + 1;
 	bool variable = false;
 	foreach (&parameter : parameters) if (parameter.name == expression.name) variable = true;
-	if (!variable) (void)source_resolve_name(loader, index, &expression.name, effect ? SOURCE_EFFECT : SOURCE_TYPE, null, expression.span);
+ if (!variable)
+ {
+  SymbolKey* key = source_resolve_name(loader, index, &expression.name, effect ? SOURCE_EFFECT : SOURCE_TYPE, null, expression.span);
+  if (!key && !effect && type_variables && expression.name.len == 1
+   && expression.name[0] >= 'A' && expression.name[0] <= 'Z')
+  { *type_variables |= (uint)1 << (expression.name[0] - 'A'); }
+ }
 	foreach (&argument : expression.arguments)
 	{
 		argument.span.source_id = (uint)index + 1;
-		source_resolve_type(loader, index, argument.value, parameters);
+  source_resolve_type(loader, index, argument.value, parameters, false, type_variables);
 	}
 }
 
-fn void source_resolve_annotation(SourceModuleLoader* loader, usz index, TypeAnnotation* annotation, TypeParameterDecl[] parameters = {}) @private
+fn void source_resolve_annotation(SourceModuleLoader* loader, usz index, TypeAnnotation* annotation, TypeParameterDecl[] parameters = {}, uint* type_variables = null) @private
 {
 	annotation.span.source_id = (uint)index + 1;
-	source_resolve_type(loader, index, annotation.value, parameters);
+ source_resolve_type(loader, index, annotation.value, parameters, false, type_variables);
 }
 
 fn void source_resolve_row(SourceModuleLoader* loader, usz index, EffectRow* row) @private
@@ -390,10 +399,11 @@ fn void source_resolve_expression(SourceModuleLoader* loader, usz index, Surface
 			foreach (argument : expression.data.effect_operation.arguments) source_resolve_expression(loader, index, argument, scope);
 		case SURFACE_LAMBDA:
 			LambdaExpr* lambda = &expression.data.lambda;
-			foreach (&annotation : lambda.parameter_annotations) source_resolve_annotation(loader, index, annotation);
-			source_resolve_annotation(loader, index, &lambda.result);
+   uint type_variables = 0;
+   foreach (&annotation : lambda.parameter_annotations) source_resolve_annotation(loader, index, annotation, {}, &type_variables);
+   source_resolve_annotation(loader, index, &lambda.result, {}, &type_variables);
 			source_resolve_row(loader, index, lambda.effect_row);
-			SourceLexicalScope nested = { .parent = scope, .names = lambda.parameters };
+   SourceLexicalScope nested = { .parent = scope, .names = lambda.parameters, .type_variables = type_variables };
 			source_resolve_expression(loader, index, lambda.body, &nested);
 		case SURFACE_DEFINITION:
 			DefinitionExpr* definition = &expression.data.definition;
@@ -538,10 +548,11 @@ fn void source_resolve_module(SourceModuleLoader* loader, usz index) @private
 	foreach (&function : program.functions)
 	{
 		function.span.source_id = (uint)index + 1;
-		foreach (&annotation : function.parameter_annotations) source_resolve_annotation(loader, index, annotation);
-		source_resolve_annotation(loader, index, &function.result);
+  uint type_variables = 0;
+  foreach (&annotation : function.parameter_annotations) source_resolve_annotation(loader, index, annotation, {}, &type_variables);
+  source_resolve_annotation(loader, index, &function.result, {}, &type_variables);
 		source_resolve_row(loader, index, function.effect_row);
-		SourceLexicalScope scope = { .names = function.parameters };
+  SourceLexicalScope scope = { .names = function.parameters, .type_variables = type_variables };
 		source_resolve_expression(loader, index, function.body, &scope);
 	}
 }

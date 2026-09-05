@@ -29,6 +29,9 @@ enum DeltaNetOperationKind : uint
  NET_HANDLER_RETURN,
  NET_FOR_EACH_NEXT,
  NET_JOIN_WAIT,
+ // Control application binds whole values, unlike lifted source application.
+ NET_INVOKE,
+ NET_AUTO_JOIN,
 }
 
 // Parameters, continuation, and handler scope are connected graph operands.
@@ -47,7 +50,7 @@ struct DeltaNetSignature
  mitos::ResolvedEffectRow effects;
  mitos::TypeId runtime_type;
  uint span;
- // Immutable NET_CALL descriptor matching this callable's explicit arity.
+ // Immutable application descriptor matching this callable's explicit arity.
  uint call_operation;
  bool internal;
 }
@@ -124,6 +127,7 @@ struct DeltaNetRuntime
  DeltaExecutableImage* image;
  Net* net;
  DeltaNetEffectControl* effects;
+ DeltaHostService* host;
  mitos::MitosDiagnostic diagnostic;
  bool failed;
  // Runtime-only origin allocator; source assignment origins are unchanged.

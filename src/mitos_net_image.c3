@@ -47,7 +47,7 @@ fn bool aot_net_practical_is_immutable(AgentType kind, PracticalAgent* p) @priva
 // Scratch covers validate_net's two origin arrays and port ownership bitmap.
 fn usz aot_net_arena_bytes(usz count, usz page_capacity, usz page_size) @private
 {
- usz pages = count / page_capacity + (count % page_capacity ? 1 : 0);
+ usz pages = count / page_capacity + (usz)(count % page_capacity ? 1 : 0);
  return pages * (page_size + (usz)void*::size);
 }
 
@@ -130,7 +130,7 @@ fn void aot_net_write_graph(AotWriter* writer, Net* net, NetRef root) @private
    continue;
   case REPLICATOR:
    Replicator* rep = &node.agent.replicator;
-   if ((uint)rep.status > (uint)UNKNOWN || rep.delta_level > (ulong)long::max
+   if ((uint)rep.status > (uint)ReplicatorStatus.UNKNOWN || rep.delta_level > (ulong)long::max
     || rep.origin > (ulong)long::max) { writer.failed = true; return; }
    writer.u64(rep.delta_level);
    writer.u32((uint)rep.status);
@@ -145,7 +145,7 @@ fn void aot_net_write_graph(AotWriter* writer, Net* net, NetRef root) @private
    writer.u32(p.semantic_id); writer.u32(p.type_id); writer.u64((ulong)p.payload);
    writer.u64((ulong)p.descriptor); writer.u64((ulong)p.source_order);
    writer.u64((ulong)p.occurrence_order);
-   if (node.type == STRING_AGENT) writer.string(p.text);
+   if (node.type == STRING_AGENT) writer.string(p.text, mitos::MITOS_MAX_STRING_LITERAL_BYTES);
    principal = p.principal;
    auxiliaries = p.auxiliaries;
   }
@@ -176,8 +176,8 @@ fn NetRef aot_net_read_port(AotReader* reader, Net* net, NetRef owner,
  if (net.ports.live_count >= maximum)
  { reader.fail("AOT executable graph has more ports than declared"); return INVALID_NET_REF; }
  Port port = { .node_id = owner, .wire_id = INVALID_NET_REF };
- port.slot.type = (PortType)reader.enum_u32((uint)AUXILIARY, "AOT executable port role is invalid");
- port.polarity = (Polarity)reader.enum_u32((uint)CHILD, "AOT executable port polarity is invalid");
+ port.slot.type = (PortType)reader.enum_u32((uint)PortType.AUXILIARY, "AOT executable port role is invalid");
+ port.polarity = (Polarity)reader.enum_u32((uint)Polarity.CHILD, "AOT executable port polarity is invalid");
  port.slot.properties.has_value = reader.boolean();
  if (port.slot.properties.has_value)
  {
@@ -220,7 +220,7 @@ fn void aot_net_read_graph(AotReader* reader, Net* net, NetRef* root) @private
  { reader.fail("AOT executable graph arena reservation failed"); return; }
  for (uint index = 0; index < nodes && !reader.failed; index++)
  {
-  AgentType kind = (AgentType)reader.enum_u32((uint)NET_ITERATION_CURSOR_AGENT,
+  AgentType kind = (AgentType)reader.enum_u32((uint)AgentType.NET_ITERATION_CURSOR_AGENT,
    "AOT executable graph agent kind is unknown");
   if (!aot_net_agent_kind(kind))
   { reader.fail("AOT executable graph contains a legacy agent or runtime-only authority"); return; }
@@ -239,7 +239,7 @@ fn void aot_net_read_graph(AotReader* reader, Net* net, NetRef* root) @private
    continue;
   case REPLICATOR:
    node.agent.replicator.delta_level = reader.u64();
-   node.agent.replicator.status = (ReplicatorStatus)reader.enum_u32((uint)UNKNOWN,
+   node.agent.replicator.status = (ReplicatorStatus)reader.enum_u32((uint)ReplicatorStatus.UNKNOWN,
     "AOT executable replicator status is invalid");
    node.agent.replicator.observable = reader.boolean();
    node.agent.replicator.origin = reader.u64();
@@ -257,7 +257,7 @@ fn void aot_net_read_graph(AotReader* reader, Net* net, NetRef* root) @private
     // Net.free owns practical payloads through mem, not the metadata allocator.
     AotReader text_reader = *reader;
     text_reader.allocator = mem;
-    p.text = text_reader.string();
+    p.text = text_reader.string(mitos::MITOS_MAX_STRING_LITERAL_BYTES);
     reader.cursor = text_reader.cursor;
     if (text_reader.failed) reader.fail(text_reader.diagnostic);
     p.owns_text = true;
@@ -271,11 +271,11 @@ fn void aot_net_read_graph(AotReader* reader, Net* net, NetRef* root) @private
   NetRef[] auxiliaries = alloc::new_array(mem, NetRef, arity);
   foreach (&auxiliary : auxiliaries) *auxiliary = INVALID_NET_REF;
   net_account_node_references_allocate(net, node, arity);
-  if (kind == REPLICATOR) node.agent.replicator.auxiliaries = auxiliaries;
-  else node.agent.practical.auxiliaries = auxiliaries;
+  if (kind == REPLICATOR) { node.agent.replicator.auxiliaries = auxiliaries; }
+  else { node.agent.practical.auxiliaries = auxiliaries; }
   NetRef principal = aot_net_read_port(reader, net, reference, PRINCIPAL, 0, ports);
-  if (kind == REPLICATOR) node.agent.replicator.principal = principal;
-  else node.agent.practical.principal = principal;
+  if (kind == REPLICATOR) { node.agent.replicator.principal = principal; }
+  else { node.agent.practical.principal = principal; }
   foreach (position, &auxiliary : auxiliaries)
    *auxiliary = aot_net_read_port(reader, net, reference, AUXILIARY, (usz)position, ports);
  }
@@ -302,7 +302,7 @@ fn void aot_net_read_graph(AotReader* reader, Net* net, NetRef* root) @private
   connect(net, left, right);
  }
  if (!reader.failed && !validate_net(net))
-  reader.fail("AOT executable graph violates topology, sharing, or ownership invariants");
+ { reader.fail("AOT executable graph violates topology, sharing, or ownership invariants"); }
 }
 
 fn void aot_net_write_uints(AotWriter* writer, uint[] values) @private
@@ -357,7 +357,7 @@ fn void aot_net_write_operation(AotWriter* writer, DeltaNetOperation* op) @priva
  writer.u32((uint)op.type_id); writer.u32((uint)op.effect);
  aot_write_type_ids(writer, op.parameters);
  aot_net_write_uints(writer, op.constructors); aot_net_write_uints(writer, op.branch_arities);
- if (!writer.count(op.clauses.len, MITOS_AOT_MAX_EFFECT_OPERATIONS, DeltaNetClause::size)) return;
+ if (!writer.count(op.clauses.len, mitos::MITOS_MAX_HANDLER_CLAUSES, DeltaNetClause::size)) return;
  foreach (&clause : op.clauses)
  {
   writer.u32((uint)clause.effect); writer.u32((uint)clause.operation);
@@ -369,7 +369,7 @@ fn void aot_net_write_operation(AotWriter* writer, DeltaNetOperation* op) @priva
 
 fn void aot_net_read_operation(AotReader* reader, DeltaNetOperation* op) @private
 {
- op.kind = (DeltaNetOperationKind)reader.enum_u32((uint)NET_JOIN_WAIT,
+ op.kind = (DeltaNetOperationKind)reader.enum_u32((uint)DeltaNetOperationKind.NET_INVOKE,
   "AOT executable operation kind is invalid");
  op.span = reader.u32(); op.target = reader.u32(); op.arity = reader.u32();
  op.source_order = reader.u64(); op.origin = reader.u64();
@@ -377,7 +377,7 @@ fn void aot_net_read_operation(AotReader* reader, DeltaNetOperation* op) @privat
  op.parameters = aot_read_type_ids(reader);
  op.constructors = aot_net_read_uints(reader); op.branch_arities = aot_net_read_uints(reader);
  uint count = reader.u32();
- if (!reader.count(count, MITOS_AOT_MAX_EFFECT_OPERATIONS, 24, DeltaNetClause::size)) return;
+ if (!reader.count(count, mitos::MITOS_MAX_HANDLER_CLAUSES, 24, DeltaNetClause::size)) return;
  op.clauses = alloc::new_array(reader.allocator, DeltaNetClause, count);
  foreach (&clause : op.clauses) *clause = {};
  foreach (&clause : op.clauses)
@@ -407,13 +407,37 @@ fn bool aot_net_effect_signature(mitos::DeltaProgram* metadata, mitos::EffectId 
  return aot_effect_type_matches(metadata, effect, instance, &operation.result_type, result);
 }
 
+fn void aot_net_sort_clause_pairs(ulong[] values, ulong[] scratch, usz begin, usz end) @private
+{
+	if (end - begin < 2) return;
+	usz middle = begin + (end - begin) / 2;
+	aot_net_sort_clause_pairs(values, scratch, begin, middle);
+	aot_net_sort_clause_pairs(values, scratch, middle, end);
+	usz left = begin;
+	usz right = middle;
+	usz output = begin;
+	while (left < middle || right < end)
+	{
+		if (right >= end || (left < middle && values[left] <= values[right]))
+		{
+			scratch[output++] = values[left++];
+		}
+		else
+		{
+			scratch[output++] = values[right++];
+		}
+	}
+	for (usz index = begin; index < end; index++) values[index] = scratch[index];
+}
+
+
 fn bool aot_net_operation_valid(DeltaExecutableImage* image, mitos::DeltaProgram* metadata,
  DeltaNetOperation* op) @private
 {
  if (op.span > metadata.spans.len || op.arity > DELTA_NET_COMPILE_MAX_NODES
   || op.origin > (ulong)long::max || op.source_order > (ulong)usz::max
   || (op.type_id && !aot_valid_type(metadata, op.type_id))
-  || (op.internal && op.kind != NET_CALL)
+  || (op.internal && op.kind != NET_CALL && op.kind != NET_INVOKE)
   || (op.stateful && op.kind != NET_HANDLE && op.kind != NET_RESUME)
   || (op.effect && op.kind != NET_PERFORM)
   || (op.origin && op.kind != NET_SPREAD)
@@ -423,6 +447,7 @@ fn bool aot_net_operation_valid(DeltaExecutableImage* image, mitos::DeltaProgram
  foreach (type_id : op.parameters) if (!aot_valid_type(metadata, type_id)) return false;
  switch (op.kind)
  {
+ case NET_INVOKE:
  case NET_CALL: return op.arity >= (op.internal ? 0 : 1) && op.arity <= 257;
  case NET_GENERIC_CALL:
   return op.target < (usz)metadata.methods.generics.len()
@@ -433,15 +458,36 @@ fn bool aot_net_operation_valid(DeltaExecutableImage* image, mitos::DeltaProgram
   return op.target < metadata.primitives.len && op.arity == 2
    && metadata.primitives[op.target].arity == 2 && op.type_id == metadata.primitives[op.target].result;
  case NET_MATCH:
-  if (op.arity != op.constructors.len + 1 || op.branch_arities.len != op.constructors.len) return false;
+  if (!op.constructors.len || op.arity != op.constructors.len + 1
+   || op.branch_arities.len != op.constructors.len
+   || op.constructors.len > metadata.constructors.len + 1) return false;
+  uint[(MITOS_AOT_MAX_CONSTRUCTORS + 31) / 32] seen = {};
+  mitos::TypeId matched_type = mitos::TYPE_ID_INVALID;
+  bool wildcard = false;
+  usz explicit_count = 0;
   foreach (index, constructor : op.constructors)
   {
    if (constructor == uint::max)
-   { if (op.branch_arities[index] > 1 || index + 1 != op.constructors.len) return false; }
-   else if (constructor >= metadata.constructors.len
+   {
+    if (op.branch_arities[index] > 1 || index + 1 != op.constructors.len) return false;
+    wildcard = true;
+    continue;
+   }
+   if (constructor >= metadata.constructors.len || constructor >= MITOS_AOT_MAX_CONSTRUCTORS
     || op.branch_arities[index] != metadata.constructors[constructor].fields.len) return false;
+   uint mask = (uint)1 << (constructor % 32);
+   if (seen[constructor / 32] & mask) return false;
+   seen[constructor / 32] |= mask;
+   mitos::TypeId owner = metadata.constructors[constructor].type_constructor;
+   if (matched_type && matched_type != owner) return false;
+   matched_type = owner;
+   explicit_count++;
   }
-  return op.constructors.len > 0;
+  if (wildcard) return true;
+  usz total = 0;
+  foreach (&constructor : metadata.constructors)
+   if (constructor.type_constructor == matched_type) total++;
+  return explicit_count && explicit_count == total;
  case NET_TYPE_VALUE: return !op.arity && aot_valid_type(metadata, op.type_id);
  case NET_TYPE_OF:
  case NET_GATHER:
@@ -462,14 +508,21 @@ fn bool aot_net_operation_valid(DeltaExecutableImage* image, mitos::DeltaProgram
     op.parameters, op.type_id);
  case NET_HANDLE:
   if (op.arity != op.clauses.len + 3 || !aot_valid_type(metadata, op.type_id)
+   || op.clauses.len > mitos::MITOS_MAX_HANDLER_CLAUSES
    || (!op.stateful && op.type_id != mitos::TYPE_ID_UNIT)) return false;
-  foreach (&clause : op.clauses)
+  ulong[mitos::MITOS_MAX_HANDLER_CLAUSES] pairs;
+  ulong[mitos::MITOS_MAX_HANDLER_CLAUSES] scratch;
+  foreach (index, &clause : op.clauses)
   {
    if (clause.span > metadata.spans.len
     || !aot_net_effect_signature(metadata, clause.effect, clause.operation, clause.parameters, clause.result)) return false;
    mitos::DeltaOperationDescriptor* operation = aot_operation_descriptor(metadata, clause.operation);
    if (clause.multi != operation.multi) return false;
+   pairs[index] = ((ulong)(uint)clause.effect << 32) | (ulong)(uint)clause.operation;
   }
+  aot_net_sort_clause_pairs(pairs[..], scratch[..], 0, op.clauses.len);
+  for (usz index = 1; index < op.clauses.len; index++)
+   if (pairs[index] == pairs[index - 1]) return false;
   return true;
  case NET_JOIN:
   return op.arity > 0 && op.target < image.operations.len
@@ -478,7 +531,6 @@ fn bool aot_net_operation_valid(DeltaExecutableImage* image, mitos::DeltaProgram
    && image.operations[op.target].source_order == op.source_order;
  case NET_JOIN_WAIT: return op.arity > 0;
  }
- return false;
 }
 
 fn bool aot_net_pattern_valid(mitos::DeltaProgram* metadata,
@@ -489,7 +541,7 @@ fn bool aot_net_pattern_valid(mitos::DeltaProgram* metadata,
  // Internal handler/body signatures carry already concrete instance TypeIds,
  // unlike source method EXACT patterns, which name only nominal heads.
  if (pattern.kind == mitos::MethodTypePatternKind.METHOD_PATTERN_EXACT)
-  return !pattern.name.len && !pattern.arguments.len && aot_valid_type(metadata, pattern.type_id);
+ { return !pattern.name.len && !pattern.arguments.len && aot_valid_type(metadata, pattern.type_id); }
  if (pattern.kind == mitos::MethodTypePatternKind.METHOD_PATTERN_APPLICATION)
  {
   mitos::TypeDescriptor* descriptor = mitos::type_descriptor(&metadata.types, pattern.type_id);
@@ -525,7 +577,7 @@ fn bool aot_net_signature_valid(DeltaExecutableImage* image, mitos::DeltaProgram
   || !aot_net_pattern_valid(metadata, &signature.result)
   || !aot_net_pattern_bound(&signature.result, signature)) return false;
  DeltaNetOperation* call = &image.operations[signature.call_operation];
- if (call.kind != NET_CALL || call.internal != signature.internal
+ if ((call.kind != NET_CALL && call.kind != NET_INVOKE) || call.internal != signature.internal
   || call.arity != signature.parameters.len + (signature.internal ? 0 : 1)) return false;
  foreach (&parameter : signature.parameters)
   if (!aot_net_pattern_valid(metadata, parameter) || !aot_net_pattern_bound(parameter, signature)) return false;
@@ -550,6 +602,7 @@ fn bool aot_net_graph_metadata_valid(DeltaExecutableImage* image, mitos::DeltaPr
  {
   if (!net.nodes.contains_id(id)) continue;
   Node* node = net.nodes.get_ref_id(id);
+  if (!aot_net_agent_kind(node.type)) return false;
   if (!is_practical_agent_type(node.type)) continue;
   PracticalAgent* p = &node.agent.practical;
   if (!aot_net_practical_is_immutable(node.type, p) || p.semantic_id > metadata.spans.len
@@ -563,7 +616,7 @@ fn bool aot_net_graph_metadata_valid(DeltaExecutableImage* image, mitos::DeltaPr
    if (p.auxiliaries.len != 1 + signature.captured_type_variables.len + (sz)signature.lexical_captures
     || p.type_id != (uint)signature.runtime_type) return false;
    usz binders = signature.captured_type_variables.len + (usz)signature.lexical_captures
-    + signature.type_variables.len + signature.parameters.len + (signature.internal ? 0 : 2);
+    + signature.type_variables.len + signature.parameters.len + (usz)(signature.internal ? 0 : 2);
    if (!binders || binders > net.nodes.live_count) return false;
    NetRef body = p.auxiliaries[0];
    for (usz binder = 0; binder < binders; binder++)
@@ -655,6 +708,32 @@ fn bool aot_net_image_metadata_valid(DeltaExecutableImage* image, mitos::DeltaPr
  return count == image.methods.len;
 }
 
+// Both publication and loading enforce the same executable contract. The
+// metadata validator runs first; no source-node IDs or bodies participate.
+fn bool validate_aot_executable_image(DeltaExecutableImage* image, mitos::DeltaProgram* metadata)
+{
+ if (!image || !metadata || !image.entry_initialized
+  || image.methods.len != metadata.methods.method_count
+  || image.entry.interfaces.live_count != 1
+  || !image.entry.interfaces.contains_ref(image.root)
+  || image.entry.interfaces.get_ref(image.root).type != ROOT
+  || !validate_net(&image.entry)) return false;
+ foreach (&operation : image.operations)
+  if (!aot_net_operation_valid(image, metadata, operation)) return false;
+ foreach (&signature : image.signatures)
+  if (!aot_net_signature_valid(image, metadata, signature)) return false;
+ if (!aot_net_graph_metadata_valid(image, metadata, &image.entry)) return false;
+ foreach (&method : image.methods)
+ {
+  if (!method.initialized || method.graph.interfaces.live_count != 1
+   || !method.graph.interfaces.contains_ref(method.root)
+   || method.graph.interfaces.get_ref(method.root).type != ROOT
+   || !validate_net(&method.graph)
+   || !aot_net_graph_metadata_valid(image, metadata, &method.graph)) return false;
+ }
+ return aot_net_image_metadata_valid(image, metadata);
+}
+
 fn void aot_write_executable_net_image(AotWriter* writer, DeltaExecutableImage* image)
 {
  if (writer.failed) return;
@@ -715,29 +794,9 @@ fn DeltaExecutableImage aot_read_executable_net_image(AotReader* reader, mitos::
   aot_net_read_graph(reader, &image.entry, &image.root);
  }
  if (!reader.failed && reader.cursor != reader.bytes.len)
-  reader.fail("AOT executable image contains trailing section bytes");
- if (!reader.failed)
- {
-  foreach (&operation : image.operations)
-   if (!aot_net_operation_valid(&image, metadata, operation))
-   { reader.fail("AOT executable operation arity, branch, effect signature, or descriptor index mismatch"); break; }
- }
- if (!reader.failed)
- {
-  foreach (&signature : image.signatures)
-   if (!aot_net_signature_valid(&image, metadata, signature))
-   { reader.fail("AOT executable signature pattern, capture variables, effect row, or call descriptor mismatch"); break; }
- }
- if (!reader.failed && !aot_net_graph_metadata_valid(&image, metadata, &image.entry))
-  reader.fail("AOT executable entry node payload, binder spine, or descriptor shape mismatch");
- if (!reader.failed)
- {
-  foreach (&method : image.methods)
-   if (!aot_net_graph_metadata_valid(&image, metadata, &method.graph))
-   { reader.fail("AOT executable method node payload, binder spine, or descriptor shape mismatch"); break; }
- }
- if (!reader.failed && !aot_net_image_metadata_valid(&image, metadata))
-  reader.fail("AOT executable helper indices or dispatch method metadata mismatch");
+ { reader.fail("AOT executable image contains trailing section bytes"); }
+ if (!reader.failed && !validate_aot_executable_image(&image, metadata))
+ { reader.fail("AOT executable topology, binder, operation, signature, or dispatch metadata mismatch"); }
  if (reader.failed) image.deinit();
  return image;
 }

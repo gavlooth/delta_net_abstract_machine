@@ -143,6 +143,46 @@ typedef struct MitosVulkanCapabilities {
 int mitos_vulkan_probe(uint32_t device_index, MitosVulkanCapabilities *out,
                        char *diagnostic, size_t diagnostic_capacity);
 
+/* Indexed graph ABI is defined in mitos_vulkan_layout.h. Only little-endian
+ * hosts are accepted. All APIs leave the original caller graph unchanged on
+ * driver/validation errors. A successful bounded run publishes a validated
+ * graph checkpoint, including when its state is FAILED/CANCELLED/BOUNDARY.
+ * No effect handlers are called by this library, and no CPU reduction fallback
+ * exists. The reference entry must be requested explicitly by its caller. */
+typedef struct MitosVulkanNetLimits {
+    uint32_t node_capacity, port_capacity, wire_capacity, link_capacity;
+    uint32_t root_count, queue_capacity, host_capacity;
+    uint32_t metadata_words;
+} MitosVulkanNetLimits;
+
+typedef struct MitosVulkanRunConfig {
+    uint32_t device_index;
+    uint32_t steps_per_dispatch;
+    uint32_t max_dispatches;
+    uint32_t max_steps;
+    /* Called only between completed dispatches. Nonzero requests cancellation.
+     * It must not mutate the graph or perform language effects. */
+    int (*cancel)(void *);
+    void *cancel_context;
+} MitosVulkanRunConfig;
+
+uint32_t *mitos_vulkan_net_create(const MitosVulkanNetLimits *limits,
+                                 size_t *word_count);
+void mitos_vulkan_net_free(uint32_t *words);
+int mitos_vulkan_net_validate(const uint32_t *words, size_t word_count,
+                              char *diagnostic, size_t capacity);
+int mitos_vulkan_net_reference(uint32_t *words, size_t word_count,
+                               uint32_t steps, char *diagnostic, size_t capacity);
+/* spirv must be the compiled shaders/delta_net.comp, not untrusted bytecode.
+ * Compile: glslangValidator -V --target-env vulkan1.2 -Icsource
+ *          shaders/delta_net.comp -o build/delta_net.spv
+ * Runtime requires Vulkan >=1.2 and shaderInt64, not any 64-bit atomics.
+ * Compile bridge + mitos_vulkan_net.c as C11 and link -ldl. */
+int mitos_vulkan_net_reduce(uint32_t *words, size_t word_count,
+                            const uint32_t *spirv, size_t spirv_bytes,
+                            const MitosVulkanRunConfig *config,
+                            char *diagnostic, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

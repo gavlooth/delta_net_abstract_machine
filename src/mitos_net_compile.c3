@@ -242,7 +242,7 @@ fn uint DeltaNetCompileContext.simple_signature(&self, usz arity, bool internal,
  }
  signature.result = { .kind = result == mitos::TYPE_ID_ANY ? mitos::MethodTypePatternKind.METHOD_PATTERN_ANY
   : mitos::MethodTypePatternKind.METHOD_PATTERN_EXACT, .type_id = result };
- return self.register_signature(signature);
+ return self.register_signature(signature, true);
 }
 
 fn DeltaNetFunctionBuild DeltaNetCompileContext.begin_function(&self, uint signature_id,
@@ -297,6 +297,99 @@ fn void DeltaNetCompileContext.return_value(&self, DeltaNetBinding* value,
  self.use(h, self.aux(operation, 2), level);
 }
 
+// Automatic joins are deliberately based on a positive purity/copy proof, not
+// the absence of an effect annotation on an unknown call. Concrete scalar
+// locals are already evaluated lexical wires; opaque calls and affine/unknown
+// captures retain the ordered continuation lowering.
+fn bool DeltaNetCompileContext.independent_operand(&self, mitos::DeltaNodeId id, usz depth = 0)
+{
+ if (depth >= DELTA_NET_COMPILE_MAX_DEPTH
+  || ++self.source_work > mitos::DELTA_MAX_EVALUATION_STEPS) return false;
+ mitos::DeltaNode* node = mitos::delta_node(self.program, id);
+ if (!node || mitos::delta_effect_row_has_effects(&node.effect_row)) return false;
+ switch (node.kind)
+ {
+  case mitos::DeltaNodeKind.DELTA_I64:
+  case mitos::DeltaNodeKind.DELTA_STRING:
+  case mitos::DeltaNodeKind.DELTA_TYPE_VALUE: return true;
+  case mitos::DeltaNodeKind.DELTA_LOCAL:
+   return node.static_type == mitos::TYPE_ID_I64 || node.static_type == mitos::TYPE_ID_BOOL
+    || node.static_type == mitos::TYPE_ID_UNIT || node.static_type == mitos::TYPE_ID_STRING
+    || node.static_type == mitos::TYPE_ID_TYPE;
+  case mitos::DeltaNodeKind.DELTA_PRIMITIVE:
+  case mitos::DeltaNodeKind.DELTA_CONSTRUCTOR:
+  case mitos::DeltaNodeKind.DELTA_TYPE_ASSERT:
+  case mitos::DeltaNodeKind.DELTA_TYPE_OF:
+  case mitos::DeltaNodeKind.DELTA_SPREAD:
+  case mitos::DeltaNodeKind.DELTA_GATHER:
+  case mitos::DeltaNodeKind.DELTA_ARRAY_OF:
+  case mitos::DeltaNodeKind.DELTA_ARRAY_LENGTH:
+  case mitos::DeltaNodeKind.DELTA_ARRAY_AT:
+   foreach (input : node.inputs)
+    if (!self.independent_operand(input, depth + 1)) return false;
+   return true;
+  default: return false;
+ }
+}
+
+fn bool DeltaNetCompileContext.independent_operands(&self, DeltaNetOperand[] operands,
+ uint descriptor, DeltaNetBinding* scope, DeltaNetBinding* resume,
+ DeltaNetBinding* k, DeltaNetBinding* h, NetRef destination, ulong level)
+{
+ usz count = operands.len;
+ if (count < 2 || count > 32) return false;
+ bool work = false;
+ bool effect_roots = false;
+ foreach (operand : operands)
+ {
+  if (operand.value) return false;
+  mitos::DeltaNode* node = mitos::delta_node(self.program, operand.expression);
+  if (!node) return false;
+  if (node.kind == mitos::DeltaNodeKind.DELTA_EFFECT)
+  {
+   // This is a copy/independence proof of the argument computations, NOT a
+   // purity claim for the operation. Runtime host contracts authorize overlap.
+   // A lexical handler instead threads h through the AUTO_JOIN cursor in
+   // source order, preserving State updates and ordinary handler semantics.
+   foreach (input : node.inputs)
+    if (!self.independent_operand(input)) return false;
+   effect_roots = true;
+  }
+  else if (!self.independent_operand(operand.expression)) return false;
+  if (node.kind != mitos::DeltaNodeKind.DELTA_I64
+   && node.kind != mitos::DeltaNodeKind.DELTA_STRING
+   && node.kind != mitos::DeltaNodeKind.DELTA_TYPE_VALUE
+   && node.kind != mitos::DeltaNodeKind.DELTA_LOCAL) work = true;
+ }
+ if (!work) return false;
+ DeltaNetOperation source = self.operations[(sz)descriptor];
+ uint waiting = self.operation({ .kind = NET_JOIN_WAIT, .span = source.span,
+  .arity = (uint)count + 1, .source_order = source.source_order });
+ uint joined = self.operation({ .kind = effect_roots ? NET_AUTO_JOIN : NET_JOIN, .span = source.span,
+  .arity = (uint)count + 1, .source_order = source.source_order, .target = waiting });
+ NetRef operation = self.operation_node(joined, destination);
+ if (!self.charge(count, (usz)String::size)) return true;
+ String[] names = alloc::new_array(self.allocator, String, (sz)count);
+ defer alloc::free(self.allocator, names);
+ uint signature = self.simple_signature(count, false);
+ DeltaNetFunctionBuild collector = self.begin_function(signature, names, scope, level);
+ if (self.failed) { self.end_function(&collector); return true; }
+ foreach (index, &operand : operands) operand.value = &collector.bindings[index];
+ self.operands(operands, count, descriptor, scope, resume,
+  &collector.bindings[count], &collector.bindings[count + 1], collector.body, level);
+ foreach (&operand : operands) operand.value = null;
+ self.end_function(&collector);
+ foreach (index, operand : operands)
+ {
+  NetRef thunk = self.body_function(operand.expression, {}, {}, scope, level, false, resume);
+  self.link(self.principal(thunk), self.aux(operation, (usz)index));
+ }
+ self.link(self.principal(collector.node), self.aux(operation, count));
+ self.use(k, self.aux(operation, count + 1), level);
+ self.use(h, self.aux(operation, count + 2), level);
+ return true;
+}
+
 // A source argument's computation returns into a two-Fan continuation. Its
 // next_h binder, not the caller's old h, feeds the next argument. Earlier
 // operands are lexical wires captured by the remaining continuation subnets.
@@ -312,6 +405,8 @@ fn void DeltaNetCompileContext.operands(&self, DeltaNetOperand[] operands, usz i
   return;
  }
  defer self.depth--;
+ if (!index && self.independent_operands(operands, descriptor, scope, resume,
+  k, h, destination, level)) return;
  if (index == operands.len)
  {
   NetRef operation = self.operation_node(descriptor, destination);
@@ -1151,13 +1246,13 @@ fn void DeltaNetCompileContext.expose_captures(&self, NetRef function,
  }
 }
 
-fn uint DeltaNetCompileContext.register_signature(&self, DeltaNetSignature signature)
+fn uint DeltaNetCompileContext.register_signature(&self, DeltaNetSignature signature, bool control = false)
 {
  if (!self.failed)
  {
   signature.call_operation = signature.internal && signature.parameters.len == 2
    ? self.image.return_call
-   : self.operation({ .kind = NET_CALL, .span = signature.span,
+   : self.operation({ .kind = control ? NET_INVOKE : NET_CALL, .span = signature.span,
     .arity = (uint)signature.parameters.len + (uint)(signature.internal ? 0 : 1),
     .internal = signature.internal });
  }

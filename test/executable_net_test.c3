@@ -51,3 +51,20 @@ fn void dynamic_result_failure_releases_execution_safely() @test
  assert_net_result("bad(value) of I64:\n value\nend\nmain():\n bad(\"wrong\")\nend\n",
   "", DELTA_REDUCTION_RULE_ERROR);
 }
+
+fn void handler_return_binds_complete_effectful_spread() @test
+{
+ assert_net_result(`effect Reader:
+ read() of I64
+end
+main():
+ action := do(value of I64) of I64 effect Reader:
+  Reader.read() + value
+ end
+ handle action(spread(1, 2)):
+  Reader.read(): resume(40)
+  return(value of Spread of I64): value
+ end
+end
+`, "spread(41, 42)");
+}

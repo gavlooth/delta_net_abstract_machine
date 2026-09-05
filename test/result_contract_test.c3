@@ -2,6 +2,7 @@ module delta_net_abstract_machine::result_contract_test;
 
 import delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
+import delta_net_abstract_machine::runtime_contract_test;
 
 fn void assert_result_rejected_at(String source, sz row) @private
 {
@@ -18,26 +19,13 @@ fn void assert_result_rejected_at(String source, sz row) @private
 
 fn void assert_result_execution(String source, bool succeeds, String expected = "") @private
 {
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	defer runtime.free();
-	TypedDeltaExecutionResult result = runtime.run(&lowered.program);
-	defer result.deinit();
 	if (succeeds)
 	{
-		assert(result.status == TYPED_DELTA_COMPLETE);
-		assert(result.formatted == expected);
+		assert_net_and_native_result(source, expected);
 	}
 	else
 	{
-		assert(result.status == TYPED_DELTA_FAILED);
-		assert(result.diagnostics.len == 1);
+		assert_net_and_native_failure(source);
 	}
 }
 

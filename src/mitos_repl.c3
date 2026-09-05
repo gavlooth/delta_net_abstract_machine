@@ -1,8 +1,6 @@
 module delta_net_abstract_machine;
 
 import delta_net_abstract_machine::mitos;
-import delta_net_abstract_machine::mitos_jit;
-import delta_net_abstract_machine::mitos_mir;
 import std::collections::list;
 import std::io;
 
@@ -760,11 +758,10 @@ fn void repl_print_diagnostics(mitos::MitosDiagnostic[] diagnostics)
 	}
 }
 
-fn bool repl_delta_jit(
+fn bool repl_execute(
 	String source,
 	bool print_value,
 	ReplEpochs* epochs,
-	mitos_mir::MirRuntime* mir_runtime,
 	mitos::SymbolKey* replaced_generic = null
 )
 {
@@ -781,53 +778,35 @@ fn bool repl_delta_jit(
 		&update, epochs, &lowered.program, replaced_generic
 	);
 	defer update.deinit();
-	if (lowered.program.feature_manifest.required
-		& (mitos::DELTA_FEATURE_HANDLER_STATE
-			| mitos::DELTA_FEATURE_AFFINE_CELLS))
-	{
-		DeltaRuntime runtime;
-		runtime.init();
-		defer runtime.free();
-		if (!runtime.register_standard_host_handlers(&lowered.program))
-		{
-			repl_print_diagnostic(
-				"generic Delta execution could not register standard host handlers"
-			);
-			return false;
-		}
-		TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-		defer generic.deinit();
-		if (generic.status != TYPED_DELTA_COMPLETE)
-		{
-			if (!generic.diagnostics.len)
-			{
-				repl_print_diagnostic(
-					generic.status == TYPED_DELTA_SUSPENDED
-						? "generic Delta execution suspended in the REPL"
-						: "generic Delta execution failed without a diagnostic"
-				);
-			}
-			foreach (&diagnostic : generic.diagnostics)
-			{
-				repl_print_diagnostic(diagnostic.message, diagnostic.span);
-			}
-			return false;
-		}
-		if (print_value) io::printn(generic.formatted);
-		update.commit(epochs);
-		return true;
-	}
-	mitos_jit::MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem, mir_runtime
-	);
-	defer native.free();
-	if (native.status != NATIVE)
-	{
-		String message = native.diagnostic.len ? native.diagnostic : "MIR Delta JIT failed without a diagnostic";
-		repl_print_diagnostic(message, native.diagnostic_span);
-		return false;
-	}
-	if (print_value) io::printn(native.result);
+ DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ if (!compiled.ok()) { repl_print_diagnostics(compiled.diagnostics); return false; }
+ DeltaNetExecution execution;
+ defer execution.deinit();
+ if (!execution.init(&lowered.program, &compiled.image, mem))
+ {
+  repl_print_diagnostic(execution.runtime.diagnostic.message.len
+   ? execution.runtime.diagnostic.message : "executable net initialization failed",
+   execution.runtime.diagnostic.span);
+  return false;
+ }
+ if (execution.drive() != DELTA_REDUCTION_DONE)
+ {
+  DeltaNetExternalRequest request;
+  if (delta_net_request_peek(&execution.runtime, &request))
+  {
+   (void)delta_net_request_cancel(&execution.runtime, request.token);
+   repl_print_diagnostic("unhandled external graph request was cancelled in the REPL");
+  }
+  else
+  {
+   repl_print_diagnostic(execution.runtime.diagnostic.message.len
+    ? execution.runtime.diagnostic.message : execution.reduction.diagnostic,
+    execution.runtime.diagnostic.span);
+  }
+  return false;
+ }
+ if (print_value) io::printn(execution.formatted);
 	update.commit(epochs);
 	return true;
 }
@@ -1006,7 +985,7 @@ fn bool repl_is_declaration(String entry)
 	return repl_is_function_header(first);
 }
 
-fn bool repl_build_and_jit(
+fn bool repl_build_and_execute(
 	DString* scratch,
 	List{ReplDeclaration}* declarations,
 	DString* bindings,
@@ -1015,8 +994,7 @@ fn bool repl_build_and_jit(
 	bool declaration,
 	sz replacement,
 	mitos::SymbolKey* replaced_generic,
-	ReplEpochs* epochs,
-	mitos_mir::MirRuntime* mir_runtime
+ ReplEpochs* epochs
 )
 {
 	scratch.clear();
@@ -1044,8 +1022,8 @@ fn bool repl_build_and_jit(
 		{
 			scratch.append_string("main():\n  0\nend\n");
 		}
-		return repl_delta_jit(
-			scratch.str_view(), false, epochs, mir_runtime,
+  return repl_execute(
+   scratch.str_view(), false, epochs,
 			replacement >= 0 ? replaced_generic : null
 		);
 	}
@@ -1053,8 +1031,8 @@ fn bool repl_build_and_jit(
 	repl_append_indented(scratch, entry);
 	if (binding_name.len) { scratch.append_string("  "); scratch.append_string(binding_name); scratch.append_char('\n'); }
 	scratch.append_string("end\n");
-	return repl_delta_jit(
-		scratch.str_view(), true, epochs, mir_runtime
+ return repl_execute(
+  scratch.str_view(), true, epochs
 	);
 }
 
@@ -1067,13 +1045,6 @@ fn int run_mitos_repl()
 	bindings.init(mem); entry.init(mem); scratch.init(mem);
 	defer bindings.free(); defer entry.free(); defer scratch.free();
 	ReplEpochs epochs; epochs.init(mem); defer epochs.deinit();
-	mitos_mir::MirRuntime mir_runtime; mir_runtime.init();
-	defer (void)mir_runtime.free();
-	if (!mir_runtime.ready())
-	{
-		io::eprintn("<repl>:1:1: MIR runtime initialization failed");
-		return 1;
-	}
 	for (;;)
 	{
 		MitosReplRead read_status = repl_read_entry(&entry);
@@ -1111,9 +1082,9 @@ fn int run_mitos_repl()
 		usz projected = declarations_size + bindings.str_view().len + source.len + 32;
 		if (projected > MITOS_REPL_MAX_SOURCE_BYTES)
 		{ io::eprintn("<repl>:1:1: accumulated source exceeds the 16 MiB limit; use :clear"); continue; }
-		if (!repl_build_and_jit(
+  if (!repl_build_and_execute(
 			&scratch, &declarations, &bindings, source, binding_name, declaration,
-			replacement, &generic_key, &epochs, &mir_runtime
+   replacement, &generic_key, &epochs
 		)) continue;
 		if (declaration)
 		{

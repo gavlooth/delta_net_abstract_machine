@@ -265,7 +265,7 @@ fn DeltaLeafResult delta_net_demand_rule(DeltaNetRuntime* runtime, NetRef refere
   splice(net, demand.principal, demand.auxiliaries[0]);
   destroy_node(net, reference);
  }
- return { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF };
+ return { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF, .parallel_prepare = true };
 }
 
 fn bool delta_net_bind_function_types(DeltaNetRuntime* runtime, NetRef function,
@@ -325,7 +325,7 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  PracticalAgent* operation = &net.nodes.get_ref(reference).agent.practical;
  DeltaNetOperation* metadata = &runtime.image.operations[operation.descriptor];
  uint span = metadata.span ? metadata.span : operation.semantic_id;
- if (!metadata.internal)
+ if (!metadata.internal && metadata.kind == NET_CALL)
  {
   DeltaLeafResult lifted = delta_net_lift_rule(runtime, reference, commit);
   if (lifted.status != DELTA_LEAF_BLOCKED || lifted.demand_port != INVALID_NET_REF) { return lifted; }
@@ -367,7 +367,8 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  usz staging = applications * 2 + (usz)signature.type_variables.len + 6 + (usz)coordinates;
  DeltaLeafResult result = { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF,
   .nodes = staging, .ports = staging * 4, .wires = staging * 4,
-  .payload_bytes = staging * (usz)NetRef::size * 8 };
+  .payload_bytes = staging * (usz)NetRef::size * 8,
+  .parallel_prepare = delta_net_prepare_leaf(net, operation.principal, runtime) };
  if (!commit) { return result; }
  mitos::TypeBinding[mitos::MITOS_MAX_METHOD_VARIABLES] bindings;
  usz binding_count = 0;
@@ -636,13 +637,71 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  return result;
 }
 
+// Off-order discovery may inspect only structural control boundaries. Semantic
+// probes can publish diagnostics, so reject them before invoking any leaf rule.
+fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
+{
+ DeltaNetRuntime* runtime = (DeltaNetRuntime*)context;
+ if (!runtime || runtime.net != net || runtime.failed || !net.ports.contains_ref(incoming)
+  || !runtime.effects) { return false; }
+ Port* port = net.ports.get_ref(incoming);
+ if (port.slot.type != PRINCIPAL || !net.nodes.contains_ref(port.node_id)) { return false; }
+ Node* node = net.nodes.get_ref(port.node_id);
+ if (node.type == NET_DEMAND_AGENT) { return node.agent.practical.auxiliaries.len == 1; }
+ if (node.type != NET_OPERATION_AGENT) { return false; }
+ PracticalAgent* operation = &node.agent.practical;
+ if (operation.descriptor >= runtime.image.operations.len) { return false; }
+ DeltaNetOperation* metadata = &runtime.image.operations[operation.descriptor];
+ if (metadata.kind == NET_PERFORM) { return delta_host_prepare(runtime, port.node_id); }
+ if (metadata.kind == NET_JOIN_WAIT)
+ {
+  return !metadata.internal && metadata.arity > 0
+   && metadata.arity <= DELTA_NET_MAX_ALTERNATIVES
+   && operation.auxiliaries.len == (sz)metadata.arity + 2
+   && delta_net_iteration_callable(runtime,
+    delta_net_value_at(net, operation.auxiliaries[metadata.arity - 1]), (usz)metadata.arity - 1);
+ }
+ if (metadata.kind != NET_INVOKE && !(metadata.kind == NET_CALL && metadata.internal)) { return false; }
+ usz operands = (usz)metadata.arity + (usz)(metadata.internal ? 1 : 0);
+ if (!operands || operation.auxiliaries.len != (sz)operands + (sz)(metadata.internal ? 0 : 2)) { return false; }
+ NetRef function = delta_net_value_at(net, operation.auxiliaries[0]);
+ // Observable wrappers need provenance checks; they are not structural prep.
+ if (!net.nodes.contains_ref(function) || net.nodes.get_ref(function).type != NET_FUNCTION_AGENT) { return false; }
+ PracticalAgent* box = &net.nodes.get_ref(function).agent.practical;
+ if (box.descriptor >= runtime.image.signatures.len) { return false; }
+ DeltaNetSignature* signature = &runtime.image.signatures[box.descriptor];
+ if (signature.internal != metadata.internal || signature.parameters.len != operands - 1
+  || signature.type_variables.len || signature.captured_type_variables.len
+  || box.auxiliaries.len != 1 + (sz)signature.lexical_captures
+  || signature.lexical_captures + operation.auxiliaries.len - 1 > 1024
+  || signature.effects.required.len || signature.effects.has_tail
+  || signature.result.kind != mitos::MethodTypePatternKind.METHOD_PATTERN_ANY) { return false; }
+ foreach (&parameter : signature.parameters)
+ {
+  if (parameter.kind != mitos::MethodTypePatternKind.METHOD_PATTERN_ANY) { return false; }
+ }
+ foreach (capture : box.auxiliaries[1..])
+ {
+  NetRef value = delta_net_value_at(net, capture);
+  if (!net.nodes.contains_ref(value)) { return false; }
+  AgentType kind = net.nodes.get_ref(value).type;
+  if (kind != I64_AGENT && kind != STRING_AGENT && kind != TYPE_VALUE_AGENT) { return false; }
+ }
+ foreach (argument : operation.auxiliaries)
+ {
+  NetRef value = delta_net_value_at(net, argument);
+  if (net.nodes.contains_ref(value) && (net.nodes.get_ref(value).type == NET_BRANCH_AGENT
+   || net.nodes.get_ref(value).type == REPLICATOR && net.nodes.get_ref(value).agent.replicator.observable)) { return false; }
+ }
+ return true;
+}
+
 fn DeltaLeafResult delta_net_rewrite_direct(Net* net, NetRef incoming, bool commit, void* context) @private
 {
  DeltaNetRuntime* runtime = (DeltaNetRuntime*)context;
  if (!runtime || runtime.net != net || !net.ports.contains_ref(incoming))
  { return { .status = DELTA_LEAF_ERROR, .demand_port = INVALID_NET_REF, .diagnostic = "invalid executable runtime context" }; }
  if (runtime.failed) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
- if (runtime.effects && runtime.effects.state == NET_REQUEST_SUSPENDED) { return delta_net_blocked(); }
  NetRef reference = net.ports.get_ref(incoming).node_id;
  if (!net.nodes.contains_ref(reference)) { return delta_net_blocked(); }
  Node* node = net.nodes.get_ref(reference);
@@ -655,12 +714,14 @@ fn DeltaLeafResult delta_net_rewrite_direct(Net* net, NetRef incoming, bool comm
  { return delta_net_rule_error(runtime, "invalid executable operation descriptor"); }
  switch (runtime.image.operations[node.agent.practical.descriptor].kind)
  {
+ case NET_INVOKE:
  case NET_CALL: return delta_net_call_rule(runtime, reference, commit);
  case NET_GENERIC_CALL: return delta_net_generic_rule(runtime, reference, commit);
  case NET_MATCH: return delta_net_match_rule(runtime, reference, commit);
  case NET_FOR_EACH:
  case NET_FOR_EACH_NEXT:
  case NET_JOIN:
+ case NET_AUTO_JOIN:
  case NET_JOIN_WAIT: return delta_net_iteration_rule(net, incoming, commit, runtime);
  case NET_HANDLE:
  case NET_HANDLER_RETURN:
@@ -706,6 +767,7 @@ struct DeltaNetExecution
  NetRef root;
  mitos::DeltaProgram metadata;
  DeltaNetRuntime runtime;
+ DeltaHostService host;
  DeltaReductionConfig config;
  DeltaReductionResult reduction;
  ulong steps;
@@ -714,7 +776,7 @@ struct DeltaNetExecution
 }
 
 fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
- DeltaExecutableImage* image, Allocator allocator = mem)
+ DeltaExecutableImage* image, Allocator allocator = mem, uint host_workers = 4)
 {
  *self = { .allocator = allocator, .root = INVALID_NET_REF };
  if (!program || !image || !image.entry_initialized || !allocator) { return false; }
@@ -726,39 +788,69 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
  self.runtime = { .allocator = allocator, .program = &self.metadata, .image = image,
   .net = &self.net, .next_origin = (ulong)1 << 63 };
  self.config = { .max_steps = 10_000_000, .max_nodes = 2_000_000,
-  .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime };
+  .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime,
+  .prepare_leaf = &delta_net_prepare_leaf };
  if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
  { delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
  self.root = new_interface(&self.net, ROOT, "");
  if (!delta_net_effects_init(&self.runtime)) { return false; }
+ if (!self.host.init(&self.runtime, host_workers)) { return false; }
  return delta_net_instantiate(&self.runtime, &image.entry, image.root,
   self.net.interfaces.get_ref(self.root).port);
 }
 
-fn DeltaReductionStatus DeltaNetExecution.drive(&self)
+// wait_native waits for bounded synchronous workers, but never waits forever on
+// an externally retained completion. false performs one nonblocking graph turn.
+fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 {
  if (!self.initialized || self.runtime.failed) { return DELTA_REDUCTION_RULE_ERROR; }
- if (self.runtime.effects && self.runtime.effects.state == NET_REQUEST_SUSPENDED)
- { return DELTA_REDUCTION_BLOCKED; }
- if (self.reduction.allocator) { self.reduction.deinit(); }
+ if (!self.host.start())
+ { delta_net_fail(&self.runtime, "Could not start bounded native host workers"); return DELTA_REDUCTION_RULE_ERROR; }
  alloc::free(self.allocator, self.formatted);
  self.formatted = {};
- DeltaReductionConfig config = self.config;
- config.max_steps = self.steps < config.max_steps ? config.max_steps - self.steps : 0;
- self.reduction = delta_reduce_net(&self.net, self.root, config, self.allocator);
- self.steps += self.reduction.steps;
- if (self.reduction.status == DELTA_REDUCTION_DONE)
+ for (;;)
  {
-  NetRef value = delta_net_value_at(&self.net, self.net.interfaces.get_ref(self.root).port);
-  self.formatted = delta_net_format_value(&self.runtime, value);
-  if (self.runtime.failed) { self.reduction.status = DELTA_REDUCTION_RULE_ERROR; }
+  bool progress = self.host.pump();
+  if (self.runtime.failed) { return DELTA_REDUCTION_RULE_ERROR; }
+  if (self.reduction.allocator) { self.reduction.deinit(); }
+  DeltaReductionConfig config = self.config;
+  config.max_steps = self.steps < config.max_steps ? config.max_steps - self.steps : 0;
+  self.reduction = config.workers == 1
+   ? delta_reduce_net(&self.net, self.root, config, self.allocator)
+   : delta_reduce_net_cpu(&self.net, self.root, config, self.allocator);
+  self.steps += self.reduction.steps;
+  progress = self.host.pump() || progress;
+  if (self.runtime.failed) { return DELTA_REDUCTION_RULE_ERROR; }
+  if (self.reduction.status != DELTA_REDUCTION_DONE && self.reduction.status != DELTA_REDUCTION_BLOCKED)
+  { return self.reduction.status; }
+  if (self.reduction.status == DELTA_REDUCTION_DONE
+   && !delta_net_request_count(&self.runtime) && !self.host.has_work())
+  {
+   NetRef value = delta_net_value_at(&self.net, self.net.interfaces.get_ref(self.root).port);
+   self.formatted = delta_net_format_value(&self.runtime, value);
+   return self.runtime.failed ? DELTA_REDUCTION_RULE_ERROR : DELTA_REDUCTION_DONE;
+  }
+  if (progress) { continue; }
+  if (!wait_native) { return DELTA_REDUCTION_BLOCKED; }
+  self.host.mutex.lock();
+  bool running = self.host.counters.inflight != 0;
+  bool ready;
+  foreach (&job : self.host.jobs)
+  {
+   if (job.state == HOST_JOB_QUEUED && delta_host_next_job(&self.host, job.binding.contract.worker,
+    job.binding.contract.affinity == HOST_COORDINATOR)) { running = true; }
+   if (job.state == HOST_JOB_COMPLETE) { ready = true; }
+  }
+  if (running && !ready) { self.host.completed.wait(&self.host.mutex); }
+  self.host.mutex.unlock();
+  if (!running && !ready) { return DELTA_REDUCTION_BLOCKED; }
  }
- return self.reduction.status;
 }
 
-fn void DeltaNetExecution.deinit(&self)
+fn bool DeltaNetExecution.deinit(&self)
 {
- if (!self.allocator) { return; }
+ if (!self.allocator) { return true; }
+ if (!self.host.shutdown()) { return false; }
  if (self.initialized)
  {
   delta_net_effects_deinit(&self.runtime);
@@ -769,4 +861,5 @@ fn void DeltaNetExecution.deinit(&self)
  if (self.reduction.allocator) { self.reduction.deinit(); }
  alloc::free(self.allocator, self.formatted);
  *self = {};
+ return true;
 }

@@ -2,7 +2,6 @@ module delta_net_abstract_machine;
 
 import delta_net_abstract_machine::mitos;
 import delta_net_abstract_machine::mitos_jit;
-import delta_net_abstract_machine::mitos_mir;
 import std::core::main_stub;
 import std::io;
 import std::io::file;
@@ -106,19 +105,6 @@ fn void print_diagnostic(
 	io::eprintn("");
 }
 
-fn MitosSpan operation_span(
-	DeltaProgram* program,
-	OperationId operation_id
-)
-{
-	foreach (&operation : program.effects.operations)
-	{
-		if (operation.id != operation_id || !operation.span
-			|| (usz)operation.span > program.spans.len) continue;
-		return program.spans[(usz)operation.span - 1];
-	}
-	return { };
-}
 
 fn void print_diagnostics(String source_name, MitosDiagnostic[] diagnostics, String[] source_names = {})
 {
@@ -128,75 +114,63 @@ fn void print_diagnostics(String source_name, MitosDiagnostic[] diagnostics, Str
 	}
 }
 
-fn int run_delta(String source_name, DeltaProgram* program, usz threads)
+fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage* image,
+ usz threads, bool specialize = false)
 {
-	DeltaRuntime runtime;
-	runtime.init((int)threads);
-	defer runtime.free();
-	if (!runtime.register_standard_host_handlers(program))
-	{
-		print_diagnostic(
-			source_name,
-			"failed to register standard external effect helpers"
-		);
-		return 1;
-	}
-	TypedDeltaExecutionResult execution = runtime.run(program);
-	defer execution.deinit();
-	if (execution.status == TYPED_DELTA_SUSPENDED)
-	{
-		DeltaTokenActionResult cancelled = runtime.cancel(execution.token, mem);
-		defer cancelled.deinit();
-		String message = cancelled.ok
-			? "unexpected external effect suspension was cancelled"
-			: cancelled.diagnostic;
-		print_diagnostic(
-			source_name, message,
-			operation_span(program, execution.request.operation), program.source_names
-		);
-		return 1;
-	}
-	if (execution.status == TYPED_DELTA_FAILED)
-	{
-		foreach (&diagnostic : execution.diagnostics)
-		{
-			print_diagnostic(source_name, diagnostic.message, diagnostic.span, program.source_names);
-		}
-		return 1;
-	}
-	io::printn(execution.formatted);
-	return 0;
+ DeltaNetExecution execution;
+ defer execution.deinit();
+ if (!execution.init(program, image, mem))
+ {
+  print_diagnostic(source_name, execution.runtime.diagnostic.message.len
+   ? execution.runtime.diagnostic.message : "executable net initialization failed",
+   execution.runtime.diagnostic.span, program.source_names);
+  return 1;
+ }
+ execution.config.workers = (uint)threads;
+ mitos_jit::NetNativeContext native;
+ defer native.deinit();
+ if (specialize)
+ {
+  if (!native.init(&execution.runtime, mem))
+  {
+   print_diagnostic(source_name, native.diagnostic);
+   return 1;
+  }
+  execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
+  execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+  execution.config.leaf_context = &native;
+ }
+ DeltaReductionStatus status = execution.drive();
+ if (status != DELTA_REDUCTION_DONE)
+ {
+  DeltaNetExternalRequest request;
+  if (delta_net_request_peek(&execution.runtime, &request))
+  {
+   MitosSpan span = request.span && request.span <= program.spans.len
+    ? program.spans[request.span - 1] : (MitosSpan){};
+   bool cancelled = delta_net_request_cancel(&execution.runtime, request.token);
+   print_diagnostic(source_name, cancelled
+    ? "unhandled external graph request was cancelled"
+    : "external graph request could not be cancelled", span, program.source_names);
+  }
+  else
+  {
+   print_diagnostic(source_name, execution.runtime.diagnostic.message.len
+    ? execution.runtime.diagnostic.message : execution.reduction.diagnostic,
+    execution.runtime.diagnostic.span, program.source_names);
+  }
+  return 1;
+ }
+ io::printn(execution.formatted);
+ return 0;
 }
 
-fn int run_jit(String source_name, DeltaProgram* program)
-{
-	mitos_mir::MirRuntime runtime;
-	runtime.init();
-	defer (void)runtime.free();
-	if (!runtime.ready())
-	{
-		print_diagnostic(source_name, "MIR runtime initialization failed");
-		return 1;
-	}
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		program, mem, &runtime
-	);
-	defer native.free();
-	if (native.status != NATIVE)
-	{
-		String message = native.diagnostic.len ? native.diagnostic : "MIR Delta JIT failed without a diagnostic";
-		print_diagnostic(source_name, message, native.diagnostic_span, program.source_names);
-		return 1;
-	}
-	io::printn(native.result);
-	return 0;
-}
 
-fn int write_aot_program(String source_name, DeltaProgram* program, String output)
+fn int write_aot_program(String source_name, DeltaProgram* program, DeltaExecutableImage* image, String output)
 {
-	MitosAotResult artifact = write_mitos_aot(program, output, mem);
+ MitosAotResult artifact = write_mitos_aot(program, image, output, mem);
 	defer artifact.free();
-	if (artifact.status != NATIVE)
+ if (artifact.status != COMPLETE)
 	{
 		String message = artifact.diagnostic.len ? artifact.diagnostic : "DeltaProgram AOT serialization failed without a diagnostic";
 		print_diagnostic(source_name, message, artifact.diagnostic_span, program.source_names);
@@ -240,12 +214,19 @@ fn int process_parsed_source(
 		print_diagnostics(source_name, lowered.diagnostics, parsed.program.source_names);
 		return 1;
 	}
+ if (mode == CLI_CHECK) { return 0; }
+ DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ if (!compiled.ok())
+ {
+  print_diagnostics(source_name, compiled.diagnostics, parsed.program.source_names);
+  return 1;
+ }
 	switch (mode)
 	{
-		case CLI_RUN: return run_delta(source_name, &lowered.program, threads);
-		case CLI_JIT: return run_jit(source_name, &lowered.program);
-		case CLI_CHECK: return 0;
-		case CLI_AOT: return write_aot_program(source_name, &lowered.program, output);
+  case CLI_RUN:
+  case CLI_JIT: return run_delta(source_name, &lowered.program, &compiled.image, threads, mode == CLI_JIT);
+  case CLI_AOT: return write_aot_program(source_name, &lowered.program, &compiled.image, output);
 		default: return 1;
 	}
 }
@@ -277,7 +258,7 @@ fn int run_aot_artifact(String path)
 {
 	MitosAotResult execution = execute_mitos_aot(path, mem);
 	defer execution.free();
-	if (execution.status != NATIVE)
+ if (execution.status != COMPLETE)
 	{
 		String message = execution.diagnostic.len ? execution.diagnostic : "AOT execution failed without a diagnostic";
 		print_diagnostic(execution.diagnostic_source.len ? execution.diagnostic_source : path,

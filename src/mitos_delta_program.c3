@@ -3,12 +3,12 @@ module delta_net_abstract_machine::mitos;
 import std::collections::list;
 import std::core::mem;
 
-/** Schema 5.0 uses the capability-negotiated AOT 5.0 container and helper ABI 2.1. */
-const uint DELTA_PROGRAM_SCHEMA_MAJOR = 5;
+/** Schema 6.0 stores executable Delta-net templates, never source evaluator bodies. */
+const uint DELTA_PROGRAM_SCHEMA_MAJOR = 6;
 const uint DELTA_PROGRAM_SCHEMA_MINOR = 0;
 const uint DELTA_HELPER_ABI_MAJOR = 2;
 const uint DELTA_HELPER_ABI_MINOR = 1;
-const uint DELTA_AOT_CONTAINER_MAJOR = 5;
+const uint DELTA_AOT_CONTAINER_MAJOR = 6;
 const uint DELTA_AOT_CONTAINER_MINOR = 0;
 
 typedef DeltaFeatureBits = ulong;
@@ -97,14 +97,11 @@ const DeltaRecordTag DELTA_RECORD_TYPES = (DeltaRecordTag)3;
 const DeltaRecordTag DELTA_RECORD_METHODS = (DeltaRecordTag)4;
 const DeltaRecordTag DELTA_RECORD_CONSTRUCTORS = (DeltaRecordTag)5;
 const DeltaRecordTag DELTA_RECORD_PRIMITIVES = (DeltaRecordTag)6;
-const DeltaRecordTag DELTA_RECORD_NODES = (DeltaRecordTag)7;
-const DeltaRecordTag DELTA_RECORD_GRAPH = (DeltaRecordTag)8;
-const DeltaRecordTag DELTA_RECORD_ROOTS = (DeltaRecordTag)9;
-const DeltaRecordTag DELTA_RECORD_SPANS = (DeltaRecordTag)10;
-const DeltaRecordTag DELTA_RECORD_EFFECTS = (DeltaRecordTag)11;
-const DeltaRecordTag DELTA_RECORD_HELPER_ABI = (DeltaRecordTag)12;
-const DeltaRecordTag DELTA_RECORD_SOURCE_MODULES = (DeltaRecordTag)13;
-const DeltaRecordTag DELTA_RECORD_LAST_KNOWN = DELTA_RECORD_SOURCE_MODULES;
+const DeltaRecordTag DELTA_RECORD_SPANS = (DeltaRecordTag)7;
+const DeltaRecordTag DELTA_RECORD_EFFECTS = (DeltaRecordTag)8;
+const DeltaRecordTag DELTA_RECORD_SOURCE_MODULES = (DeltaRecordTag)9;
+const DeltaRecordTag DELTA_RECORD_EXECUTABLE_NET = (DeltaRecordTag)10;
+const DeltaRecordTag DELTA_RECORD_LAST_KNOWN = DELTA_RECORD_EXECUTABLE_NET;
 
 /** Fixed-width envelope for bounded, length-delimited schema records. */
 struct DeltaTaggedRecordHeader

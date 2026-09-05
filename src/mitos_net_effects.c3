@@ -8,9 +8,9 @@ const usz DELTA_NET_EFFECT_LIMIT = 4096;
 const usz DELTA_NET_EFFECT_ALIAS_LIMIT = 65536;
 const usz DELTA_NET_SCOPE_LIMIT = 512;
 
-enum DeltaNetAuthorityKind : char { NET_AUTH_RESUME, NET_AUTH_CELL }
+enum DeltaNetAuthorityKind : char { NET_AUTH_RESUME, NET_AUTH_CELL, NET_AUTH_RESOURCE }
 enum DeltaNetAuthorityState : char { NET_AUTH_LIVE, NET_AUTH_USED, NET_AUTH_RELEASED }
-enum DeltaNetRequestState : char { NET_REQUEST_READY, NET_REQUEST_SUSPENDED, NET_REQUEST_CANCELLED }
+const usz DELTA_NET_REQUEST_LIMIT = 64;
 
 struct DeltaNetAuthority
 {
@@ -25,6 +25,7 @@ struct DeltaNetAuthority
  mitos::TypeId element_type;
  mitos::TypeId result_type;
  ulong scope_identity;
+ usz resource_slot;
 }
 struct DeltaNetAuthorityAlias { NetRef node; usz authority; bool live; bool occupied; }
 struct DeltaNetRequestToken { ulong high; ulong low; ulong sequence; }
@@ -41,6 +42,9 @@ struct DeltaNetExternalRequest
  uint arity;
  ulong effect_epoch;
  NetRef operation_node;
+ bool active;
+ bool submitted;
+ bool cancelled;
 }
 struct DeltaNetEffectControl
 {
@@ -53,8 +57,8 @@ struct DeltaNetEffectControl
  DeltaNetAuthorityAlias[] aliases;
  usz used;
  usz alias_count;
- DeltaNetRequestState state;
- DeltaNetExternalRequest request;
+ DeltaNetExternalRequest[DELTA_NET_REQUEST_LIMIT] requests;
+ usz request_count;
  ulong sequence;
  ulong ordered_commits;
 }
@@ -66,7 +70,7 @@ fn bool delta_net_effects_init(DeltaNetRuntime* runtime)
  if (catch allocated) { return false; }
  DeltaNetEffectControl[] storage = allocated;
  DeltaNetEffectControl* control = &storage[0];
- *control = { .allocator = runtime.allocator, .state = NET_REQUEST_READY,
+ *control = { .allocator = runtime.allocator,
   .net = runtime.net, .image = runtime.image, .program = runtime.program };
  DeltaNetAuthority[]? records = alloc::new_array_try(runtime.allocator, DeltaNetAuthority, (sz)DELTA_NET_EFFECT_LIMIT);
  if (catch records) { alloc::free(runtime.allocator, control); return false; }
@@ -192,6 +196,8 @@ fn void delta_net_effect_erase(DeltaNetRuntime* runtime, NetRef node)
  {
   authority.state = NET_AUTH_RELEASED;
   if (authority.kind == NET_AUTH_CELL) { delta_net_cell_release_holder(runtime, authority); }
+  if (authority.kind == NET_AUTH_RESOURCE && runtime.host)
+  { delta_host_release_resource(runtime.host, authority.resource_slot); }
  }
 }
 
@@ -888,29 +894,13 @@ fn DeltaLeafResult delta_net_host_rule(DeltaNetRuntime* runtime, NetRef operatio
  mitos::DeltaOperationDescriptor* performed = &runtime.program.effects.operations[op.target];
  if (performed.host_kind != mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL)
  { return delta_net_rule_error(runtime, "Unhandled effect operation has no graph handler", op.span); }
- if (runtime.effects.state != NET_REQUEST_READY) { return delta_net_blocked(); }
- bool console = delta_net_console_operation(runtime, op);
+ foreach (&pending : runtime.effects.requests)
+ { if (pending.active && pending.operation_node == operation) { return delta_net_blocked(); } }
+ if (runtime.effects.request_count == DELTA_NET_REQUEST_LIMIT) { return delta_net_blocked(); }
+ bool eligible = delta_host_prepare(runtime, operation);
  DeltaLeafResult result = delta_net_effect_budget(op.arity);
- if (console) { result.payload_bytes += DELTA_NET_MAX_FORMAT_BYTES; }
+ result.parallel_prepare = eligible;
  if (!commit) { return result; }
- if (console)
- {
-  NetRef text_value = delta_net_unwrap(net, delta_net_value_at(net, p.auxiliaries[0]));
-  if (net.nodes.get_ref(text_value).type != STRING_AGENT)
-  { return delta_net_rule_error(runtime, "Console.print requires one String argument", op.span); }
-  char[] bytes;
-  if (!delta_net_string_bytes(runtime, text_value, &bytes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  defer alloc::free(runtime.allocator, bytes);
-  DeltaNetFinish finish;
-  if (!delta_net_prepare_finish(runtime, operation, &finish)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  NetRef unit = delta_net_new_agent(runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_UNIT);
-  if (unit == INVALID_NET_REF) { delta_net_discard_finish(&finish); return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  // The host action happens only after every fallible graph/payload allocation.
-  io::printn((String)bytes);
-  runtime.effects.ordered_commits++;
-  (void)delta_net_commit_finish(&finish, unit);
-  return result;
- }
  if (runtime.effects.sequence == ulong::max) { return delta_net_rule_error(runtime, "External request identity space exhausted", op.span); }
  ulong[2] secret;
  if (!mitos::fill_secure_entropy(((char*)&secret)[:ulong[2]::size]) || !secret[0] || !secret[1])
@@ -918,89 +908,89 @@ fn DeltaLeafResult delta_net_host_rule(DeltaNetRuntime* runtime, NetRef operatio
  runtime.effects.request_mutex.lock();
  defer runtime.effects.request_mutex.unlock();
  runtime.effects.sequence++;
- runtime.effects.request = { .token = { .high = secret[0], .low = secret[1], .sequence = runtime.effects.sequence },
-  .effect = op.effect, .operation = performed.id, .result_type = op.type_id, .span = op.span,
-  .source_order = op.source_order, .arity = op.arity, .effect_epoch = runtime.program.effects.epoch, .operation_node = operation };
- runtime.effects.state = NET_REQUEST_SUSPENDED;
+ foreach (&request : runtime.effects.requests)
+ {
+  if (request.active) { continue; }
+  *request = { .token = { .high = secret[0], .low = secret[1], .sequence = runtime.effects.sequence },
+   .effect = op.effect, .operation = performed.id, .result_type = op.type_id, .span = op.span,
+   .source_order = op.source_order, .arity = op.arity, .effect_epoch = runtime.program.effects.epoch,
+   .operation_node = operation, .active = true };
+  runtime.effects.request_count++;
+  break;
+ }
  return result;
 }
 
-fn bool delta_net_request_matches(DeltaNetRuntime* runtime, DeltaNetRequestToken token, bool allow_failed = false) @private
+// Request APIs are coordinator-only. Concurrent native completion uses
+// DeltaHostService.complete, which never reads or mutates the graph.
+fn DeltaNetExternalRequest* delta_net_request_find(DeltaNetRuntime* runtime,
+ DeltaNetRequestToken token, bool allow_failed = false)
 {
- if (!delta_net_effect_control_valid(runtime) || (runtime.failed && !allow_failed) || runtime.effects.state != NET_REQUEST_SUSPENDED) { return false; }
- DeltaNetRequestToken expected = runtime.effects.request.token;
- return token.sequence == expected.sequence && token.high && token.low
-  && ((token.high ^ expected.high) | (token.low ^ expected.low)) == 0
-  && (allow_failed || runtime.effects.request.effect_epoch == runtime.program.effects.epoch)
-  && runtime.net.nodes.contains_ref(runtime.effects.request.operation_node);
+ if (!delta_net_effect_control_valid(runtime) || (runtime.failed && !allow_failed)
+  || !token.high || !token.low) { return null; }
+ foreach (&request : runtime.effects.requests)
+ {
+  if (!request.active || request.token.sequence != token.sequence
+   || ((request.token.high ^ token.high) | (request.token.low ^ token.low))) { continue; }
+  if ((!allow_failed && request.effect_epoch != runtime.program.effects.epoch)
+   || !runtime.net.nodes.contains_ref(request.operation_node)) { return null; }
+  return request;
+ }
+ return null;
 }
 
-fn bool delta_net_request_peek(DeltaNetRuntime* runtime, DeltaNetExternalRequest* request)
+fn usz delta_net_request_count(DeltaNetRuntime* runtime)
+{ return delta_net_effect_control_valid(runtime) ? runtime.effects.request_count : 0; }
+
+fn bool delta_net_request_peek(DeltaNetRuntime* runtime, DeltaNetExternalRequest* request,
+ ulong after_sequence = 0)
 {
- if (!delta_net_effect_control_valid(runtime)) { return false; }
- runtime.effects.request_mutex.lock();
- defer runtime.effects.request_mutex.unlock();
- if (runtime.failed || runtime.effects.state != NET_REQUEST_SUSPENDED || !request) { return false; }
- *request = runtime.effects.request;
+ if (!delta_net_effect_control_valid(runtime) || runtime.failed || !request) { return false; }
+ DeltaNetExternalRequest* earliest;
+ foreach (&candidate : runtime.effects.requests)
+ {
+  if (!candidate.active || candidate.cancelled || candidate.token.sequence <= after_sequence) { continue; }
+  if (!earliest || candidate.token.sequence < earliest.token.sequence) { earliest = candidate; }
+ }
+ if (!earliest) { return false; }
+ *request = *earliest;
  return true;
 }
 
-// Borrowed WHNF node in the frozen net; host must not mutate or retain its graph
-// reference after resume/cancel. Source operation metadata remains image-owned.
 fn NetRef delta_net_request_argument(DeltaNetRuntime* runtime, DeltaNetRequestToken token, usz index)
 {
- if (!delta_net_effect_control_valid(runtime)) { return INVALID_NET_REF; }
- runtime.effects.request_mutex.lock();
- defer runtime.effects.request_mutex.unlock();
- if (!delta_net_request_matches(runtime, token)) { return INVALID_NET_REF; }
- PracticalAgent* op = &runtime.net.nodes.get_ref(runtime.effects.request.operation_node).agent.practical;
- if (index >= op.auxiliaries.len - 2) { return INVALID_NET_REF; }
- return delta_net_value_at(runtime.net, op.auxiliaries[index]);
+ DeltaNetExternalRequest* request = delta_net_request_find(runtime, token);
+ if (!request || request.cancelled || index >= request.arity) { return INVALID_NET_REF; }
+ return delta_net_value_at(runtime.net,
+  runtime.net.nodes.get_ref(request.operation_node).agent.practical.auxiliaries[index]);
 }
 
-// The host supplies a freshly built, disconnected value in the retained net.
-// Successful completion consumes the capability once and reconnects the actual
-// pending continuation; no prefix, handler body or source expression is replayed.
 fn bool delta_net_request_resume(DeltaNetRuntime* runtime, DeltaNetRequestToken token, NetRef value)
 {
- if (!delta_net_effect_control_valid(runtime)) { return false; }
- runtime.effects.request_mutex.lock();
- defer runtime.effects.request_mutex.unlock();
- if (!delta_net_request_matches(runtime, token) || !delta_net_is_value(runtime.net, value)
+ DeltaNetExternalRequest* request = delta_net_request_find(runtime, token);
+ if (!request || request.cancelled || request.submitted || !delta_net_is_value(runtime.net, value)
   || delta_net_peer(runtime.net, delta_net_principal(runtime.net, value)) != INVALID_NET_REF) { return false; }
  usz remaining = DELTA_NET_MAX_READ_NODES;
  if (!delta_net_ready(runtime.net, value, &remaining)) { return false; }
- if (!delta_net_assert_type(runtime, delta_net_runtime_type(runtime, value), runtime.effects.request.result_type, runtime.effects.request.span)) { return false; }
+ if (!delta_net_assert_type(runtime, delta_net_runtime_type(runtime, value), request.result_type, request.span)) { return false; }
  DeltaNetFinish finish;
- if (!delta_net_prepare_finish(runtime, runtime.effects.request.operation_node, &finish)) { return false; }
+ if (!delta_net_prepare_finish(runtime, request.operation_node, &finish)) { return false; }
  (void)delta_net_commit_finish(&finish, value);
- runtime.effects.request = {};
- runtime.effects.state = NET_REQUEST_READY;
+ *request = {};
+ runtime.effects.request_count--;
  runtime.effects.ordered_commits++;
  return true;
 }
 
 fn bool delta_net_request_cancel(DeltaNetRuntime* runtime, DeltaNetRequestToken token)
 {
- if (!delta_net_effect_control_valid(runtime)) { return false; }
- runtime.effects.request_mutex.lock();
- defer runtime.effects.request_mutex.unlock();
- if (!delta_net_request_matches(runtime, token, true)) { return false; }
- runtime.effects.request = {};
- runtime.effects.state = NET_REQUEST_CANCELLED;
- // Cancellation owns and releases the frozen Net, not merely a token. Clearing
- // the record before bulk teardown makes repeated cancellation a no-op.
- foreach (&record : runtime.effects.authorities[:runtime.effects.used])
- {
-  record.state = NET_AUTH_RELEASED;
-  record.aliases = 0;
-  record.holder = INVALID_NET_REF;
-  record.root = INVALID_NET_REF;
- }
- foreach (&entry : runtime.effects.aliases) { entry.live = false; }
- runtime.effects.alias_count = 0;
- runtime.net.free();
- *runtime.net = {};
+ DeltaNetExternalRequest* request = delta_net_request_find(runtime, token, true);
+ if (!request || request.cancelled) { return false; }
+ request.cancelled = true;
+ if (runtime.host && request.submitted) { runtime.host.cancel(token); }
+ // Never free a graph or native lifetime from cancellation. The address-stable
+ // execution owner joins workers and reports externally retained work instead.
+ if (!request.submitted) { *request = {}; runtime.effects.request_count--; }
  delta_net_fail(runtime, "External graph request was cancelled");
  return true;
 }
@@ -1010,7 +1000,7 @@ fn DeltaLeafResult delta_net_effect_rule(Net* net, NetRef incoming_port, bool co
  if (!runtime || net != runtime.net || !net.ports.contains_ref(incoming_port)) { return delta_net_blocked(); }
  if (runtime.failed) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  if (!delta_net_effect_control_valid(runtime)) { return delta_net_rule_error(runtime, "Effect authority belongs to another execution net"); }
- if (runtime.effects && runtime.effects.state != NET_REQUEST_READY) { return delta_net_blocked(); }
+ // A request blocks its own operation only, never unrelated graph work.
  NetRef operation = net.ports.get_ref(incoming_port).node_id;
  if (!net.nodes.contains_ref(operation) || net.nodes.get_ref(operation).type != NET_OPERATION_AGENT) { return delta_net_blocked(); }
  PracticalAgent* p = &net.nodes.get_ref(operation).agent.practical;

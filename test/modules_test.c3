@@ -2,7 +2,6 @@ module delta_net_abstract_machine::modules_test;
 
 import delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
-import delta_net_abstract_machine::mitos_mir;
 import std::collections::list;
 import std::io::file;
 import libc;
@@ -63,13 +62,17 @@ fn void assert_module_result(String path, String expected)
 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	defer runtime.free();
-	TypedDeltaExecutionResult result = runtime.run(&lowered.program);
-	defer result.deinit();
-	assert(result.status == TYPED_DELTA_COMPLETE);
-	assert(result.formatted == expected);
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	execution.config.workers = 2;
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == expected);
 }
 
 fn void source_modules_diamond_aliases_preserve_private_helper_scope() @test
@@ -107,6 +110,21 @@ choose(value of right.Box of I64): 32 end
 main(): choose(left.Wrap(0)) + choose(right.Wrap(0)) end
 `);
 	assert_module_result(root, "42");
+}
+
+fn void source_modules_generic_type_values_capture_the_loaded_lexical_scope() @test
+{
+	ModuleFixture fixture; fixture.init(); defer fixture.deinit();
+	(void)fixture.add("library.mitos", `module Library
+export reflect(value of T) of Type of T:
+  capture := do() of Type of T: T end
+  capture()
+end
+`);
+	String root = fixture.add("root.mitos", `import "library.mitos" as library
+main(): library.reflect(42) end
+`);
+	assert_module_result(root, "Type of I64");
 }
 
 fn void source_modules_alias_independent_method_identity_rejects_duplicates() @test
@@ -256,14 +274,19 @@ end
 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(&lowered.program, artifact, mem);
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(&lowered.program, &compiled.image, artifact, mem);
 	defer written.free();
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
+	assert(written.status == MitosAotStatus.COMPLETE);
 	file::delete(root)!!;
 	file::delete(library)!!;
 	MitosAotResult executed = delta_net_abstract_machine::execute_mitos_aot(artifact, mem);
 	defer executed.free();
-	assert(executed.status == mitos_mir::MirStatus.NATIVE);
+	assert(executed.status == MitosAotStatus.COMPLETE);
 	assert(executed.result == "42");
 }
 
@@ -278,7 +301,7 @@ main(): consume(library.Unit()) end
 	assert_module_result(root, "42");
 }
 
-fn void source_modules_native_artifact_failure_retains_imported_origin() @test
+fn void source_modules_artifact_failure_retains_imported_origin() @test
 {
 	ModuleFixture fixture; fixture.init(); defer fixture.deinit();
 	String library = fixture.add("library.mitos", "module Library\nexport bad():\n  1 / 0\nend\n");
@@ -290,14 +313,19 @@ fn void source_modules_native_artifact_failure_retains_imported_origin() @test
 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(&lowered.program, artifact, mem);
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(&lowered.program, &compiled.image, artifact, mem);
 	defer written.free();
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
+	assert(written.status == MitosAotStatus.COMPLETE);
 	file::delete(root)!!;
 	file::delete(library)!!;
 	MitosAotResult executed = delta_net_abstract_machine::execute_mitos_aot(artifact, mem);
 	defer executed.free();
-	assert(executed.status == mitos_mir::MirStatus.ERROR);
+	assert(executed.status == MitosAotStatus.ERROR);
 	assert(executed.diagnostic_source == library);
 	assert(executed.diagnostic_span.start.row == 3);
 }

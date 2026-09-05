@@ -2,12 +2,10 @@ module delta_net_abstract_machine::runtime_contract_test;
 
 import delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
-import delta_net_abstract_machine::mitos_jit;
-import delta_net_abstract_machine::mitos_mir;
 
 fn void typed_empty_array_skips_callback_and_retains_element_type() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`main():
   items := arrayOf(I64)
   ignored := forEach(items, do(item of I64):
@@ -29,29 +27,29 @@ fn void foreach_large_pure_loop_has_bounded_stack_and_preserves_captures() @test
 	source.append_string(
 		")\n  ignored := forEach(items, do(item of I64): item + bias end)\n  length(items)\nend\n"
 	);
-	assert_generic_and_jit_result(source.str_view(), "2048");
+	assert_net_and_native_result(source.str_view(), "2048");
 }
 
 fn void array_access_preserves_order_and_checks_both_index_boundaries() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`main():
   items := arrayOf(I64, 7, 3, 9)
   length(items) * 1000 + at(items, 0) * 100 + at(items, 1) * 10 + at(items, 2)
 end
 `, "3739"
 	);
-	assert_generic_and_jit_failure_status(
+	assert_net_and_native_failure(
 		"main():\n  at(arrayOf(I64, 7), 0 - 1)\nend\n"
 	);
-	assert_generic_and_jit_failure_status(
+	assert_net_and_native_failure(
 		"main():\n  at(arrayOf(I64, 7), 1)\nend\n"
 	);
 }
 
 fn void foreach_stateful_resume_preserves_iteration_order_and_remaining_work() @test
 {
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`type Unit
 effect Accumulate:
   digit(value of I64) of Unit
@@ -65,7 +63,7 @@ main():
     return(value of Unit): state
   end
 end
-`, "123", mitos::DELTA_FEATURE_HANDLER_STATE
+`, "123"
 	);
 }
 
@@ -84,19 +82,7 @@ main():
   end
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult result = runtime.run(&lowered.program);
-	assert(result.status == TYPED_DELTA_COMPLETE);
-	assert(result.formatted == "7");
-	result.deinit();
-	assert(runtime.free());
+	assert_net_and_native_result(source, "7");
 }
 
 fn void foreach_external_suspensions_resume_without_repeating_completed_elements() @test
@@ -118,6 +104,11 @@ end
 	defer lowered.deinit();
 	assert(lowered.ok());
 	require_suspension(&lowered.program);
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	SuspendHostContext host = {
 		.effect = lowered.program.effects.operations[0].effect,
 		.operation = lowered.program.effects.operations[0].id,
@@ -125,26 +116,32 @@ end
 		.expects_i64 = true,
 		.expected_i64 = 10,
 	};
-	DeltaRuntime runtime;
-	runtime.init(1);
-	assert(runtime.register_host_handler(&lowered.program, 0, &suspend_host, &host));
-	TypedDeltaExecutionResult current = runtime.run(&lowered.program);
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	execution.config.workers = 2;
+	assert(execution.host.register_handler(0, &suspend_host, {
+		.callbacks = HOST_COMPLETION_CALLBACK,
+		.lifetime = HOST_RETAINED_COMPLETION,
+	}, &host));
 	for (usz index = 0; index < 3; index++)
 	{
-		assert(current.status == TYPED_DELTA_SUSPENDED);
-		assert(current.request.arguments[0].integer == (long)(index + 1) * 10);
+		assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
+		DeltaNetExternalRequest request;
+		assert(delta_net_request_peek(&execution.runtime, &request));
+		assert(request.token.sequence == host.token.sequence);
+		assert(host.calls == index + 1);
+		assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
+		assert(host.calls == index + 1);
 		host.expected_i64 = (long)(index + 2) * 10;
-		TypedDeltaExecutionResult next = runtime.resume(current.token, {
-			.kind = HOST_VALUE_I64,
+		assert(execution.host.complete(host.token, {
+			.kind = HOST_I64,
 			.type_id = mitos::TYPE_ID_I64,
 			.integer = (long)(index + 1) * 10,
-		});
-		current.deinit();
-		current = next;
+		}));
 	}
-	assert(current.status == TYPED_DELTA_COMPLETE);
-	assert(current.formatted == "42");
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "42");
 	assert(host.calls == 3);
-	current.deinit();
-	assert(runtime.free());
+	assert(delta_net_request_count(&execution.runtime) == 0);
+	assert(execution.deinit());
 }

@@ -1,6 +1,7 @@
 #include "mitos_vulkan_bridge.h"
 
 #include <stdarg.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -432,3 +433,5 @@ cleanup:
     return status;
 #endif
 }
+
+#include "mitos_vulkan_dispatch.inc"

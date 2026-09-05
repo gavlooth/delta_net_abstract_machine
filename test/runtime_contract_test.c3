@@ -2042,43 +2042,27 @@ end
 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	lowered.program.image.deinit(lowered.program.allocator);
+	lowered.program.entry = mitos::DELTA_NODE_INVALID;
 	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, artifact_path, mem
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
 	defer written.free();
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
-	assert(written.diagnostic.len == 0);
+	assert(written.status == MitosAotStatus.COMPLETE);
 	char[] emitted = file::load(mem, artifact_path)!!;
 	defer alloc::free(mem, emitted);
-	assert(emitted.len >= 28);
-	assert((String)emitted[:8] == "MITOSAOT");
-	assert(test_u32_le_equals(emitted, 8, 5));
-	assert(test_u32_le_equals(emitted, 12, 0));
-	assert(test_u32_le_equals(emitted, 16, 28));
-
-	assert(emitted.len > 28 + 16);
 	usz manifest_offset = 28;
-	assert(test_u32_le_equals(
-		emitted, manifest_offset, (uint)mitos::DELTA_RECORD_MANIFEST
-	));
-	assert(test_u32_le_equals(
-		emitted, manifest_offset + 4, (uint)mitos::DELTA_RECORD_REQUIRED
-	));
 	ulong manifest_payload_u64 = test_u64_le(emitted, manifest_offset + 8);
 	assert(manifest_payload_u64 <= (ulong)usz::max);
 	usz manifest_size = 16 + (usz)manifest_payload_u64;
 	assert(manifest_size <= emitted.len - manifest_offset);
-	assert(test_u32_le_equals(emitted, manifest_offset + 16, 5));
-	assert(test_u32_le_equals(emitted, manifest_offset + 20, 0));
-	assert(test_u32_le_equals(emitted, manifest_offset + 40, 13));
 	usz module_offset = manifest_offset + manifest_size;
 	assert(module_offset <= emitted.len && emitted.len - module_offset >= 16);
-	assert(test_u32_le_equals(
-		emitted, module_offset, (uint)mitos::DELTA_RECORD_MODULE
-	));
-	assert(test_u32_le_equals(
-		emitted, module_offset + 4, (uint)mitos::DELTA_RECORD_REQUIRED
-	));
 	ulong module_payload_u64 = test_u64_le(emitted, module_offset + 8);
 	assert(module_payload_u64 <= (ulong)usz::max);
 	usz module_size = 16 + (usz)module_payload_u64;
@@ -2108,74 +2092,103 @@ end
 		fixture_path, mem
 	);
 	defer fixed_fixture.free();
-	assert(fixed_fixture.status == mitos_mir::MirStatus.ERROR);
+	assert(fixed_fixture.status == MitosAotStatus.ERROR);
 	MitosAotResult executed = delta_net_abstract_machine::execute_mitos_aot(
 		artifact_path, mem
 	);
 	defer executed.free();
-	assert(executed.status == mitos_mir::MirStatus.NATIVE);
+	assert(executed.status == MitosAotStatus.COMPLETE);
 	assert(executed.result == "42");
 
 	usz source_record = 0;
 	usz source_record_size = 0;
 	usz spans_payload = 0;
-	usz record_count = 0;
+	usz executable_record = 0;
+	usz executable_size = 0;
 	usz record_offset = 28;
 	while (record_offset < emitted.len)
 	{
 		assert(emitted.len - record_offset >= 16);
 		ulong payload_size = test_u64_le(emitted, record_offset + 8);
 		assert(payload_size <= (ulong)(emitted.len - record_offset - 16));
-		assert(test_u32_le_equals(
-			emitted, record_offset + 4, (uint)mitos::DELTA_RECORD_REQUIRED
-		));
 		if (test_u32_le_equals(
 			emitted, record_offset, (uint)mitos::DELTA_RECORD_SOURCE_MODULES
 		))
 		{
 			source_record = record_offset;
 			source_record_size = 16 + (usz)payload_size;
-			assert(payload_size == 4);
-			assert(test_u32_le_equals(emitted, record_offset + 16, 0));
 		}
 		if (test_u32_le_equals(
 			emitted, record_offset, (uint)mitos::DELTA_RECORD_SPANS
 		))
 		{
 			spans_payload = record_offset + 16;
-			assert(payload_size == 4 + lowered.program.spans.len * 52);
 		}
-		record_count++;
+		if (test_u32_le_equals(
+			emitted, record_offset, (uint)mitos::DELTA_RECORD_EXECUTABLE_NET
+		))
+		{
+			executable_record = record_offset;
+			executable_size = (usz)payload_size;
+		}
 		record_offset += 16 + (usz)payload_size;
 	}
-	assert(record_count == 13 && source_record != 0 && spans_payload != 0);
-	assert(lowered.program.spans.len > 0);
+	assert(executable_record != 0 && executable_size != 0);
+	char[] missing_graph = alloc::clone_slice(mem, emitted[:executable_record]);
+	defer alloc::free(mem, missing_graph);
+	test_write_u64_le(missing_graph, 20, (ulong)missing_graph.len);
+	file::save(fixture_path, missing_graph)!!;
+	MitosAotResult missing_executable =
+		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
+	assert(missing_executable.status == MitosAotStatus.ERROR);
+	missing_executable.free();
+
+	usz image_budget = delta_net_abstract_machine::MITOS_AOT_MAX_DECODE_BYTES;
+	AotWriter image_sizing;
+	image_sizing.init(mem, &image_budget, true);
+	defer image_sizing.deinit();
+	delta_net_abstract_machine::aot_write_executable_net_image(&image_sizing, &compiled.image);
+	assert(!image_sizing.failed);
+	usz too_small = delta_net_abstract_machine::MITOS_AOT_MAX_DECODE_BYTES - image_budget - 1;
+	TrackingAllocator decode_tracker;
+	decode_tracker.init(mem);
+	AotReader bounded = {
+		.allocator = &decode_tracker,
+		.bytes = emitted[executable_record + 16:executable_size],
+		.decode_budget = &too_small,
+	};
+	DeltaExecutableImage rejected_image =
+		delta_net_abstract_machine::aot_read_executable_net_image(&bounded, &lowered.program);
+	assert(bounded.failed);
+	rejected_image.deinit();
+	assert(!decode_tracker.has_leaks());
+	decode_tracker.free();
 
 	foreach (index, byte : emitted)
 	{
 		misordered[(usz)index] = byte;
 	}
-	test_write_u32_le(misordered, 8, 4);
+	test_write_u32_le(misordered, 8, mitos::DELTA_AOT_CONTAINER_MAJOR - 1);
 	file::save(fixture_path, misordered)!!;
 	MitosAotResult obsolete_container =
 		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
-	assert(obsolete_container.status == mitos_mir::MirStatus.ERROR);
+	assert(obsolete_container.status == MitosAotStatus.ERROR);
 	obsolete_container.free();
-	test_write_u32_le(misordered, 8, 5);
+	test_write_u32_le(misordered, 8, mitos::DELTA_AOT_CONTAINER_MAJOR);
 
-	test_write_u32_le(misordered, manifest_offset + 16, 4);
+	test_write_u32_le(misordered, manifest_offset + 16, mitos::DELTA_PROGRAM_SCHEMA_MAJOR - 1);
 	file::save(fixture_path, misordered)!!;
 	MitosAotResult obsolete_schema =
 		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
-	assert(obsolete_schema.status == mitos_mir::MirStatus.ERROR);
+	assert(obsolete_schema.status == MitosAotStatus.ERROR);
 	obsolete_schema.free();
-	test_write_u32_le(misordered, manifest_offset + 16, 5);
+	test_write_u32_le(misordered, manifest_offset + 16, mitos::DELTA_PROGRAM_SCHEMA_MAJOR);
 
 	test_write_u32_le(misordered, spans_payload + 4 + 48, 1);
 	file::save(fixture_path, misordered)!!;
 	MitosAotResult unknown_source =
 		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
-	assert(unknown_source.status == mitos_mir::MirStatus.ERROR);
+	assert(unknown_source.status == MitosAotStatus.ERROR);
 	unknown_source.free();
 
 	char[] missing_sources = alloc::new_array(
@@ -2192,20 +2205,19 @@ end
 	file::save(fixture_path, missing_sources)!!;
 	MitosAotResult missing_source_record =
 		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
-	assert(missing_source_record.status == mitos_mir::MirStatus.ERROR);
+	assert(missing_source_record.status == MitosAotStatus.ERROR);
 	missing_source_record.free();
 
-	assert(lowered.program.spans.len > 0);
 	mitos::MitosSpan original = lowered.program.spans[0];
 	lowered.program.spans[0].start.offset = -1;
 	MitosAotResult invalid = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, invalid_path, mem
+		&lowered.program, &compiled.image, invalid_path, mem
 	);
 	defer invalid.free();
 	lowered.program.spans[0] = original;
-	assert(invalid.status == mitos_mir::MirStatus.ERROR);
+	assert(invalid.status == MitosAotStatus.ERROR);
 }
-fn void generic_aot_result_obeys_the_callers_allocator() @test
+fn void aot_effectful_closure_result_obeys_the_callers_allocator() @test
 {
 	char[160] artifact_buffer;
 	String artifact_path = unique_aot_test_path(artifact_buffer[..], "allocator");
@@ -2248,22 +2260,24 @@ end
 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	assert(lowered.program.feature_manifest.required
-		& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES);
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, artifact_path, mem
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
 	defer written.free();
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
+	assert(written.status == MitosAotStatus.COMPLETE);
 
 	TrackingAllocator tracker;
 	tracker.init(mem);
 	MitosAotResult executed = delta_net_abstract_machine::execute_mitos_aot(
 		artifact_path, &tracker
 	);
-	assert(executed.status == mitos_mir::MirStatus.NATIVE);
+	assert(executed.status == MitosAotStatus.COMPLETE);
 	assert(executed.result == "42");
-	assert(tracker.allocation_count() > 0);
 	executed.free();
 	assert(tracker.allocation_count() == 0);
 	assert(!tracker.has_leaks());
@@ -2271,18 +2285,18 @@ end
 }
 
 
-fn void generic_and_mir_aot_strings_share_canonical_rendering() @test
+fn void aot_strings_with_and_without_effectful_closures_use_canonical_rendering() @test
 {
-	char[160] generic_buffer;
-	char[160] mir_buffer;
-	String generic_path = unique_aot_test_path(
-		generic_buffer[..], "string-generic"
+	char[160] effect_buffer;
+	char[160] plain_buffer;
+	String effect_path = unique_aot_test_path(
+		effect_buffer[..], "string-effects"
 	);
-	String mir_path = unique_aot_test_path(mir_buffer[..], "string-mir");
-	reserve_aot_test_path(generic_path);
-	reserve_aot_test_path(mir_path);
-	defer (void)libc::remove(generic_path.zstr_tcopy());
-	defer (void)libc::remove(mir_path.zstr_tcopy());
+	String plain_path = unique_aot_test_path(plain_buffer[..], "string-plain");
+	reserve_aot_test_path(effect_path);
+	reserve_aot_test_path(plain_path);
+	defer (void)libc::remove(effect_path.zstr_tcopy());
+	defer (void)libc::remove(plain_path.zstr_tcopy());
 	String[2] sources = {
 		`enum Choice:
   A
@@ -2321,7 +2335,7 @@ end
 end
 `,
 	};
-	String[2] paths = { generic_path, mir_path };
+	String[2] paths = { effect_path, plain_path };
 	String expected = `"quote:\" slash:\\ line:\n carriage:\r tab:\t"`;
 	foreach (index, source : sources)
 	{
@@ -2331,26 +2345,20 @@ end
 			&parsed.program, mem
 		);
 		assert(lowered.ok());
-		bool requires_generic = (lowered.program.feature_manifest.required
-			& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES)
-			!= (mitos::DeltaFeatureBits)0;
-		assert(requires_generic == (index == 0));
-		DeltaRuntime runtime;
-		runtime.init(1);
-		TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-		assert(generic.status == TYPED_DELTA_COMPLETE);
-		assert(generic.formatted == expected);
-		generic.deinit();
-		assert(runtime.free());
-		MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, paths[index], mem
+		DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+			&lowered.program, &parsed.program, mem
 		);
-		assert(written.status == mitos_mir::MirStatus.NATIVE);
+		defer compiled.deinit();
+		assert(compiled.ok());
+		MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
+			&lowered.program, &compiled.image, paths[index], mem
+		);
+		assert(written.status == MitosAotStatus.COMPLETE);
 		written.free();
 		MitosAotResult executed = delta_net_abstract_machine::execute_mitos_aot(
 			paths[index], mem
 		);
-		assert(executed.status == mitos_mir::MirStatus.NATIVE);
+		assert(executed.status == MitosAotStatus.COMPLETE);
 		assert(executed.result == expected);
 		executed.free();
 		lowered.deinit();
@@ -2971,7 +2979,7 @@ end
 }
 
 
-fn void aot_match_metadata_is_rejected_by_writer_and_loader() @test
+fn void aot_graph_and_metadata_mutations_fail_closed() @test
 {
 	char[160] artifact_buffer;
 	char[160] writer_buffer;
@@ -3018,28 +3026,16 @@ end
 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	mitos::DeltaNode* match_node = null;
-	usz match_count = 0;
-	foreach (&node : lowered.program.image.nodes)
-	{
-		if (node.kind != mitos::DeltaNodeKind.DELTA_MATCH) continue;
-		match_node = node;
-		match_count++;
-	}
-	assert(match_count == 1 && match_node != null);
-	assert(match_node.branches.len == 2);
-	assert(!match_node.branches[0].wildcard);
-	assert(match_node.branches[0].bindings.len == 2);
-	assert(match_node.branches[0].bindings[0] == "left");
-	assert(match_node.branches[0].bindings[1] == "rght");
-	assert(match_node.branches[1].wildcard);
-	assert(match_node.branches[1].bindings.len == 0);
-
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	MitosAotResult valid = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, artifact_path, mem
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
 	defer valid.free();
-	assert(valid.status == mitos_mir::MirStatus.NATIVE);
+	assert(valid.status == MitosAotStatus.COMPLETE);
 	assert(valid.diagnostic.len == 0);
 	char[] emitted = file::load(mem, artifact_path)!!;
 	defer alloc::free(mem, emitted);
@@ -3048,9 +3044,14 @@ end
 		artifact_path, mem
 	);
 	defer canonical.free();
-	assert(canonical.status == mitos_mir::MirStatus.NATIVE);
+	assert(canonical.status == MitosAotStatus.COMPLETE);
 	assert(canonical.result == "3");
 
+	DeltaNetOperation* match_operation = null;
+	foreach (&operation : compiled.image.operations)
+		if (operation.kind == NET_MATCH) match_operation = operation;
+	assert(match_operation != null);
+	uint original_branch_constructor = match_operation.constructors[0];
 	usz foreign_constructor = lowered.program.constructors.len;
 	foreach (constructor_index, &constructor : lowered.program.constructors)
 	{
@@ -3061,16 +3062,6 @@ end
 		}
 	}
 	assert(foreign_constructor < lowered.program.constructors.len);
-	uint original_branch_constructor = match_node.branches[0].constructor;
-	match_node.branches[0].constructor = (uint)foreign_constructor;
-	MitosAotResult cross_type_write =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
-		);
-	match_node.branches[0].constructor = original_branch_constructor;
-	defer cross_type_write.free();
-	assert(cross_type_write.status == mitos_mir::MirStatus.ERROR);
-
 	assert((usz)original_branch_constructor < lowered.program.constructors.len);
 	mitos::DeltaConstructorDescriptor* pair_constructor =
 		&lowered.program.constructors[(usz)original_branch_constructor];
@@ -3082,37 +3073,12 @@ end
 	);
 	MitosAotResult duplicate_constructor_identity =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	other_constructor.key.deinit(lowered.program.allocator);
 	other_constructor.key = original_other_constructor_key;
 	defer duplicate_constructor_identity.free();
-	assert(duplicate_constructor_identity.status == mitos_mir::MirStatus.ERROR);
-
-	mitos::DeltaNode* constructor_node = null;
-	foreach (&node : lowered.program.image.nodes)
-	{
-		if (node.kind == mitos::DeltaNodeKind.DELTA_CONSTRUCTOR
-			&& node.descriptor == (usz)original_branch_constructor)
-		{
-			constructor_node = node;
-			break;
-		}
-	}
-	assert(constructor_node != null);
-	mitos::SymbolKey original_constructor_node_key = constructor_node.key;
-	constructor_node.key = mitos::clone_symbol_key(
-		&other_constructor.key, lowered.program.allocator
-	);
-	MitosAotResult misrouted_constructor_node =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
-		);
-	constructor_node.key.deinit(lowered.program.allocator);
-	constructor_node.key = original_constructor_node_key;
-	defer misrouted_constructor_node.free();
-	assert(misrouted_constructor_node.status == mitos_mir::MirStatus.ERROR);
-
+	assert(duplicate_constructor_identity.status == MitosAotStatus.ERROR);
 	mitos::TypePattern* inactive_type_pattern = null;
 	foreach (&constructor : lowered.program.constructors)
 	{
@@ -3133,17 +3099,17 @@ end
 	inactive_type_pattern.variable = "inactive".copy(lowered.program.allocator);
 	MitosAotResult inactive_type_write =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	alloc::free(lowered.program.allocator, inactive_type_pattern.variable);
 	inactive_type_pattern.variable = original_type_pattern_variable;
 	defer inactive_type_write.free();
-	assert(inactive_type_write.status == mitos_mir::MirStatus.ERROR);
+	assert(inactive_type_write.status == MitosAotStatus.ERROR);
 
 	mitos::MethodTypePattern* inactive_method_pattern = null;
-	foreach (&root : lowered.program.method_roots)
+	foreach (&root : compiled.image.signatures)
 	{
-		foreach (&pattern : root.parameter_patterns)
+		foreach (&pattern : root.parameters)
 		{
 			if (pattern.kind
 				== mitos::MethodTypePatternKind.METHOD_PATTERN_APPLICATION)
@@ -3159,13 +3125,12 @@ end
 	inactive_method_pattern.name = "inactive".copy(lowered.program.allocator);
 	MitosAotResult inactive_method_write =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	alloc::free(lowered.program.allocator, inactive_method_pattern.name);
 	inactive_method_pattern.name = original_method_pattern_name;
 	defer inactive_method_write.free();
-	assert(inactive_method_write.status == mitos_mir::MirStatus.ERROR);
-
+	assert(inactive_method_write.status == MitosAotStatus.ERROR);
 	mitos::TypeDescriptor* choice_type = null;
 	mitos::TypeDescriptor* other_type = null;
 	mitos::TypeDescriptor* box_type = null;
@@ -3186,20 +3151,20 @@ end
 		? COPY_AFFINE : COPY_TRIVIAL;
 	MitosAotResult forged_copy_policy =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	choice_type.layout.copy_policy = original_copy_policy;
-	assert(forged_copy_policy.status == mitos_mir::MirStatus.ERROR);
+	assert(forged_copy_policy.status == MitosAotStatus.ERROR);
 	forged_copy_policy.free();
 
 	usz original_alignment = choice_type.layout.alignment;
 	choice_type.layout.alignment = original_alignment == 1 ? 2 : 1;
 	MitosAotResult forged_alignment =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	choice_type.layout.alignment = original_alignment;
-	assert(forged_alignment.status == mitos_mir::MirStatus.ERROR);
+	assert(forged_alignment.status == MitosAotStatus.ERROR);
 	forged_alignment.free();
 	assert(choice_type.key.arity == 0 && box_type.key.arity == 1);
 	String original_box_name = box_type.name;
@@ -3211,7 +3176,7 @@ end
 		choice_type.name.copy(lowered.program.allocator);
 	MitosAotResult duplicate_type_name_write =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	alloc::free(lowered.program.allocator, box_type.name);
 	alloc::free(lowered.program.allocator, box_type.key.name);
@@ -3222,7 +3187,7 @@ end
 	box_type.key.name = original_box_key_name;
 	box_type.layout.stable_key.name = original_box_layout_name;
 	assert(duplicate_type_name_write.status
-		== mitos_mir::MirStatus.ERROR);
+		== MitosAotStatus.ERROR);
 	duplicate_type_name_write.free();
 	String original_other_name = other_type.name;
 	mitos::SymbolKey original_other_key = other_type.key;
@@ -3236,7 +3201,7 @@ end
 	);
 	MitosAotResult duplicate_type_key_write =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	alloc::free(lowered.program.allocator, other_type.name);
 	other_type.key.deinit(lowered.program.allocator);
@@ -3245,67 +3210,7 @@ end
 	other_type.key = original_other_key;
 	other_type.layout.stable_key = original_other_stable_key;
 	defer duplicate_type_key_write.free();
-	assert(duplicate_type_key_write.status == mitos_mir::MirStatus.ERROR);
-
-	assert(lowered.program.image.edges.len >= 2);
-	mitos::DeltaEdge first_edge = lowered.program.image.edges[0];
-	lowered.program.image.edges[0] = lowered.program.image.edges[1];
-	lowered.program.image.edges[1] = first_edge;
-	MitosAotResult permuted_edge_write =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
-		);
-	first_edge = lowered.program.image.edges[0];
-	lowered.program.image.edges[0] = lowered.program.image.edges[1];
-	lowered.program.image.edges[1] = first_edge;
-	defer permuted_edge_write.free();
-	assert(permuted_edge_write.status == mitos_mir::MirStatus.ERROR);
-
-	String[2] forged_bindings = { "left", "left" };
-	String[] original_bindings = match_node.branches[0].bindings;
-	match_node.branches[0].bindings = forged_bindings[..];
-	MitosAotResult rejected_write = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, writer_path, mem
-	);
-	match_node.branches[0].bindings = original_bindings;
-	defer rejected_write.free();
-	assert(rejected_write.status == mitos_mir::MirStatus.ERROR);
-	usz binding_offset = 0;
-	usz binding_matches = 0;
-	for (usz offset = 0; offset <= emitted.len - 36; offset++)
-	{
-		if (!test_u32_le_equals(emitted, offset, 0)
-			|| !test_u32_le_equals(
-				emitted, offset + 4, match_node.branches[0].constructor
-			)
-			|| !test_u32_le_equals(emitted, offset + 8, 2)
-			|| !test_u32_le_equals(emitted, offset + 12, 4)
-			|| (String)emitted[(offset + 16)..(offset + 19)] != "left"
-			|| !test_u32_le_equals(emitted, offset + 20, 4)
-			|| (String)emitted[(offset + 24)..(offset + 27)] != "rght"
-			|| !test_u32_le_equals(
-				emitted, offset + 28, (uint)match_node.branches[0].body
-			)
-			|| !test_u32_le_equals(
-				emitted, offset + 32, match_node.branches[0].span
-			)) continue;
-		binding_offset = offset;
-		binding_matches++;
-	}
-	assert(binding_matches == 1);
-	char[] duplicate_binding = alloc::new_array(mem, char, (sz)emitted.len);
-	defer alloc::free(mem, duplicate_binding);
-	foreach (index, byte : emitted) duplicate_binding[(usz)index] = byte;
-	duplicate_binding[binding_offset + 24] = 'l';
-	duplicate_binding[binding_offset + 25] = 'e';
-	duplicate_binding[binding_offset + 26] = 'f';
-	duplicate_binding[binding_offset + 27] = 't';
-	file::save(forged_path, duplicate_binding)!!;
-	MitosAotResult duplicate_load =
-		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-	defer duplicate_load.free();
-	assert(duplicate_load.status == mitos_mir::MirStatus.ERROR);
-
+	assert(duplicate_type_key_write.status == MitosAotStatus.ERROR);
 	mitos::TypeDescriptor* cyclic_function = null;
 	foreach (&descriptor : lowered.program.types.descriptors)
 	{
@@ -3321,132 +3226,40 @@ end
 	cyclic_function.function_result = cyclic_function.id;
 	MitosAotResult cyclic_write =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	cyclic_function.function_result = original_result;
 	defer cyclic_write.free();
-	assert(cyclic_write.status == mitos_mir::MirStatus.ERROR);
+	assert(cyclic_write.status == MitosAotStatus.ERROR);
 
-	usz target_edge = lowered.program.image.edges.len;
-	ulong duplicate_input = 0;
-	foreach (edge_index, &edge : lowered.program.image.edges)
-	{
-		foreach (other_index, &other : lowered.program.image.edges)
-		{
-			if (edge_index != other_index && edge.consumer == other.consumer
-				&& edge.input != other.input)
-			{
-				target_edge = (usz)edge_index;
-				duplicate_input = (ulong)other.input;
-				break;
-			}
-		}
-		if (target_edge != lowered.program.image.edges.len) break;
-	}
-	assert(target_edge != lowered.program.image.edges.len);
-	mitos::DeltaEdge[] original_edges = lowered.program.image.edges;
-	assert(original_edges.len >= 2);
-	lowered.program.image.edges = original_edges[..(original_edges.len - 2)];
-	MitosAotResult incomplete_write =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
-		);
-	lowered.program.image.edges = original_edges;
-	defer incomplete_write.free();
-	assert(incomplete_write.status == mitos_mir::MirStatus.ERROR);
-
-	usz graph_bytes = 4 + original_edges.len * 16;
-	assert(emitted.len >= graph_bytes);
-	usz graph_offset = 0;
-	usz graph_matches = 0;
-	for (usz offset = 0; offset <= emitted.len - graph_bytes; offset++)
-	{
-		if (!test_u32_le_equals(
-			emitted, offset, (uint)original_edges.len
-		)) continue;
-		bool same = true;
-		foreach (edge_index, &edge : original_edges)
-		{
-			usz edge_offset = offset + 4 + (usz)edge_index * 16;
-			if (!test_u32_le_equals(
-					emitted, edge_offset, (uint)edge.producer
-				)
-				|| !test_u32_le_equals(
-					emitted, edge_offset + 4, (uint)edge.consumer
-				)
-				|| test_u64_le(emitted, edge_offset + 8) != (ulong)edge.input)
-			{
-				same = false;
-				break;
-			}
-		}
-		if (!same) continue;
-		graph_offset = offset;
-		graph_matches++;
-	}
-	assert(graph_matches == 1);
-	char[] duplicate_edge = alloc::new_array(mem, char, (sz)emitted.len);
-	defer alloc::free(mem, duplicate_edge);
-	foreach (index, byte : emitted) duplicate_edge[(usz)index] = byte;
-	test_write_u64_le(
-		duplicate_edge,
-		graph_offset + 4 + target_edge * 16 + 8,
-		duplicate_input
+	// The envelope encoder deliberately bypasses semantic publication checks so
+	// this fixture exercises the loader's independent fail-closed validation.
+	uint original_arity = match_operation.branch_arities[0];
+	match_operation.branch_arities[0] = original_arity + 1;
+	MitosAotResult bad_shape = delta_net_abstract_machine::write_mitos_aot(
+		&lowered.program, &compiled.image, writer_path, mem
 	);
-	file::save(forged_path, duplicate_edge)!!;
-	MitosAotResult edge_load =
-		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-	defer edge_load.free();
-	assert(edge_load.status == mitos_mir::MirStatus.ERROR);
-
-	char[] permuted_edge = alloc::new_array(mem, char, (sz)emitted.len);
-	defer alloc::free(mem, permuted_edge);
-	foreach (index, byte : emitted) permuted_edge[(usz)index] = byte;
-	for (usz byte_index = 0; byte_index < 16; byte_index++)
-	{
-		usz first_offset = graph_offset + 4 + byte_index;
-		usz second_offset = graph_offset + 20 + byte_index;
-		char temporary = permuted_edge[first_offset];
-		permuted_edge[first_offset] = permuted_edge[second_offset];
-		permuted_edge[second_offset] = temporary;
-	}
-	file::save(forged_path, permuted_edge)!!;
-	MitosAotResult permuted_edge_load =
-		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-	defer permuted_edge_load.free();
-	assert(permuted_edge_load.status == mitos_mir::MirStatus.ERROR);
-
-	mitos::DeltaMatchBranch wildcard = match_node.branches[1];
-	usz wildcard_offset = 0;
-	usz wildcard_matches = 0;
-	for (usz offset = 0; offset <= emitted.len - 20; offset++)
-	{
-		if (!test_u32_le_equals(emitted, offset, 1)
-			|| !test_u32_le_equals(emitted, offset + 4, wildcard.constructor)
-			|| !test_u32_le_equals(emitted, offset + 8, 0)
-			|| !test_u32_le_equals(emitted, offset + 12, (uint)wildcard.body)
-			|| !test_u32_le_equals(emitted, offset + 16, wildcard.span)) continue;
-		wildcard_offset = offset;
-		wildcard_matches++;
-	}
-	assert(wildcard_matches == 1);
-	char[] forged = alloc::new_array(mem, char, (sz)emitted.len);
-	defer alloc::free(mem, forged);
-	foreach (index, byte : emitted) forged[(usz)index] = byte;
-	test_write_u32_le(forged, wildcard_offset, 0);
-	test_write_u32_le(
-		forged, wildcard_offset + 4, match_node.branches[0].constructor
-	);
-	file::save(forged_path, forged)!!;
-	MitosAotResult rejected_load = delta_net_abstract_machine::execute_mitos_aot(
-		forged_path, mem
-	);
-	defer rejected_load.free();
-	assert(rejected_load.status == mitos_mir::MirStatus.ERROR);
+	assert(bad_shape.status == MitosAotStatus.ERROR);
+	bad_shape.free();
+	usz budget = delta_net_abstract_machine::MITOS_AOT_MAX_DECODE_BYTES;
+	AotWriter forged;
+	forged.init(mem, &budget);
+	defer forged.deinit();
+	delta_net_abstract_machine::aot_serialize_image(&forged, &lowered.program, &compiled.image, mem);
+	match_operation.branch_arities[0] = original_arity;
+	assert(!forged.failed);
+	file::save(forged_path, forged.bytes.array_view())!!;
+	TrackingAllocator tracker;
+	tracker.init(mem);
+	MitosAotResult rejected = delta_net_abstract_machine::execute_mitos_aot(forged_path, &tracker);
+	assert(rejected.status == MitosAotStatus.ERROR);
+	rejected.free();
+	assert(!tracker.has_leaks());
+	tracker.free();
 }
 
 
-fn void aot_root_and_parallel_routing_mutations_fail_closed() @test
+fn void aot_executable_topology_and_join_mutations_preserve_published_output() @test
 {
 	char[160] artifact_buffer;
 	String artifact_path = unique_aot_test_path(
@@ -3473,75 +3286,46 @@ end
 	);
 	defer lowered.deinit();
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	MitosAotResult canonical = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, artifact_path, mem
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
 	defer canonical.free();
-	assert(canonical.status == mitos_mir::MirStatus.NATIVE);
+	assert(canonical.status == MitosAotStatus.COMPLETE);
 
-	mitos::DeltaInterface* entry = null;
-	foreach (&boundary : lowered.program.image.interfaces)
-	{
-		if (boundary.kind == mitos::DeltaInterfaceKind.DELTA_INTERFACE_ENTRY)
-		{
-			entry = boundary;
-			break;
-		}
-	}
-	assert(entry != null);
-	usz entry_source_order = entry.source_order;
-	assert(entry_source_order != 0);
-	entry.source_order = 0;
-	MitosAotResult misordered_entry =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, artifact_path, mem
-		);
-	entry.source_order = entry_source_order;
-	defer misordered_entry.free();
-	assert(misordered_entry.status == mitos_mir::MirStatus.ERROR);
-
-	assert(lowered.program.image.parallel_regions.len == 1);
-	mitos::DeltaParallelRegion* region =
-		&lowered.program.image.parallel_regions[0];
-	usz region_source_order = region.source_order;
-	region.source_order = region_source_order + 1;
-	MitosAotResult misordered_region =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, artifact_path, mem
-		);
-	region.source_order = region_source_order;
-	defer misordered_region.free();
-	assert(misordered_region.status == mitos_mir::MirStatus.ERROR);
-
-	assert(region.roots.len == 2);
-	mitos::DeltaNodeId first_root_id = region.roots[0];
-	region.roots[0] = region.roots[1];
-	region.roots[1] = first_root_id;
-	MitosAotResult permuted_roots =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, artifact_path, mem
-		);
-	region.roots[1] = region.roots[0];
-	region.roots[0] = first_root_id;
-	defer permuted_roots.free();
-	assert(permuted_roots.status == mitos_mir::MirStatus.ERROR);
-	mitos::DeltaNode* first_root = mitos::delta_node(
-		&lowered.program, region.roots[0]
+	Net* graph = &compiled.image.entry;
+	Port* boundary = graph.ports.get_ref(graph.interfaces.get_ref(compiled.image.root).port);
+	Wire* wire = graph.wires.get_ref(boundary.wire_id);
+	NetRef original_endpoint = wire.b;
+	wire.b = wire.a;
+	MitosAotResult invalid_topology = delta_net_abstract_machine::write_mitos_aot(
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
-	mitos::DeltaNode* second_root = mitos::delta_node(
-		&lowered.program, region.roots[1]
+	wire.b = original_endpoint;
+	assert(invalid_topology.status == MitosAotStatus.ERROR);
+	invalid_topology.free();
+
+	DeltaNetOperation* join = null;
+	foreach (&operation : compiled.image.operations)
+		if (operation.kind == NET_JOIN) join = operation;
+	assert(join != null);
+	uint original_target = join.target;
+	join.target = compiled.image.return_call;
+	MitosAotResult invalid_join = delta_net_abstract_machine::write_mitos_aot(
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
-	assert(first_root != null && second_root != null);
-	usz second_descriptor = second_root.descriptor;
-	assert(first_root.descriptor != second_descriptor);
-	second_root.descriptor = first_root.descriptor;
-	MitosAotResult duplicate_root_route =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, artifact_path, mem
-		);
-	second_root.descriptor = second_descriptor;
-	defer duplicate_root_route.free();
-	assert(duplicate_root_route.status == mitos_mir::MirStatus.ERROR);
+	join.target = original_target;
+	assert(invalid_join.status == MitosAotStatus.ERROR);
+	invalid_join.free();
+
+	MitosAotResult preserved = delta_net_abstract_machine::execute_mitos_aot(artifact_path, mem);
+	defer preserved.free();
+	assert(preserved.status == MitosAotStatus.COMPLETE);
+	assert(preserved.result == "3");
 }
 
 

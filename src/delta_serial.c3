@@ -14,6 +14,7 @@ enum DeltaReductionStatus
  DELTA_REDUCTION_METADATA_LIMIT,
  DELTA_REDUCTION_ALLOCATION_FAILED,
  DELTA_REDUCTION_RULE_ERROR,
+ DELTA_REDUCTION_CANCELLED,
 }
 
 enum DeltaLeafStatus
@@ -33,6 +34,12 @@ struct DeltaLeafResult
  usz wires;
  usz payload_bytes;
  String diagnostic;
+ // Borrowed until the next callback/commit. Every entry must be an already
+ // demanded, independently pure CHILD dependency owned by this practical node.
+ NetRef[] demand_ports;
+ // Coordinator-only structural preparation may be moved ahead of another
+ // pure dependency. It must not commit effects or discover semantic errors.
+ bool parallel_prepare;
 }
 
 // Probe (commit=false) must not mutate the graph. REWRITE declares peak new
@@ -47,6 +54,8 @@ struct DeltaLeafResult
 // only at that demanded port; root DONE terminates practical, not lambda mode.
 alias DeltaLeafRewrite = fn DeltaLeafResult(Net*, NetRef, bool, void*);
 
+alias DeltaLeafPreparation = fn bool(Net*, NetRef, void*);
+alias DeltaCancellationProbe = fn bool(void*);
 struct DeltaReductionConfig
 {
  ulong max_steps;
@@ -55,6 +64,14 @@ struct DeltaReductionConfig
  bool normalize_lambda;
  DeltaLeafRewrite leaf;
  void* leaf_context;
+ DeltaLeafPreparation prepare_leaf;
+ uint workers;
+ uint cpu_batch_size;
+ // Invoked only at coordinator quiescence. Cross-thread request publication
+ // belongs to the callback (for example an atomic flag); callbacks never run
+ // concurrently with graph rewrites.
+ DeltaCancellationProbe cancelled;
+ void* cancellation_context;
 }
 
 struct DeltaRuleCounters
@@ -86,6 +103,7 @@ struct DeltaReductionResult
  bool phase_two;
  bool canonical;
  char[] diagnostic_buffer;
+ DeltaCpuCounters cpu;
 }
 
 fn bool DeltaReductionResult.ok(&self) => self.status == DELTA_REDUCTION_DONE;
@@ -745,8 +763,8 @@ fn int delta_serial_practical_erase(Net* net, DeltaReductionConfig* config,
  return 0;
 }
 
-fn DeltaReductionResult delta_reduce_net(Net* net, NetRef root_interface,
- DeltaReductionConfig config, Allocator allocator = mem)
+fn DeltaReductionResult delta_reduce_net_internal(Net* net, NetRef root_interface,
+ DeltaReductionConfig config, Allocator allocator, DeltaCpuPool* cpu) @private
 {
  DeltaReductionResult result = { .allocator = allocator, .status = DELTA_REDUCTION_BLOCKED };
  if (!allocator || config.max_metadata_bytes < 512)
@@ -771,6 +789,11 @@ fn DeltaReductionResult delta_reduce_net(Net* net, NetRef root_interface,
  }
  while (true)
  {
+  if (config.cancelled && config.cancelled(config.cancellation_context))
+  {
+   delta_serial_error(&result, DELTA_REDUCTION_CANCELLED, "Delta reduction cancelled at graph quiescence");
+   return result;
+  }
   DeltaSerialWalk walk;
   if (!delta_serial_walk_init(net, &walk, &config, &result))
   {
@@ -794,6 +817,16 @@ fn DeltaReductionResult delta_reduce_net(Net* net, NetRef root_interface,
   {
    delta_serial_error(&result, DELTA_REDUCTION_RULE_ERROR, "Lambda normalization cannot own practical effect continuations");
    return result;
+  }
+  if (cpu)
+  {
+   int parallel = delta_cpu_frontier(cpu, net, root_interface, &walk, &config, &result);
+   if (parallel < 0) return result;
+   if (parallel > 0) continue;
+   walk.used = 0;
+   walk.cycle = false;
+   foreach (&seen : walk.ports_seen) *seen = 0;
+   foreach (&seen : walk.nodes_seen) *seen = 0;
   }
   if (!config.normalize_lambda && config.leaf)
   {
@@ -975,4 +1008,11 @@ fn DeltaReductionResult delta_reduce_net(Net* net, NetRef root_interface,
   result.status = DELTA_REDUCTION_DONE;
   return result;
  }
+}
+
+// Explicit serial reference: worker configuration never changes this entry.
+fn DeltaReductionResult delta_reduce_net(Net* net, NetRef root_interface,
+ DeltaReductionConfig config, Allocator allocator = mem)
+{
+ return delta_reduce_net_internal(net, root_interface, config, allocator, null);
 }

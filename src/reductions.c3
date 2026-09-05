@@ -1,7 +1,7 @@
 module delta_net_abstract_machine;
-// Local interactions are coordinator-serialized in this wave. Any slot pointer
-// retained across an arena push is therefore protected by global quiescence;
-// the later parallel scheduler must replace that guarantee with slot claims.
+// These general interactions execute on the coordinator at worker quiescence.
+// delta_cpu.c3 executes allocation-free annihilations on complete claimed
+// footprints; shared payload/effect/replicator metadata stays on this path.
 fn bool erase_redex(Net* net, NetRef node_a_id, NetRef node_b_id,
 NetRef wire_id, NetRef port_a_id, NetRef port_b_id)
 {
@@ -1506,8 +1506,8 @@ fn bool practical_interact(
  NetRef wire_id
 ) @private
 {
- // Queued work may carry a retired generation. Reject it before dereference;
- // local rewrites remain coordinator-serialized until footprint claims land.
+ // Queued work may carry a retired generation. Reject it before dereference.
+ // Practical interactions require the CPU scheduler's coordinator quiescence.
  if (!is_active(net, wire_id)) return false;
  Wire* wire = net.wires.get_ref(wire_id);
  NetRef port_a_id = wire.a;

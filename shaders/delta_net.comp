@@ -1,0 +1,20 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#include "mitos_vulkan_layout.h"
+layout(local_size_x=1,local_size_y=1,local_size_z=1) in;
+layout(set=0,binding=0,std430) coherent buffer NetWords { uint d[]; };
+layout(push_constant) uniform Limits { uint steps; } limits;
+#define CX
+#define CA
+#include "mitos_vulkan_rules.inc"
+void main() {
+ /* A single coordinator claims the complete graph footprint, including shared
+  * boundary ports. Dispatch separation supplies global quiescence. No subgroup
+  * assumptions, spin locks, or inter-workgroup barriers are involved. */
+ if(atomicCompSwap(d[H_CLAIM],0u,1u)!=0u) return;
+ memoryBarrierBuffer();
+ mv_batch(limits.steps);
+ memoryBarrierBuffer();
+ atomicExchange(d[H_CLAIM],0u);
+}
