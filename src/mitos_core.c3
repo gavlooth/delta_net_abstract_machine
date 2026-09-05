@@ -1097,16 +1097,16 @@ fn void validate_application(
 	{
 		String callee_name = application.callee.data.variable.name;
 		bool lexical_callee = validation_scope_contains(scope, callee_name);
-		if (!lexical_callee && callee_name == "superpose" && !application.arguments.len)
+		if (!lexical_callee && callee_name == "spread" && !application.arguments.len)
 		{
 			add_validation_error(
-				diagnostics, allocator, "superpose requires at least one branch", expression.span
+				diagnostics, allocator, "spread requires at least one branch", expression.span
 			);
 		}
-		if (!lexical_callee && callee_name == "collapse" && application.arguments.len != 1)
+		if (!lexical_callee && callee_name == "gather" && application.arguments.len != 1)
 		{
 			add_validation_error(
-				diagnostics, allocator, "collapse expects exactly one argument", expression.span
+				diagnostics, allocator, "gather expects exactly one argument", expression.span
 			);
 		}
 		ConstructorRef reference = constructors.find(callee_name);
@@ -1686,12 +1686,12 @@ fn MitosDiagnostic[] validate_program(Program* program, Allocator allocator = me
 		{
 			add_validation_error(&diagnostics, allocator, "duplicate method signature", function.span);
 		}
-		if (function.name == "superpose" || function.name == "collapse")
+		if (function.name == "spread" || function.name == "gather")
 		{
 			add_validation_error(
 				&diagnostics,
 				allocator,
-				"generic function name is reserved for a superposition intrinsic",
+				"generic function name is reserved for a spread intrinsic",
 				function.span
 			);
 		}

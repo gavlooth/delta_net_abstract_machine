@@ -216,7 +216,7 @@ fn DeltaPracticalReadbackResult readback_practical_root(
 	{
 		result.diagnostics = alloc::new_array(allocator, DeltaDiagnostic, 1);
 		result.diagnostics[0].init(
-			allocator, "root does not reify to a practical agent or observable superposition"
+			allocator, "root does not reify to a practical agent or observable spread"
 		);
 		return result;
 	}

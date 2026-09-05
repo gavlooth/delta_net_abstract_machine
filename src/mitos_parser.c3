@@ -2327,7 +2327,7 @@ fn bool mitos_builtin_type_name(String name) @private
 {
 	return name == "Any" || name == "Never" || name == "Type" || name == "I64"
 		|| name == "Bool" || name == "Unit" || name == "String" || name == "Array"
-		|| name == "Function" || name == "Superposition";
+		|| name == "Function" || name == "Spread";
 }
 
 fn SymbolKey* mitos_declared_nominal_key(Program* program, String name) @private

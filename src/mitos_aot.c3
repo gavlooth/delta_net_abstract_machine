@@ -452,11 +452,11 @@ fn mitos::TypeId[] aot_read_node_type_ids(
 )
 {
 	uint count = reader.u32();
-	if ((kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE
-			|| kind == mitos::DeltaNodeKind.DELTA_COLLAPSE)
+	if ((kind == mitos::DeltaNodeKind.DELTA_SPREAD
+			|| kind == mitos::DeltaNodeKind.DELTA_GATHER)
 		&& count != 1)
 	{
-		reader.fail("AOT v4 superposition node has invalid type arity");
+		reader.fail("AOT v4 spread node has invalid type arity");
 		return { };
 	}
 	if (!reader.count(count, mitos::MITOS_DEFAULT_MAX_TYPES, 4, mitos::TypeId::size)) return { };
@@ -1036,7 +1036,7 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 		node.key = aot_read_symbol_key(reader);
 		node.stable_id = reader.u32();
 		uint node_kind = reader.u32();
-		if (node_kind > (uint)mitos::DeltaNodeKind.DELTA_COLLAPSE)
+		if (node_kind > (uint)mitos::DeltaNodeKind.DELTA_GATHER)
 		{
 			reader.fail("AOT v4 node kind is invalid");
 			return;
@@ -1049,18 +1049,18 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 				? mitos::MITOS_MAX_STRING_LITERAL_BYTES : (usz)uint::max
 		);
 		node.descriptor = reader.usize(); node.name = reader.identifier(true);
-		bool superposition_node = node.kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE
-			|| node.kind == mitos::DeltaNodeKind.DELTA_COLLAPSE;
-		if (superposition_node && (!node.descriptor || node.descriptor > program.image.nodes.len))
+		bool spread_node = node.kind == mitos::DeltaNodeKind.DELTA_SPREAD
+			|| node.kind == mitos::DeltaNodeKind.DELTA_GATHER;
+		if (spread_node && (!node.descriptor || node.descriptor > program.image.nodes.len))
 		{
-			reader.fail("AOT v4 superposition node origin is invalid");
+			reader.fail("AOT v4 spread node origin is invalid");
 			return;
 		}
 		node.names = aot_read_identifiers(reader);
 		node.types = aot_read_node_type_ids(reader, node.kind);
 		node.runtime_type = (mitos::TypeId)reader.u32();
 		node.result_type = (mitos::TypeId)reader.u32();
-		if (superposition_node
+		if (spread_node
 			&& (reader.failed
 				|| node.types[0] != node.result_type
 				|| !aot_valid_type(program, node.result_type)
@@ -1068,30 +1068,30 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 				|| !aot_valid_unary_runtime_type(
 					program,
 					node.runtime_type,
-					node.kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE
-						? mitos::TYPE_ID_SUPERPOSITION : mitos::TYPE_ID_ARRAY,
+					node.kind == mitos::DeltaNodeKind.DELTA_SPREAD
+						? mitos::TYPE_ID_SPREAD : mitos::TYPE_ID_ARRAY,
 					node.result_type
 				)))
 		{
-			reader.fail("AOT v4 superposition node type metadata is invalid");
+			reader.fail("AOT v4 spread node type metadata is invalid");
 			return;
 		}
 		node.effect_row = aot_read_effect_row(reader);
 		uint input_count = reader.u32();
-		if (superposition_node
-			&& ((node.kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE && !input_count)
-				|| (node.kind == mitos::DeltaNodeKind.DELTA_COLLAPSE && input_count != 1)))
+		if (spread_node
+			&& ((node.kind == mitos::DeltaNodeKind.DELTA_SPREAD && !input_count)
+				|| (node.kind == mitos::DeltaNodeKind.DELTA_GATHER && input_count != 1)))
 		{
-			reader.fail("AOT v4 superposition node input arity is invalid");
+			reader.fail("AOT v4 spread node input arity is invalid");
 			return;
 		}
 		if (!reader.count(input_count, MITOS_AOT_MAX_EDGES, 4, mitos::DeltaNodeId::size)) return;
 		node.inputs = alloc::new_array(reader.allocator, mitos::DeltaNodeId, input_count);
 		foreach (&input : node.inputs) *input = (mitos::DeltaNodeId)reader.u32();
 		uint branch_count = reader.u32();
-		if (superposition_node && branch_count)
+		if (spread_node && branch_count)
 		{
-			reader.fail("AOT v4 superposition node cannot contain match branches");
+			reader.fail("AOT v4 spread node cannot contain match branches");
 			return;
 		}
 		if (!reader.count(branch_count, mitos::MITOS_MAX_MATCH_ARMS, 20, mitos::DeltaMatchBranch::size))
@@ -3487,7 +3487,7 @@ fn bool aot_builtin_layout_exact(
 				&& layout.stride == 1;
 		case mitos::TYPE_ID_STRING:
 		case mitos::TYPE_ID_ARRAY:
-		case mitos::TYPE_ID_SUPERPOSITION:
+		case mitos::TYPE_ID_SPREAD:
 			return layout.kind == mitos::LayoutKind.LAYOUT_SEQUENCE
 				&& layout.copy_policy == mitos::CopyPolicy.COPY_SHARED_IMMUTABLE
 				&& !layout.sized && !layout.size && layout.alignment == 1 && !layout.stride;
@@ -3538,7 +3538,7 @@ fn bool aot_valid_builtin_descriptor(
 		&& !descriptor.function_effects.has_tail;
 }
 
-fn bool aot_valid_superposition_bootstrap(mitos::DeltaProgram* program)
+fn bool aot_valid_spread_bootstrap(mitos::DeltaProgram* program)
 {
 	return (usz)program.types.descriptors.len() >= (usz)mitos::TYPE_ID_CELL
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_ANY, "Any", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_ABSTRACT, mitos::TYPE_ID_INVALID, 0)
@@ -3550,7 +3550,7 @@ fn bool aot_valid_superposition_bootstrap(mitos::DeltaProgram* program)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_STRING, "String", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 0)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_ARRAY, "Array", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_FUNCTION, "Function", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 0)
-		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_SUPERPOSITION, "Superposition", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1)
+		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_SPREAD, "Spread", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1)
 		&& aot_valid_builtin_descriptor(program, mitos::TYPE_ID_CELL, "Cell", mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_CONCRETE, mitos::TYPE_ID_ANY, 1);
 }
 
@@ -3576,7 +3576,7 @@ fn mitos::TypeId aot_node_metadata_type(
 {
 	if (!aot_valid_node(program, node_id)) return mitos::TYPE_ID_INVALID;
 	mitos::DeltaNode* node = &program.image.nodes[(usz)node_id - 1];
-	return node.kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE
+	return node.kind == mitos::DeltaNodeKind.DELTA_SPREAD
 		? node.result_type
 		: (node.runtime_type ? node.runtime_type : node.static_type);
 }
@@ -3737,7 +3737,7 @@ fn bool aot_constructor_node_type_is_exact(
 	return true;
 }
 
-fn bool aot_valid_superposition_node(
+fn bool aot_valid_spread_node(
 	mitos::DeltaProgram* program,
 	mitos::DeltaNode* node
 )
@@ -3750,27 +3750,27 @@ fn bool aot_valid_superposition_node(
 	{
 		return false;
 	}
-	if (node.kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE)
+	if (node.kind == mitos::DeltaNodeKind.DELTA_SPREAD)
 	{
 		if (!node.inputs.len
-			|| node.inputs.len > mitos_jit::JIT_MAX_SUPERPOSE_BRANCHES
+			|| node.inputs.len > mitos_jit::JIT_MAX_SPREAD_BRANCHES
 			|| !aot_valid_unary_runtime_type(
 				program,
 				node.runtime_type,
-				mitos::TYPE_ID_SUPERPOSITION,
+				mitos::TYPE_ID_SPREAD,
 				node.result_type
 			)) return false;
 		foreach (input_id : node.inputs)
 		{
 			mitos::DeltaNode* input = &program.image.nodes[(usz)input_id - 1];
-			mitos::TypeId input_type = input.kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE
+			mitos::TypeId input_type = input.kind == mitos::DeltaNodeKind.DELTA_SPREAD
 				? input.result_type
 				: input.runtime_type ? input.runtime_type : input.static_type;
 			if (node.result_type != mitos::TYPE_ID_ANY && input_type != node.result_type) return false;
 		}
 		return true;
 	}
-	if (node.kind != mitos::DeltaNodeKind.DELTA_COLLAPSE || node.inputs.len != 1
+	if (node.kind != mitos::DeltaNodeKind.DELTA_GATHER || node.inputs.len != 1
 		|| !aot_valid_unary_runtime_type(
 			program,
 			node.runtime_type,
@@ -3785,7 +3785,7 @@ fn bool aot_valid_superposition_node(
 	mitos::TypeDescriptor* input_descriptor = mitos::type_descriptor(
 		&program.types, input_type
 	);
-	if (!input_descriptor || input_descriptor.constructor != mitos::TYPE_ID_SUPERPOSITION
+	if (!input_descriptor || input_descriptor.constructor != mitos::TYPE_ID_SPREAD
 		|| input_descriptor.arguments.len != 1)
 	{
 		return node.result_type == mitos::TYPE_ID_ANY;
@@ -5039,7 +5039,7 @@ fn bool validate_aot_delta_program(mitos::DeltaProgram* program)
 		|| program.methods.max_methods > mitos::MITOS_MAX_METHODS
 		|| program.methods.method_count > mitos::MITOS_MAX_METHODS
 		|| !mitos::type_registry_layouts_are_valid(&program.types)
-		|| !aot_valid_superposition_bootstrap(program)) return false;
+		|| !aot_valid_spread_bootstrap(program)) return false;
 	foreach (index, &type : program.types.descriptors)
 	{
 		if ((usz)type.id != (usz)index + 1 || !type.name.len
@@ -5287,7 +5287,7 @@ fn bool validate_aot_delta_program(mitos::DeltaProgram* program)
 	}
 	foreach (index, &node : program.image.nodes)
 	{
-		if (node.stable_id != (uint)index + 1 || (uint)node.kind > (uint)mitos::DeltaNodeKind.DELTA_COLLAPSE
+		if (node.stable_id != (uint)index + 1 || (uint)node.kind > (uint)mitos::DeltaNodeKind.DELTA_GATHER
 			|| !aot_valid_type(program, node.static_type)
 			|| (node.runtime_type && !aot_valid_type(program, node.runtime_type))
 			|| (node.result_type && !aot_valid_type(program, node.result_type))
@@ -5524,9 +5524,9 @@ fn bool validate_aot_delta_program(mitos::DeltaProgram* program)
 								!= handler_node.types[0]))) return false;
 			case DELTA_ABORT:
 				if (!aot_valid_abort_node(program, node)) return false;
-			case DELTA_SUPERPOSE:
-			case DELTA_COLLAPSE:
-				if (!aot_valid_superposition_node(program, node)) return false;
+			case DELTA_SPREAD:
+			case DELTA_GATHER:
+				if (!aot_valid_spread_node(program, node)) return false;
 		}
 	}
 	if (!aot_graph_work_is_bounded(program, program.allocator)

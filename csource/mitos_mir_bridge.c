@@ -124,7 +124,7 @@ typedef enum ValueKind {
     VALUE_STRING = 4,
     VALUE_FUNCTION = 5,
     VALUE_FUTURE = 6,
-    VALUE_SUPERPOSITION = 7,
+    VALUE_SPREAD = 7,
     VALUE_ARRAY = 8
 } ValueKind;
 
@@ -1153,40 +1153,40 @@ missing:
 }
 
 
-static Value *new_superposition(Runtime *runtime, Alternative *alternatives,
+static Value *new_spread(Runtime *runtime, Alternative *alternatives,
                                 uint32_t count, uint32_t runtime_type) {
     Value *value;
     Alternative *owned;
     uint32_t index, element_type;
     if (count == 0 || count > MITOS_MAX_ALTERNATIVES) {
-        fail(runtime, "superposition alternative count is out of range");
+        fail(runtime, "spread alternative count is out of range");
         return NULL;
     }
     if (alternatives == NULL || alternatives[0].value == NULL
-        || alternatives[0].value->kind == VALUE_SUPERPOSITION) {
-        fail(runtime, "superposition alternatives must be flattened concrete values");
+        || alternatives[0].value->kind == VALUE_SPREAD) {
+        fail(runtime, "spread alternatives must be flattened concrete values");
         return NULL;
     }
     element_type = alternatives[0].value->type_id;
     for (index = 0; index < count; ++index) {
         uint32_t assignment;
         if (alternatives[index].value == NULL
-            || alternatives[index].value->kind == VALUE_SUPERPOSITION
+            || alternatives[index].value->kind == VALUE_SPREAD
             || alternatives[index].value->type_id != element_type
             || alternatives[index].assignment_count > MITOS_MAX_ASSIGNMENTS) {
-            fail(runtime, "superposition alternatives must have one concrete runtime TypeId");
+            fail(runtime, "spread alternatives must have one concrete runtime TypeId");
             return NULL;
         }
         for (assignment = 0; assignment < alternatives[index].assignment_count; ++assignment) {
             if (alternatives[index].assignments[assignment].origin == 0) {
-                fail(runtime, "superposition branch assignment has no stable origin");
+                fail(runtime, "spread branch assignment has no stable origin");
                 return NULL;
             }
             if (assignment != 0
                 && alternatives[index].assignments[assignment - 1u].origin
                     >= alternatives[index].assignments[assignment].origin) {
                 fail(runtime,
-                     "superposition branch assignments must have unique sorted origins");
+                     "spread branch assignments must have unique sorted origins");
                 return NULL;
             }
         }
@@ -1198,7 +1198,7 @@ static Value *new_superposition(Runtime *runtime, Alternative *alternatives,
     if (runtime_type == 0 || runtime_type > runtime->program->type_count
         || runtime->program->types[runtime_type - 1].constructor != 10u
         || runtime->program->types[runtime_type - 1].argument != element_type) {
-        fail(runtime, "superposition runtime TypeId does not match its element TypeId");
+        fail(runtime, "spread runtime TypeId does not match its element TypeId");
         return NULL;
     }
     for (index = 0; index < count; ++index) alternatives[index].reserved = index;
@@ -1206,7 +1206,7 @@ static Value *new_superposition(Runtime *runtime, Alternative *alternatives,
     owned = (Alternative *) runtime_allocate(runtime, (size_t) count * sizeof(*owned));
     if (value == NULL || owned == NULL) return NULL;
     memcpy(owned, alternatives, (size_t) count * sizeof(*owned));
-    value->kind = VALUE_SUPERPOSITION;
+    value->kind = VALUE_SPREAD;
     value->type_id = runtime_type;
     value->represented_type = element_type;
     value->arity = count;
@@ -1264,7 +1264,7 @@ static int merge_assignments(Runtime *runtime,
     OriginAssignment *merged;
     uint32_t left_index = 0, right_index = 0, count = 0;
     if (left_count > MITOS_MAX_ASSIGNMENTS || right_count > MITOS_MAX_ASSIGNMENTS) {
-        fail(runtime, "superposition assignment count exceeds the resource limit");
+        fail(runtime, "spread assignment count exceeds the resource limit");
         return -1;
     }
     while (left_index < left_count || right_index < right_count) {
@@ -1281,7 +1281,7 @@ static int merge_assignments(Runtime *runtime,
             ++right_index;
         }
         if (++count > MITOS_MAX_ASSIGNMENTS) {
-            fail(runtime, "superposition assignment count exceeds the resource limit");
+            fail(runtime, "spread assignment count exceeds the resource limit");
             return -1;
         }
     }
@@ -1317,7 +1317,7 @@ static int valid_value(Runtime *runtime, Value *value) {
     }
     if (value->kind != VALUE_INTEGER && value->kind != VALUE_CONSTRUCTOR
         && value->kind != VALUE_TYPE && value->kind != VALUE_STRING
-        && value->kind != VALUE_FUNCTION && value->kind != VALUE_SUPERPOSITION
+        && value->kind != VALUE_FUNCTION && value->kind != VALUE_SPREAD
         && value->kind != VALUE_ARRAY) {
         fail(runtime, "native operation received a corrupt boxed value");
         return 0;
@@ -1330,11 +1330,11 @@ static int valid_value(Runtime *runtime, Value *value) {
         fail(runtime, "native operation received an incompletely initialized constructor");
         return 0;
     }
-    if ((value->kind == VALUE_SUPERPOSITION || value->kind == VALUE_ARRAY)
+    if ((value->kind == VALUE_SPREAD || value->kind == VALUE_ARRAY)
         && (value->initialized != value->arity
             || value->arity > MITOS_MAX_ALTERNATIVES
             || (value->arity != 0
-                && (value->kind == VALUE_SUPERPOSITION
+                && (value->kind == VALUE_SPREAD
                     ? value->alternatives == NULL : value->fields == NULL)))) {
         fail(runtime, "native operation received a corrupt aggregate value");
         return 0;
@@ -1389,7 +1389,7 @@ static int compare_values(Runtime *runtime, Value *left, Value *right, uint32_t 
         *order = 0;
         return 1;
     }
-    if (left->kind == VALUE_SUPERPOSITION) {
+    if (left->kind == VALUE_SPREAD) {
         if (left->arity != right->arity) {
             *order = left->arity < right->arity ? -1 : 1;
             return 1;
@@ -1468,7 +1468,7 @@ static int alternative_buffer_push(Runtime *runtime, AlternativeBuffer *buffer,
         grown = (Alternative *) realloc(buffer->data,
                                        (size_t) capacity * sizeof(*grown));
         if (grown == NULL) {
-            fail(runtime, "out of memory while combining superposition alternatives");
+            fail(runtime, "out of memory while combining spread alternatives");
             return 0;
         }
         buffer->data = grown;
@@ -1484,7 +1484,7 @@ static int append_lift_result(Runtime *runtime, AlternativeBuffer *buffer,
                               uint32_t assignment_count) {
     uint32_t index;
     if (!valid_value(runtime, result)) return 0;
-    if (result->kind == VALUE_SUPERPOSITION) {
+    if (result->kind == VALUE_SPREAD) {
         for (index = 0; index < result->arity; ++index) {
             Alternative *nested = &result->alternatives[index];
             OriginAssignment *merged = NULL;
@@ -1538,7 +1538,7 @@ static int lift_walk(LiftState *state, uint32_t input,
     }
     value = state->inputs[input];
     if (!valid_value(state->runtime, value)) return 0;
-    if (value->kind != VALUE_SUPERPOSITION) {
+    if (value->kind != VALUE_SPREAD) {
         state->selected[input] = value;
         return lift_walk(state, input + 1, assignments, assignment_count);
     }
@@ -1559,7 +1559,7 @@ static int lift_walk(LiftState *state, uint32_t input,
 }
 
 static Value *lift_values(Runtime *runtime, Value **inputs, uint32_t input_count,
-                          uint32_t result_superposition_type,
+                          uint32_t result_spread_type,
                           LiftCallback callback, void *context) {
     LiftState state;
     Value **selected;
@@ -1571,7 +1571,7 @@ static Value *lift_values(Runtime *runtime, Value **inputs, uint32_t input_count
     }
     for (index = 0; index < input_count; ++index) {
         if (!valid_value(runtime, inputs[index])) return NULL;
-        if (inputs[index]->kind == VALUE_SUPERPOSITION) lifted = 1;
+        if (inputs[index]->kind == VALUE_SPREAD) lifted = 1;
     }
     if (!lifted) return callback(runtime, inputs, input_count, context);
     selected = input_count == 0 ? NULL : (Value **) runtime_allocate(
@@ -1594,15 +1594,15 @@ static Value *lift_values(Runtime *runtime, Value **inputs, uint32_t input_count
         return NULL;
     }
     {
-        Value *result = new_superposition(runtime, state.output.data,
+        Value *result = new_spread(runtime, state.output.data,
                                           state.output.count,
-                                          result_superposition_type);
+                                          result_spread_type);
         free(state.output.data);
         return result;
     }
 }
 
-static int64_t rt_superpose(int64_t raw_arguments, int64_t count,
+static int64_t rt_spread(int64_t raw_arguments, int64_t count,
                             int64_t origin_raw, int64_t runtime_type_raw) {
     Value **arguments = (Value **) (intptr_t) raw_arguments;
     AlternativeBuffer output = {0};
@@ -1612,7 +1612,7 @@ static int64_t rt_superpose(int64_t raw_arguments, int64_t count,
         || origin == 0 || runtime_type_raw <= 0
         || (uint64_t) runtime_type_raw > UINT32_MAX
         || arguments == NULL) {
-        fail(active_runtime, "superpose MIR metadata is invalid");
+        fail(active_runtime, "spread MIR metadata is invalid");
         return 0;
     }
     for (branch = 0; branch < (uint32_t) count; ++branch) {
@@ -1625,28 +1625,28 @@ static int64_t rt_superpose(int64_t raw_arguments, int64_t count,
     }
     if (output.count == 0) {
         free(output.data);
-        fail(active_runtime, "superpose has no compatible flattened alternatives");
+        fail(active_runtime, "spread has no compatible flattened alternatives");
         return 0;
     }
     {
-        Value *result = new_superposition(active_runtime, output.data, output.count,
+        Value *result = new_spread(active_runtime, output.data, output.count,
                                           (uint32_t) runtime_type_raw);
         free(output.data);
         return from_value(result);
     }
 }
 
-static int64_t rt_collapse(int64_t raw_value, int64_t runtime_type_raw,
+static int64_t rt_gather(int64_t raw_value, int64_t runtime_type_raw,
                            int64_t element_type_raw, int64_t unused) {
     Value *value = as_value(raw_value);
     Value **elements;
     uint32_t index;
     (void) unused;
     if (!valid_value(active_runtime, value)) return 0;
-    if (value->kind != VALUE_SUPERPOSITION || runtime_type_raw <= 0
+    if (value->kind != VALUE_SPREAD || runtime_type_raw <= 0
         || (uint64_t) runtime_type_raw > UINT32_MAX || element_type_raw <= 0
         || (uint64_t) element_type_raw > UINT32_MAX) {
-        fail(active_runtime, "collapse strictly requires a Superposition value");
+        fail(active_runtime, "gather strictly requires a Spread value");
         return 0;
     }
     if ((uint32_t) element_type_raw == 1u)
@@ -1862,7 +1862,7 @@ static int64_t rt_lift_constructor(int64_t tag_raw, int64_t runtime_type_raw,
     context.tag = (uint32_t) tag_raw;
     context.runtime_type = (uint32_t) runtime_type_raw;
     for (index = 0; index < (uint32_t) count_raw; ++index)
-        if (fields[index] != NULL && fields[index]->kind == VALUE_SUPERPOSITION) {
+        if (fields[index] != NULL && fields[index]->kind == VALUE_SPREAD) {
             lifted_type = unary_runtime_type(active_runtime, 10u, context.runtime_type);
             break;
         }
@@ -2242,7 +2242,7 @@ static Value *clone_parallel_value(
                 if (copy->fields[index] == NULL) return NULL;
             }
         }
-    } else if (value->kind == VALUE_SUPERPOSITION) {
+    } else if (value->kind == VALUE_SPREAD) {
         copy->alternatives = (Alternative *) runtime_allocate(
             snapshot, (size_t) value->arity * sizeof(*copy->alternatives));
         if (copy->alternatives == NULL) return NULL;
@@ -3236,7 +3236,7 @@ static int append_match_result(Runtime *runtime, AlternativeBuffer *output,
                                uint32_t assignment_count) {
     uint32_t closure_alt;
     if (!valid_value(runtime, closure)) return 0;
-    if (closure->kind == VALUE_SUPERPOSITION) {
+    if (closure->kind == VALUE_SPREAD) {
         for (closure_alt = 0; closure_alt < closure->arity; ++closure_alt) {
             Alternative *candidate = &closure->alternatives[closure_alt];
             OriginAssignment *merged = NULL;
@@ -3283,7 +3283,7 @@ static int64_t rt_lift_match(int64_t raw_scrutinee, int64_t raw_closures,
         return 0;
     }
     arm_start = (uint32_t) arm_start_raw;
-    lifted = scrutinee->kind == VALUE_SUPERPOSITION;
+    lifted = scrutinee->kind == VALUE_SPREAD;
     if (!lifted) {
         uint32_t selected;
         Value *closure;
@@ -3292,7 +3292,7 @@ static int64_t rt_lift_match(int64_t raw_scrutinee, int64_t raw_closures,
             return 0;
         closure = closures[selected];
         if (!valid_value(active_runtime, closure)) return 0;
-        if (closure->kind != VALUE_SUPERPOSITION)
+        if (closure->kind != VALUE_SPREAD)
             return from_value(apply_function_concrete(
                 active_runtime, closure, scrutinee->fields, scrutinee->arity));
         lifted = 1;
@@ -3321,7 +3321,7 @@ static int64_t rt_lift_match(int64_t raw_scrutinee, int64_t raw_closures,
         return 0;
     }
     {
-        Value *result = new_superposition(active_runtime, output.data,
+        Value *result = new_spread(active_runtime, output.data,
                                           output.count, result_type);
         free(output.data);
         return from_value(result);
@@ -3521,7 +3521,7 @@ static int64_t rt_external_effect_concrete(int64_t operation, int64_t raw_argume
             views[index].represented_type = value->represented_type;
         } else if (value->kind == VALUE_FUNCTION) {
             views[index].kind = MITOS_HOST_FUNCTION;
-        } else if (value->kind == VALUE_SUPERPOSITION
+        } else if (value->kind == VALUE_SPREAD
                    || value->kind == VALUE_ARRAY) {
             fail(active_runtime,
                  "external effect arguments cannot contain aggregate values under host ABI 2.0");
@@ -3733,7 +3733,7 @@ static const char *helper_names[MITOS_HELPER_COUNT] = {
     "mitos_rt_args_set", "mitos_rt_external_effect",
     "mitos_rt_parallel_call", "mitos_rt_parallel_join",
     "mitos_rt_make_function", "mitos_rt_apply_function",
-    "mitos_rt_superpose", "mitos_rt_collapse", "mitos_rt_lift_constructor",
+    "mitos_rt_spread", "mitos_rt_gather", "mitos_rt_lift_constructor",
     "mitos_rt_lift_call", "mitos_rt_lift_match", "mitos_rt_lift_make_function",
     "mitos_rt_set_source_order"
 };
@@ -3748,7 +3748,7 @@ static void *helper_addresses[MITOS_HELPER_COUNT] = {
     (void *) rt_args_set, (void *) rt_external_effect,
     (void *) rt_parallel_call, (void *) rt_parallel_join,
     (void *) rt_make_function, (void *) rt_apply_function,
-    (void *) rt_superpose, (void *) rt_collapse, (void *) rt_lift_constructor,
+    (void *) rt_spread, (void *) rt_gather, (void *) rt_lift_constructor,
     (void *) rt_lift_call, (void *) rt_lift_match, (void *) rt_lift_make_function,
     (void *) rt_set_source_order
 };
@@ -3904,7 +3904,7 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
             case MITOS_MIR_PARALLEL_CALL:
             case MITOS_MIR_MAKE_FUNCTION:
             case MITOS_MIR_APPLY_FUNCTION:
-            case MITOS_MIR_SUPERPOSE:
+            case MITOS_MIR_SPREAD:
             case MITOS_MIR_LIFT_CONSTRUCTOR:
             case MITOS_MIR_LIFT_CALL:
             case MITOS_MIR_LIFT_MATCH:
@@ -4402,28 +4402,28 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                 case MITOS_MIR_RETURN:
                     USE(instruction->a);
                     break;
-                case MITOS_MIR_SUPERPOSE:
+                case MITOS_MIR_SPREAD:
                     REG(instruction->destination);
                     VALIDATE(instruction->b != 0 && instruction->b <= program->type_count
                                  && instruction->immediate > 0
                                  && instruction->operand_count != 0
                                  && instruction->operand_count <= MITOS_MAX_ARITY,
-                             "function %u superpose metadata is invalid", function_index);
+                             "function %u spread metadata is invalid", function_index);
                     VALIDATE(range_within(instruction->operand_start, instruction->operand_count,
                                           program->operand_count),
-                             "function %u superpose operand range is invalid", function_index);
+                             "function %u spread operand range is invalid", function_index);
                     for (operand_index = 0; operand_index < instruction->operand_count;
                          ++operand_index)
                         USE(program->operands[instruction->operand_start + operand_index]);
                     defined_registers[instruction->destination] = 1;
                     break;
-                case MITOS_MIR_COLLAPSE:
+                case MITOS_MIR_GATHER:
                     USE(instruction->a);
                     REG(instruction->destination);
                     VALIDATE(instruction->b != 0 && instruction->b <= program->type_count
                                  && instruction->immediate > 0
                                  && (uint64_t) instruction->immediate <= program->type_count,
-                             "function %u collapse metadata is invalid", function_index);
+                             "function %u gather metadata is invalid", function_index);
                     defined_registers[instruction->destination] = 1;
                     break;
                 case MITOS_MIR_LIFT_CONSTRUCTOR:
@@ -4618,7 +4618,7 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                     case MITOS_MIR_TYPE_OF:
                     case MITOS_MIR_TYPE_ASSERT:
                     case MITOS_MIR_PARALLEL_JOIN:
-                    case MITOS_MIR_COLLAPSE:
+                    case MITOS_MIR_GATHER:
                         FLOW_USE(instruction->a);
                         FLOW_DEFINE(instruction->destination);
                         break;
@@ -4646,7 +4646,7 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                     case MITOS_MIR_EXTERNAL_EFFECT:
                     case MITOS_MIR_PARALLEL_CALL:
                     case MITOS_MIR_MAKE_FUNCTION:
-                    case MITOS_MIR_SUPERPOSE:
+                    case MITOS_MIR_SPREAD:
                     case MITOS_MIR_LIFT_CONSTRUCTOR:
                     case MITOS_MIR_LIFT_CALL:
                     case MITOS_MIR_LIFT_MAKE_FUNCTION:
@@ -5136,7 +5136,7 @@ binary_helper:
                     }
                     break;
                 }
-                case MITOS_MIR_SUPERPOSE:
+                case MITOS_MIR_SPREAD:
                 case MITOS_MIR_LIFT_CONSTRUCTOR:
                 case MITOS_MIR_LIFT_CALL:
                 case MITOS_MIR_LIFT_MATCH: {
@@ -5161,7 +5161,7 @@ binary_helper:
                         MIR_append_insn(build->context, function, emitted);
                         emitted = NULL;
                     }
-                    if (instruction->opcode == MITOS_MIR_SUPERPOSE) {
+                    if (instruction->opcode == MITOS_MIR_SPREAD) {
                         emitted = helper_call(
                             build, function, registers[instruction->destination], 26,
                             MIR_new_reg_op(build->context,
@@ -5202,7 +5202,7 @@ binary_helper:
                     }
                     break;
                 }
-                case MITOS_MIR_COLLAPSE:
+                case MITOS_MIR_GATHER:
                     emitted = helper_call(
                         build, function, registers[instruction->destination], 27,
                         MIR_new_reg_op(build->context, registers[instruction->a]),
@@ -5402,8 +5402,8 @@ static int format_value(TextBuilder *builder, Value *value, uint32_t depth) {
     }
     if (value->kind == VALUE_FUNCTION)
         return builder_append(builder, "<lambda>", 8);
-    if (value->kind == VALUE_SUPERPOSITION) {
-        if (!builder_append(builder, "superpose(", 10)) return 0;
+    if (value->kind == VALUE_SPREAD) {
+        if (!builder_append(builder, "spread(", sizeof("spread(") - 1)) return 0;
         for (index = 0; index < value->arity; ++index) {
             if (index != 0 && !builder_append(builder, ", ", 2)) return 0;
             if (!format_value(builder, value->alternatives[index].value,

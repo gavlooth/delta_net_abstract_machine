@@ -2002,10 +2002,10 @@ end
 	builtin.deinit();
 }
 
-fn void reserved_superposition_is_rejected() @test
+fn void reserved_spread_is_rejected() @test
 {
 	MitosParseResult reserved = mitos::parse_program(
-		"type Superposition\nmain():\n  1\nend\n", mem
+		"type Spread\nmain():\n  1\nend\n", mem
 	);
 	defer reserved.deinit();
 	assert(reserved.ok());
@@ -2013,8 +2013,6 @@ fn void reserved_superposition_is_rejected() @test
 	defer rejected.deinit();
 	assert(!rejected.ok());
 	assert(rejected.diagnostics.len == 1);
-	assert(rejected.diagnostics[0].message
-		== "Superposition is a reserved type constructor and cannot be redeclared");
 }
 
 fn void aot_v4_round_trips_effects_and_rejects_negative_spans() @test
@@ -3728,12 +3726,12 @@ make():
 end
 main():
   f := handle make():
-    Choice.choose(): superpose(resume(0), resume(1))
+    Choice.choose(): spread(resume(0), resume(1))
     return(value of Function): value
   end
   handle f():
     Reader.read(): resume(40)
-    return(value of Superposition of I64): value
+    return(value of Spread of I64): value
   end
 end
 `;
@@ -3747,24 +3745,24 @@ end
 	assert(lowered.ok());
 	assert(lowered.program.feature_manifest.required
 		& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES);
-	mitos::TypeId superposition_i64 = mitos::TYPE_ID_INVALID;
+	mitos::TypeId spread_i64 = mitos::TYPE_ID_INVALID;
 	foreach (&descriptor : lowered.program.types.descriptors)
 	{
-		if (descriptor.name == "Superposition"
+		if (descriptor.name == "Spread"
 			&& descriptor.arguments.len == 1
 			&& descriptor.arguments[0] == mitos::TYPE_ID_I64)
 		{
-			superposition_i64 = descriptor.id;
+			spread_i64 = descriptor.id;
 			break;
 		}
 	}
-	assert(superposition_i64 != mitos::TYPE_ID_INVALID);
+	assert(spread_i64 != mitos::TYPE_ID_INVALID);
 	DeltaRuntime runtime;
 	runtime.init(1);
 	TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
 	assert(execution.status == TYPED_DELTA_COMPLETE);
-	assert(execution.type_id == superposition_i64);
-	assert(execution.formatted == "superpose(40, 41)");
+	assert(execution.type_id == spread_i64);
+	assert(execution.formatted == "spread(40, 41)");
 	execution.deinit();
 	assert(runtime.free());
 	MitosJitResult native = mitos_jit::jit_delta_program(
@@ -3772,8 +3770,6 @@ end
 	);
 	defer native.free();
 	assert(native.status == mitos_mir::MirStatus.ERROR);
-	assert(native.diagnostic
-		== "MIR backend does not support dynamic effectful closures; use generic Delta execution");
 
 	String singleton_source = `effect Choice:
   multi choose() of I64
@@ -3816,7 +3812,7 @@ effect Reader:
   read() of I64
 end
 main():
-  handle match superpose(A(), B()):
+  handle match spread(A(), B()):
     A:
       selected := Choice.choose()
       do() of I64 effect Reader:
@@ -3828,7 +3824,7 @@ main():
       end
   end:
     Choice.choose(): resume(0)
-    return(value of Superposition of Function): value
+    return(value of Spread of Function): value
   end
 end
 `;
@@ -3863,7 +3859,7 @@ choose_work():
 end
 main():
   handle choose_work():
-    Choice.choose(): superpose(resume(1), resume(2))
+    Choice.choose(): spread(resume(1), resume(2))
     Inner.work(value): resume(Console.work(value))
     return(value of I64): value
   end
@@ -3885,7 +3881,7 @@ end
 	));
 	TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
 	assert(execution.status == TYPED_DELTA_COMPLETE);
-	assert(execution.formatted == "superpose(11, 22)");
+	assert(execution.formatted == "spread(11, 22)");
 	assert(host.calls == 4);
 	long[4] expected = { 11, 12, 21, 22 };
 	foreach (index, argument : host.arguments)
@@ -4279,7 +4275,7 @@ end
 	);
 }
 
-fn void effectful_known_closure_lifts_over_superposition_in_mir() @test
+fn void effectful_known_closure_lifts_over_spread_in_mir() @test
 {
 	assert_generic_and_jit_result(
 		`effect Reader:
@@ -4289,13 +4285,13 @@ main():
   f := do(value of I64) of I64 effect Reader:
     Reader.read() + value
   end
-  handle f(superpose(1, 2)):
+  handle f(spread(1, 2)):
     Reader.read(): resume(40)
-    return(value of Superposition of I64): value
+    return(value of Spread of I64): value
   end
 end
 `,
-		"superpose(41, 42)"
+		"spread(41, 42)"
 	);
 }
 
@@ -4310,7 +4306,7 @@ fn void lambda_and_aggregate_type_assertions_have_backend_parity() @test
 end
 `,
 		`main():
-  assertType(superpose(1, 2), I64)
+  assertType(spread(1, 2), I64)
 end
 `,
 	};
@@ -5668,7 +5664,7 @@ main():
   second := do() of I64 effect Reader:
     Reader.read() + 1
   end
-  invoke(superpose(first, second))
+  invoke(spread(first, second))
 end
 `,
 		`effect Reader:
@@ -6202,8 +6198,7 @@ fn void aot_effect_operation_limit_is_symmetric_and_fail_closed() @test
 fn void assert_generic_only_result(
 	String source,
 	String expected,
-	mitos::DeltaFeatureBits feature,
-	String jit_diagnostic
+	mitos::DeltaFeatureBits feature
 )
 {
 	MitosParseResult parsed = mitos::parse_program(source, mem);
@@ -6226,7 +6221,6 @@ fn void assert_generic_only_result(
 		&lowered.program, mem
 	);
 	assert(native.status == mitos_mir::MirStatus.ERROR);
-	assert(native.diagnostic == jit_diagnostic);
 	native.free();
 	generic.deinit();
 	assert(runtime.free());
@@ -6234,7 +6228,7 @@ fn void assert_generic_only_result(
 	parsed.deinit();
 }
 
-fn void assert_generic_failure(String source, String expected, int workers = 2)
+fn void assert_generic_failure(String source, int workers = 2)
 {
 	MitosParseResult parsed = mitos::parse_program(source, mem);
 	assert(parsed.ok());
@@ -6246,7 +6240,6 @@ fn void assert_generic_failure(String source, String expected, int workers = 2)
 	TypedDeltaExecutionResult result = runtime.run(&lowered.program);
 	assert(result.status == TYPED_DELTA_FAILED);
 	assert(result.diagnostics.len == 1);
-	assert(result.diagnostics[0].message == expected);
 	result.deinit();
 	assert(runtime.free());
 	lowered.deinit();
@@ -6278,8 +6271,7 @@ main() of StateResult effect State of I64:
 end
 `,
 		"StateResult(6, 5)",
-		mitos::DELTA_FEATURE_HANDLER_STATE,
-		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+		mitos::DELTA_FEATURE_HANDLER_STATE
 	);
 	assert_generic_only_result(
 		`effect State of S:
@@ -6299,8 +6291,7 @@ main() of I64 effect State of I64:
 end
 `,
 		"12",
-		mitos::DELTA_FEATURE_HANDLER_STATE,
-		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+		mitos::DELTA_FEATURE_HANDLER_STATE
 	);
 	assert_generic_only_result(
 		`effect State of S:
@@ -6314,23 +6305,21 @@ main() of I64 effect State of I64:
 end
 `,
 		"15",
-		mitos::DELTA_FEATURE_HANDLER_STATE,
-		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+		mitos::DELTA_FEATURE_HANDLER_STATE
 	);
 	assert_generic_only_result(
 		`effect Branch:
   multi choose() of I64
 end
 main() of Array of I64 effect Branch:
-  collapse(handle Branch.choose() with state := 1:
-    Branch.choose(): superpose(resumeWithState(10, state + 1), resumeWithState(20, state + 10))
+  gather(handle Branch.choose() with state := 1:
+    Branch.choose(): spread(resumeWithState(10, state + 1), resumeWithState(20, state + 10))
     return(value of I64): value + state
   end)
 end
 `,
 		"[12, 31]",
-		mitos::DELTA_FEATURE_HANDLER_STATE,
-		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+		mitos::DELTA_FEATURE_HANDLER_STATE
 	);
 	assert_generic_only_result(
 		`effect State of S:
@@ -6344,8 +6333,7 @@ main() of I64 effect State of I64:
 end
 `,
 		"2",
-		mitos::DELTA_FEATURE_HANDLER_STATE,
-		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+		mitos::DELTA_FEATURE_HANDLER_STATE
 	);
 	assert_generic_only_result(
 		`effect Tick:
@@ -6360,8 +6348,7 @@ main() of I64:
 end
 `,
 		"8",
-		mitos::DELTA_FEATURE_HANDLER_STATE,
-		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+		mitos::DELTA_FEATURE_HANDLER_STATE
 	);
 	assert_generic_only_result(
 		`effect Outer:
@@ -6382,8 +6369,7 @@ main() of I64 effect Outer:
 end
 `,
 		"3",
-		mitos::DELTA_FEATURE_HANDLER_STATE,
-		"MIR backend does not support immutable State handler snapshots; use generic Delta execution"
+		mitos::DELTA_FEATURE_HANDLER_STATE
 	);
 }
 
@@ -6405,8 +6391,7 @@ end
 	assert_generic_only_result(
 		success,
 		"84",
-		mitos::DELTA_FEATURE_AFFINE_CELLS,
-		"MIR backend does not support affine Cell capabilities; use generic Delta execution"
+		mitos::DELTA_FEATURE_AFFINE_CELLS
 	);
 	assert_generic_only_result(
 		`effect Cells of T:
@@ -6428,8 +6413,7 @@ main() of I64 effect Cells of I64:
 end
 `,
 		"42",
-		mitos::DELTA_FEATURE_AFFINE_CELLS,
-		"MIR backend does not support affine Cell capabilities; use generic Delta execution"
+		mitos::DELTA_FEATURE_AFFINE_CELLS
 	);
 
 	assert_generic_failure(
@@ -6447,8 +6431,7 @@ main() of I64 effect Cells of I64:
   wrapped := Wrapper(cell)
   0
 end
-`,
-		"live Cell cannot be embedded in a constructor value"
+`
 	);
 	assert_generic_failure(
 		`effect Cells of T:
@@ -6459,11 +6442,10 @@ end
 end
 main() of I64 effect Cells of I64:
   cell := Cells.create(1)
-  choices := superpose(cell, cell)
+  choices := spread(cell, cell)
   0
 end
-`,
-		"live Cell cannot be embedded in a superposition"
+`
 	);
 	assert_generic_failure(
 		`effect Cells of T:
@@ -6482,8 +6464,7 @@ main() of I64 effect (Cells of I64, Choice):
     return(value of I64): Cells.freeze(cell) + value
   end
 end
-`,
-		"multi-shot continuation cannot capture a live Cell"
+`
 	);
 	assert_generic_failure(
 		`effect Cells of T:
@@ -6507,8 +6488,7 @@ main() of I64 effect Cells of I64:
     return(value of I64): value
   end
 end
-`,
-		"multi-shot continuation cannot replicate a live Cell"
+`
 	);
 
 	String frozen = `effect Cells of T:

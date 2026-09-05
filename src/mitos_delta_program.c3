@@ -16,7 +16,7 @@ const DeltaFeatureBits DELTA_FEATURE_TYPED = (DeltaFeatureBits)1 << 0;
 const DeltaFeatureBits DELTA_FEATURE_EFFECTS = (DeltaFeatureBits)1 << 1;
 const DeltaFeatureBits DELTA_FEATURE_PARALLEL = (DeltaFeatureBits)1 << 2;
 const DeltaFeatureBits DELTA_FEATURE_HOST = (DeltaFeatureBits)1 << 3;
-const DeltaFeatureBits DELTA_FEATURE_SUPERPOSITION = (DeltaFeatureBits)1 << 4;
+const DeltaFeatureBits DELTA_FEATURE_SPREAD = (DeltaFeatureBits)1 << 4;
 const DeltaFeatureBits DELTA_FEATURE_IDENTITY_KEYS = (DeltaFeatureBits)1 << 5;
 const DeltaFeatureBits DELTA_FEATURE_EFFECT_ROWS = (DeltaFeatureBits)1 << 6;
 const DeltaFeatureBits DELTA_FEATURE_LAYOUTS = (DeltaFeatureBits)1 << 7;
@@ -30,7 +30,7 @@ const DeltaFeatureBits DELTA_FEATURE_ALL_KNOWN =
 	| DELTA_FEATURE_EFFECTS
 	| DELTA_FEATURE_PARALLEL
 	| DELTA_FEATURE_HOST
-	| DELTA_FEATURE_SUPERPOSITION
+	| DELTA_FEATURE_SPREAD
 	| DELTA_FEATURE_IDENTITY_KEYS
 	| DELTA_FEATURE_EFFECT_ROWS
 	| DELTA_FEATURE_LAYOUTS
@@ -169,8 +169,8 @@ enum DeltaNodeKind : char
 	DELTA_RESUME,
 	DELTA_ABORT,
 	DELTA_STRING,
-	DELTA_SUPERPOSE,
-	DELTA_COLLAPSE,
+	DELTA_SPREAD,
+	DELTA_GATHER,
 }
 
 enum DeltaPrimitiveOp : char
@@ -618,7 +618,7 @@ fn bool delta_provenance_type_is_function(
 	if (!descriptor) return false;
 	if (descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE) return true;
 	return descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
-		&& descriptor.constructor == TYPE_ID_SUPERPOSITION
+		&& descriptor.constructor == TYPE_ID_SPREAD
 		&& descriptor.arguments.len == 1
 		&& delta_provenance_type_is_function(
 			program, descriptor.arguments[0], depth + 1
@@ -633,7 +633,7 @@ fn TypeId delta_provenance_node_type(DeltaProgram* program, DeltaNode* node)
 		case DELTA_LAMBDA:
 		case DELTA_CONSTRUCTOR:
 			return node.runtime_type ? node.runtime_type : node.static_type;
-		case DELTA_SUPERPOSE:
+		case DELTA_SPREAD:
 			return node.result_type;
 		case DELTA_APPLY:
 		case DELTA_EFFECT:
@@ -678,7 +678,7 @@ fn DeltaValueProvenance delta_unknown_provenance_for_type(
 		return result;
 	}
 	if (descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
-		&& descriptor.constructor == TYPE_ID_SUPERPOSITION
+		&& descriptor.constructor == TYPE_ID_SPREAD
 		&& descriptor.arguments.len == 1)
 	{
 		return delta_unknown_provenance_for_type(
@@ -2021,7 +2021,7 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 				node.kind == DELTA_TYPE_ASSERT
 					? node.static_type : expected_type
 			);
-		case DELTA_SUPERPOSE:
+		case DELTA_SPREAD:
 			foreach (input : node.inputs)
 			{
 				DeltaValueProvenance alternative =
@@ -2161,7 +2161,7 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 			);
 		case DELTA_TYPE_OF:
 		case DELTA_PRIMITIVE:
-		case DELTA_COLLAPSE:
+		case DELTA_GATHER:
 			foreach (input : node.inputs)
 			{
 				DeltaValueProvenance input_value =
@@ -2437,9 +2437,9 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 			case DELTA_PARALLEL_ROOT:
 			case DELTA_PARALLEL_JOIN:
 				required |= DELTA_FEATURE_PARALLEL;
-			case DELTA_SUPERPOSE:
-			case DELTA_COLLAPSE:
-				required |= DELTA_FEATURE_SUPERPOSITION;
+			case DELTA_SPREAD:
+			case DELTA_GATHER:
+				required |= DELTA_FEATURE_SPREAD;
 			case DELTA_HANDLER:
 				if (node.name.len || node.types.len)
 				{

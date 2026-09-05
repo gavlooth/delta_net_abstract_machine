@@ -6,7 +6,7 @@ There is no legacy Core execution path. Surface syntax is parsed only to establi
 
 ## Types
 
-Built-in nominal types are `Any`, `Never`, `Type`, `I64`, `Bool`, `Unit`, `String`, `Function`, `Array`, `Superposition`, and `Cell`. Type application uses `of`, never brackets, `::`, unions, or nullable suffixes:
+Built-in nominal types are `Any`, `Never`, `Type`, `I64`, `Bool`, `Unit`, `String`, `Function`, `Array`, `Spread`, and `Cell`. Type application uses `of`, never brackets, `::`, unions, or nullable suffixes:
 
 ```mitos
 abstract Number
@@ -24,7 +24,7 @@ end
 ```
 
 `abstract Name` declares an abstract nominal type. `type Name` declares a concrete type; it may open a field block. `is Parent` declares the nominal parent. A generic declaration uses `of T` or `of (T, U)`, and an applied type is written `Option of I64`.
-The built-in `Superposition` type constructor has reserved `TypeId` 10. Its public applied form is `Superposition of T`, produced by `superpose`; source declarations cannot redefine the built-in.
+The built-in `Spread` type constructor has reserved `TypeId` 10. Its public applied form is `Spread of T`, produced by `spread`; source declarations cannot redefine the built-in.
 The built-in `Cell` type constructor has reserved `TypeId` 11. `Cell of T` is the value type and is opaque: source cannot redeclare or construct it directly. `Cells of T` is its privileged effect adapter, and only that adapter can create a live value.
 
 A value annotation is also introduced by `of`:
@@ -126,26 +126,28 @@ twice := do(f, value):
 end
 ```
 
-The Delta runtime supports closure values. MIR specializes concrete named calls and retains runtime `TypeId` dispatch whenever closure provenance is statically recoverable, including immutable bindings, returned wrappers, constructor fields, and match bindings. A branch-selected or superposed set of distinct effectful closures requires the `DYNAMIC_EFFECT_CLOSURES` capability: `run` and `aot-run` execute it through generic Delta, while `jit` rejects it before MIR emission. This closure capability is independent of the separately unsupported `SUSPENSION` capability described below; dynamic closures are not the only reason a program can be ineligible for MIR. Both routes are explicit required-feature negotiation, not fallback after native failure.
+The Delta runtime supports closure values. MIR specializes concrete named calls and retains runtime `TypeId` dispatch whenever closure provenance is statically recoverable, including immutable bindings, returned wrappers, constructor fields, and match bindings. Distinct effectful closures selected by a branch or carried in a spread require the `DYNAMIC_EFFECT_CLOSURES` capability: `run` and `aot-run` execute them through generic Delta, while `jit` rejects them before MIR emission. This closure capability is independent of the separately unsupported `SUSPENSION` capability described below; dynamic closures are not the only reason a program can be ineligible for MIR. Both routes are explicit required-feature negotiation, not fallback after native failure.
 
-## Deterministic superposition
+## Deterministic spreads
 
-`superpose(first, rest...)` eagerly evaluates one or more branch expressions in source order and produces `Superposition of T`. An empty call is invalid. After recursively flattening nested superpositions, every alternative must have the same concrete runtime `TypeId`; abstract compatibility or a shared nominal parent is not enough. Flattening preserves the assignments already attached to nested alternatives.
+A spread carries alternatives through shared computation. References to the same spread stay aligned; independent spreads combine. Gathering preserves the ordered individual results rather than selecting or reducing them.
 
-`collapse(value)` is strict: `value` must be a superposition, and any ordinary value is a positioned error rather than an implicit singleton. It returns an `Array of T` containing every alternative in deterministic order. An uncollapsed value formats canonically as `superpose(a, b)`; a collapsed array uses bracket-and-comma formatting such as `[a, b]`. Singleton forms retain their wrappers: `superpose(a)` and `[a]`.
+`spread(first, rest...)` eagerly evaluates one or more branch expressions in source order and produces `Spread of T`. An empty call is invalid. After recursively flattening nested spreads, every alternative must have the same concrete runtime `TypeId`; abstract compatibility or a shared nominal parent is not enough. Flattening preserves the assignments already attached to nested alternatives.
 
-Each lowered source node retains a stable origin in `DeltaNode.descriptor`. Reusing a value from the same `superpose` origin reuses its branch index, so occurrences correlate rather than multiply:
+`gather(value)` is strict: `value` must be a spread, and any ordinary value is a positioned error rather than an implicit singleton. It returns an `Array of T` containing every alternative in deterministic order. An ungathered value formats canonically as `spread(a, b)`; a gathered array uses bracket-and-comma formatting such as `[a, b]`. Singleton forms retain their wrappers: `spread(a)` and `[a]`.
+
+Each lowered source node retains a stable origin in `DeltaNode.descriptor`. Reusing a value from the same `spread` origin reuses its branch index, so occurrences correlate rather than multiply:
 
 ```mitos
-choices := superpose(1, 2)
-collapse(choices + choices)
+choices := spread(1, 2)
+gather(choices + choices)
 ```
 
-The result is `[2, 4]`, not `[2, 3, 3, 4]`. Distinct origins form a Cartesian product. Its order is lexicographic by origin encounter and then by source branch position: for `left := superpose(1, 2)` followed by `right := superpose(10, 20)`, `collapse(left + right)` produces `[11, 21, 12, 22]`.
+The result is `[2, 4]`, not `[2, 3, 3, 4]`. Distinct origins form a Cartesian product. Its order is lexicographic by origin encounter and then by source branch position: for `left := spread(1, 2)` followed by `right := spread(10, 20)`, `gather(left + right)` produces `[11, 21, 12, 22]`.
 
 Arithmetic and comparison operations, constructors, generic calls, lambda creation/application, and matches lift over compatible alternatives. Generic dispatch and pattern selection occur separately for each resulting concrete alternative. A lifted expression retains the assignment map that produced it, which keeps same-origin references correlated through nested calls and constructors.
 
-Evaluation remains source ordered at the observable boundary: the first branch error or effect is the one reported or performed, even when Delta work is scheduled in parallel. Effect operations do not implicitly accept a superposition as one scalar operation argument; write `superpose(Effect.op(first), Effect.op(second))` to perform one source-ordered request per branch. Physical superposition is represented by a marked core `REPLICATOR` whose principal port has `PARENT` polarity, whose auxiliary ports have `CHILD` polarity, and whose observable marker and origin delimit branch enumeration. Mitos has no `SUP` core agent; `SUPERPOSE`, `COLLAPSE`, and array construction are practical Delta operations around that replicator boundary.
+Evaluation remains source ordered at the observable boundary: the first branch error or effect is the one reported or performed, even when Delta work is scheduled in parallel. Effect operations do not implicitly accept a spread as one scalar operation argument; write `spread(Effect.op(first), Effect.op(second))` to perform one source-ordered request per branch. A spread is physically represented by a marked core `REPLICATOR` whose principal port has `PARENT` polarity, whose auxiliary ports have `CHILD` polarity, and whose observable marker and origin delimit branch enumeration. Spreads introduce no separate core agent; `SPREAD`, `GATHER`, and array construction are practical Delta operations around that replicator boundary.
 
 ## Match expressions
 
@@ -218,7 +220,7 @@ end
 
 A live cell owns one runtime-local, authenticated, generation-bearing `COPY_AFFINE` storage lease. `read` and `write` validate the element type, runtime, program, generation, bounds, and lifecycle. `freeze` consumes the affine lease and returns the immutable payload. Frozen, stale, released, foreign-runtime, and foreign-program capabilities fail before access.
 
-Live cells cannot be placed in copied constructors or arrays, superposed, collapsed, captured by a multi-shot continuation, shared by simultaneous parallel roots, exposed through external host ABI 2.0, serialized, reified as a practical value, or returned from the runtime. Independently created branch-local cells may be frozen before a branch returns. There is no `var`, reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator; `:=` remains an immutable definition.
+Live cells cannot be placed in copied constructors, arrays, or spreads, passed to `gather`, captured by a multi-shot continuation, shared by simultaneous parallel roots, exposed through external host ABI 2.0, serialized, reified as a practical value, or returned from the runtime. Independently created branch-local cells may be frozen before a branch returns. There is no `var`, reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator; `:=` remains an immutable definition.
 
 ## REPL persistence
 
@@ -243,7 +245,9 @@ select(x)
 
 ## AOT artifacts
 
-AOT v4.0 is a canonical little-endian, manifest-first tagged-record image of Delta schema 4.0. It stores the program `ModuleKey`; every persistent `SymbolKey` and owner; generic/method coherence; resolved effect rows and optional tails; `TypeId`-indexed layout descriptors and copy policies; types, constructors, primitives, effects, graph nodes, superposition origins, observable replicator metadata, spans; and schema/helper required and optional capabilities. Required and optional records are length-delimited and emitted once in ascending tag order. Higher minors load through required-capability negotiation; unknown optional records skip by bounded length, while unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or feature-incoherent records fail closed. AOT v1-v3 are rejected. Runtime registries, handles, pointers, callbacks, refcounts, views, live resources, contexts, and resumption tokens are never serialized. After validation, `aot-run` uses MIR exactly when every required manifest bit is in MIR's advertised set; otherwise it deliberately selects generic Delta. The currently named MIR exclusions are `SUSPENSION` and `DYNAMIC_EFFECT_CLOSURES`.
+AOT v4.0 is a canonical little-endian, manifest-first tagged-record image of Delta schema 4.0. It stores the program `ModuleKey`; every persistent `SymbolKey` and owner; generic/method coherence; resolved effect rows and optional tails; `TypeId`-indexed layout descriptors and copy policies; types, constructors, primitives, effects, graph nodes, spread origins, observable replicator metadata, spans; and schema/helper required and optional capabilities. Required and optional records are length-delimited and emitted once in ascending tag order. Higher minors load through required-capability negotiation; unknown optional records skip by bounded length, while unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or feature-incoherent records fail closed. AOT v1-v3 are rejected. Runtime registries, handles, pointers, callbacks, refcounts, views, live resources, contexts, and resumption tokens are never serialized. After validation, `aot-run` uses MIR exactly when every required manifest bit is in MIR's advertised set; otherwise it deliberately selects generic Delta. The currently named MIR exclusions are `SUSPENSION` and `DYNAMIC_EFFECT_CLOSURES`.
+
+The spread/gather vocabulary is a clean source cutover with no aliases for the previous built-ins. Regenerate pre-rename AOT artifacts: the canonical built-in identity is now `Spread`. This does not change reserved `TypeId` 10, feature bit positions, opcode/agent ordinals, Delta schema 4.0, helper ABI 2.0, or AOT v4.0.
 
 ## Comments
 

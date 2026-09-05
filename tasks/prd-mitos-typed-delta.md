@@ -5,9 +5,11 @@
 
 Mitos uses an owned typed `DeltaProgram` as its sole executable semantic image. `run`, `jit`, REPL, AOT creation, and `aot-run` share source lowering, runtime types, generic dispatch, algebraic effects, graph metadata, and observable results. MIR specializes the Delta image; it does not independently compile surface expressions or fall back to another evaluator.
 
-Phases one and two established typed multiple dispatch and algebraic effects. Phase three adds first-class deterministic `Superposition of T` values and strict ordered collapse while preserving the core replicator calculus, source-ordered effects/errors, and one Delta-first backend contract.
+Phases one and two established typed multiple dispatch and algebraic effects. Phase three adds first-class deterministic `Spread of T` values and strict ordered gathering while preserving the core replicator calculus, source-ordered effects/errors, and one Delta-first backend contract. A spread carries alternatives through shared computation: references to the same spread stay aligned, independent spreads combine, and `gather` preserves their ordered individual results.
 
 Mitos remains dynamically typed: names are immutable bindings, while every runtime value has a concrete nominal `TypeId`. Type annotations are optional and use the word `of`. Generic functions dispatch over all argument types, including each concrete lifted alternative.
+
+The spread/gather vocabulary is a clean source cutover, without compatibility aliases or changes to sharing, correlation, eager evaluation, or ordering. Regenerate pre-rename AOT artifacts because the canonical built-in identity changed to `Spread`; reserved `TypeId` 10, feature bit positions, opcode/agent ordinals, schema 4.0, helper ABI 2.0, and AOT v4.0 remain unchanged.
 
 ## Core-Lock Phase: Shared v4 IR/ABI Schemas
 
@@ -16,7 +18,7 @@ This phase precedes subsystem implementation. It locks exactly these five seams:
 1. **Canonical identity.** `ModuleKey` and `SymbolKey` are allocator-owned structural records with clone/deinit/equality helpers. Core, default, and REPL module keys are reserved. Program and named declarations own canonical keys; display names remain separate, and a hash is never sufficient for identity.
 2. **Resolved effect rows.** One owned `ResolvedEffectRow` contains sorted unique required `EffectId`s plus an optional canonical `SymbolKey` tail. Normalize/clone/deinit/equality/membership are shared contracts; the source AST continues to own its parsed `EffectRow`.
 3. **Persistent data layouts.** `LayoutDescriptor` records layout kind, copy policy, explicit sized/unsized state, size, nonzero power-of-two alignment, stride, element `TypeId`, and stable key, with no runtime address. Built-in `TypeId`s 1 through 10 and their deterministic layouts are fixed.
-4. **Persistence and helper ABI.** `DeltaProgram` uses schema 4.0, helper ABI 2.0, tagged records, and a program-owned required/optional feature manifest. Named bits cover typed values, effects, parallelism, host calls, superposition, identity keys, effect rows, layouts, suspension, tagged records, and dynamic effectful closures. Effect/handler/resume/abort tags remain 32/33/34/35. MIR advertises every known feature except `SUSPENSION` and `DYNAMIC_EFFECT_CLOSURES`. Direct `jit` rejects either required bit before MIR emission; after artifact validation, `aot-run` uses the same predicate and selects generic Delta whenever any required bit is outside MIR's advertised set.
+4. **Persistence and helper ABI.** `DeltaProgram` uses schema 4.0, helper ABI 2.0, tagged records, and a program-owned required/optional feature manifest. Named bits cover typed values, effects, parallelism, host calls, spreads, identity keys, effect rows, layouts, suspension, tagged records, and dynamic effectful closures. Effect/handler/resume/abort tags remain 32/33/34/35. MIR advertises every known feature except `SUSPENSION` and `DYNAMIC_EFFECT_CLOSURES`. Direct `jit` rejects either required bit before MIR emission; after artifact validation, `aot-run` uses the same predicate and selects generic Delta whenever any required bit is outside MIR's advertised set.
 5. **Host suspension boundary.** Persistent data describes suspension capability only. A ready-only external helper returns `HOST_READY` (or `HOST_FAIL`), requires `HOST` while leaving `SUSPENSION` optional, and remains MIR-eligible when its exact versioned operation slot is explicitly enrolled. A helper that may retain execution and return `HOST_SUSPEND` makes `SUSPENSION` required and therefore routes to generic Delta. Opaque suspension tokens, execution contexts, allocators, callbacks, pointers, retain counts, and host handles are runtime-only and must never be serialized.
 
 **Dependency order:** canonical identity → resolved effect rows → persistent data layouts → persistence/helper ABI → host suspension boundary. Downstream parser, lowering, runtime, net, MIR, AOT, REPL, and CLI work starts only after these contracts are fixed.
@@ -38,7 +40,7 @@ This phase precedes subsystem implementation. It locks exactly these five seams:
 - [ ] Canonical-row examples normalize to sorted unique IDs and preserve or clone the optional structural tail key.
 - [ ] Every built-in layout passes the alignment/sized invariant and carries a stable key without a runtime address.
 - [ ] A schema-4.0/helper-2.0 manifest distinguishes required from optional named features, rejects overlap/unknown required bits, and contains no host suspension token.
-- [ ] Programs with branch-selected or superposed distinct effectful closures require `DYNAMIC_EFFECT_CLOSURES`; `run` and `aot-run` execute them through generic Delta, while `jit` rejects before MIR emission with a capability diagnostic.
+- [ ] Programs with distinct effectful closures selected by a branch or carried in a spread require `DYNAMIC_EFFECT_CLOSURES`; `run` and `aot-run` execute them through generic Delta, while `jit` rejects before MIR emission with a capability diagnostic.
 - [ ] Ready-only external host operations require `HOST`, keep `SUSPENSION` optional, and remain MIR-eligible through explicit exact-slot helper enrollment; a manifest that truly requires `SUSPENSION` is rejected by direct `jit` before emission and routed to generic Delta by `aot-run`.
 - [ ] Ownership review accounts for success, clone, partial-construction failure, and deinit paths without leaks or double frees.
 
@@ -55,7 +57,7 @@ This phase precedes subsystem implementation. It locks exactly these five seams:
 - Replace direct `SurfaceExpr -> MirProgram` lowering with `DeltaProgram -> MIR` specialization.
 - Evolve the source-free artifact contract to canonical AOT v4.0 over Delta schema 4.0; AOT v1-v3 and prior Delta schemas are rejected rather than upgraded.
 - Preserve stable-slot allocation, eraser reclamation, Delta phase ordering, explicit parallel roots, and observable replicator boundaries.
-- Add first-class deterministic superposition without adding a `SUP` core agent.
+- Add first-class deterministic spreads without adding a separate core agent.
 
 ## 3. Quality Gates
 
@@ -70,21 +72,21 @@ c3c test
 printf 'x := 20\nx + 22\n:quit\n' | ./build/mitos repl
 ./build/mitos aot examples/native_math.mitos build/native_math.mita
 ./build/mitos aot-run build/native_math.mita
-./build/mitos check examples/superposition.mitos
-./build/mitos run examples/superposition.mitos
-./build/mitos jit examples/superposition.mitos
-./build/mitos aot examples/superposition.mitos build/superposition.mita
-./build/mitos aot-run build/superposition.mita
+./build/mitos check examples/spread.mitos
+./build/mitos run examples/spread.mitos
+./build/mitos jit examples/spread.mitos
+./build/mitos aot examples/spread.mitos build/spread.mita
+./build/mitos aot-run build/spread.mita
 ```
 
 Expected observable results:
 
 - Both `check` commands and both `aot` commands exit successfully without stdout.
 - The native arithmetic/parallel `run`, `jit`, and `aot-run` paths print `42`.
-- Superposition `run`, `jit`, and `aot-run` each print `[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`.
+- Spread `run`, `jit`, and `aot-run` each print `[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`.
 - REPL prints `20` and then `42`.
 - `jit` never silently falls back to another backend. It rejects before MIR emission when the required-feature manifest contains a capability MIR does not advertise. `aot-run` uses that same predicate to deliberately select generic Delta; the currently named MIR exclusions are `SUSPENSION` and `DYNAMIC_EFFECT_CLOSURES`.
-- The superposition commands are active quality gates, not illustrative snippets.
+- The spread commands are active quality gates, not illustrative snippets.
 
 ## 4. Locked Surface Syntax
 
@@ -331,12 +333,12 @@ Angle brackets, square-bracket generic arguments, `::`, `<:`, `where`, and impli
 - [ ] No Julia-style world-age restriction is introduced.
 
 ### US-017: Persist typed DeltaProgram schema 4.0 in AOT v4
-**Description:** As an AOT user, I want artifacts to preserve Mitos's Delta paradigm, type/method semantics, effects, layouts, and observable superpositions rather than backend-specific MIR instructions.
+**Description:** As an AOT user, I want artifacts to preserve Mitos's Delta paradigm, type/method semantics, effects, layouts, and observable spreads rather than backend-specific MIR instructions.
 
 **Acceptance Criteria:**
 - [ ] Serialize Delta schema 4.0 in canonical little-endian AOT v4 with major/minor/header-length/artifact-length header fields and a required manifest as the first tagged record.
 - [ ] Emit deterministic ascending singleton records with explicit REQUIRED or OPTIONAL flags and checked `u64` payload lengths.
-- [ ] Persist the program `ModuleKey`, every persistent `SymbolKey` and owner, method identity/coherence, resolved effect rows and optional tails, `TypeId`-indexed layouts and copy policies, type/effect/graph/superposition metadata, and schema/helper required and optional capabilities.
+- [ ] Persist the program `ModuleKey`, every persistent `SymbolKey` and owner, method identity/coherence, resolved effect rows and optional tails, `TypeId`-indexed layouts and copy policies, type/effect/graph/spread metadata, and schema/helper required and optional capabilities.
 - [ ] Accept higher compatible minors when every required feature and record is supported; skip unknown optional records exactly by bounded length; reject unknown required, missing, duplicate, misflagged, out-of-order, feature-incoherent, truncated, overflowing, and trailing records.
 - [ ] Prove structural lengths, counts, and allocation budgets before allocating decoded collections; validate semantic identities, owners, TypeIds, method/local-ID mappings, rows, layouts, ports, wires, origins, observable markers, and ABI fields after reconstruction but before execution.
 - [ ] Never serialize runtime registries, storage handles, pointers, callbacks, refcounts, views, live resources, execution contexts, suspension tokens, or resumption tokens.
@@ -368,7 +370,7 @@ Angle brackets, square-bracket generic arguments, `::`, `<:`, `where`, and impli
 **Acceptance Criteria:**
 - [ ] Remove direct surface MIR runtime helpers and pre-v4 AOT constants and files.
 - [ ] Production search finds no direct `SurfaceExpr` dependency in the MIR backend.
-- [ ] Documentation and examples describe Delta-first JIT, typed AOT v4, open methods, `of` syntax, and deterministic superposition only.
+- [ ] Documentation and examples describe Delta-first JIT, typed AOT v4, open methods, `of` syntax, and deterministic spreads only.
 - [ ] Existing AOT v1-v3 artifacts fail with an explicit unsupported-version diagnostic.
 
 ### US-021: Add typed dispatch examples and complete CLI smoke
@@ -406,20 +408,20 @@ Angle brackets, square-bracket generic arguments, `::`, `<:`, `where`, and impli
 - FR-20: AOT v4 must serialize Delta schema 4.0 through manifest-first feature-negotiated records and reject artifact versions 1 through 3.
 - FR-21: All parsers, loaders, and registries must retain existing bounded-resource behavior; structural safety precedes allocation and semantic/reference validation precedes execution.
 - FR-22: No backend may silently fall back to another backend.
-- FR-23: `superpose` must be nonempty, eager, source ordered, and homogeneous by concrete runtime TypeId after nested flattening.
-- FR-24: `superpose` must produce `Superposition of T`; `collapse` must require that type strictly and produce an ordered `Array of T`.
+- FR-23: `spread` must be nonempty, eager, source ordered, and homogeneous by concrete runtime TypeId after nested flattening.
+- FR-24: `spread` must produce `Spread of T`; `gather` must require that type strictly and produce an ordered `Array of T`.
 - FR-25: Every lowered source node must retain its stable origin in `DeltaNode.descriptor`.
 - FR-26: Repeated occurrences of one origin must correlate branch indexes.
 - FR-27: Distinct origins must enumerate a lexicographic Cartesian product ordered by origin encounter and then branch position.
-- FR-28: Nested superpositions must flatten without losing existing origin assignments.
+- FR-28: Nested spreads must flatten without losing existing origin assignments.
 - FR-29: Operations, constructors, generic calls, lambdas/applications, and matches must lift over compatible alternatives.
 - FR-30: The first observable branch error or effect must follow source order under every worker count and backend.
-- FR-31: Observable superposition must cross a marked `REPLICATOR` boundary with a `PARENT` principal and `CHILD` auxiliaries.
-- FR-32: No core `SUP` agent may be introduced.
-- FR-33: Uncollapsed superpositions must format as `superpose(a, b)` and collapsed arrays as `[a, b]`.
+- FR-31: Observable spreads must cross a marked `REPLICATOR` boundary with a `PARENT` principal and `CHILD` auxiliaries.
+- FR-32: No separate core agent for spreads may be introduced.
+- FR-33: Ungathered spreads must format as `spread(a, b)` and gathered arrays as `[a, b]`.
 - FR-34: Existing effect tags 32 through 35 and all prior enum ordinals must remain stable.
-- FR-35: Helper ABI 2.0 must advertise superposition with the named `DELTA_FEATURE_SUPERPOSITION` bit.
-- FR-36: The `Superposition` type constructor must retain reserved built-in TypeId 10.
+- FR-35: Helper ABI 2.0 must advertise spreads with the named `DELTA_FEATURE_SPREAD` bit.
+- FR-36: The `Spread` type constructor must retain reserved built-in TypeId 10.
 
 ## 7. Non-Goals
 
@@ -508,7 +510,7 @@ Dynamic nodes and stable slots remain runtime data because rewrites create and r
 
 Algebraic effects are the locked phase-two control model. They fit Delta execution because a captured continuation is already a graph root: zero resumptions attach an eraser, one resumption is a direct wire, and multiple resumptions use a replicator rather than copying a stack.
 
-The typed foundation reserves stable effect/opcode ID ranges, an effect record in DeltaProgram/AOT v4, versioned runtime-helper slots, and practical-agent tags so effects and superposition share one artifact and helper contract.
+The typed foundation reserves stable effect/opcode ID ranges, an effect record in DeltaProgram/AOT v4, versioned runtime-helper slots, and practical-agent tags so effects and spreads share one artifact and helper contract.
 
 ### 9.1 Locked effect syntax
 
@@ -669,9 +671,9 @@ External effects such as console or filesystem operations terminate at registere
 - Unordered external IO from parallel roots.
 - Effect polymorphism beyond inferred/explicit finite rows in the first effect release.
 
-## 10. Phase Three: Deterministic Superposition
+## 10. Phase Three: Deterministic Spreads
 
-Phase three adds explicit deterministic alternatives to the typed Delta image. Superposition is a language/runtime protocol around the existing sharing calculus: the physical boundary is a marked core `REPLICATOR`, not a new core agent.
+Phase three adds explicit deterministic alternatives to the typed Delta image. Spreads are a language/runtime protocol around the existing sharing calculus: the physical boundary is a marked core `REPLICATOR`, not a new core agent.
 
 ### 10.1 Locked source semantics
 
@@ -681,25 +683,25 @@ enum Observation:
 end
 
 main():
-  shared := superpose(1, 2)
-  independent := superpose(10, 20)
-  collapse(Pair(shared + shared, shared + independent))
+  shared := spread(1, 2)
+  independent := spread(10, 20)
+  gather(Pair(shared + shared, shared + independent))
 end
 ```
 
 The canonical result is `[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`. The repeated `shared` origin correlates in both fields; `independent` forms the inner dimension of the lexicographic Cartesian product.
 
-### US-031: Validate and type superposition
+### US-031: Validate and type spreads
 **Description:** As a Mitos programmer, I want explicit alternatives with one reliable element type so invalid branch sets fail before observation.
 
 **Acceptance Criteria:**
-- [ ] `superpose` requires at least one argument and eagerly evaluates arguments in source order.
-- [ ] Nested superpositions recursively flatten before homogeneity is checked.
+- [ ] `spread` requires at least one argument and eagerly evaluates arguments in source order.
+- [ ] Nested spreads recursively flatten before homogeneity is checked.
 - [ ] Every flattened alternative has exactly the same concrete runtime `TypeId`; sharing only an abstract parent is insufficient.
-- [ ] A valid expression has runtime type `Superposition of T`.
-- [ ] The `Superposition` type constructor retains reserved built-in `TypeId` 10 and prior TypeId assignments remain unchanged.
+- [ ] A valid expression has runtime type `Spread of T`.
+- [ ] The `Spread` type constructor retains reserved built-in `TypeId` 10 and prior TypeId assignments remain unchanged.
 - [ ] Empty or heterogeneous calls produce positioned diagnostics.
-- [ ] `superpose` and `collapse` remain reserved built-ins and cannot be redeclared as methods.
+- [ ] `spread` and `gather` remain reserved built-ins and cannot be redeclared as methods.
 
 ### US-032: Correlate stable origins and enumerate products
 **Description:** As a Mitos programmer, I want repeated choices to stay correlated while independent choices compose predictably.
@@ -723,35 +725,35 @@ The canonical result is `[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`. 
 - [ ] The first branch error is selected in source order.
 - [ ] Effects commit in source order, including lifted work scheduled in parallel.
 
-### US-034: Expose superposition through observable replicators
-**Description:** As a Delta maintainer, I want superposition to reuse the physical sharing calculus so there is no second fan-out mechanism.
+### US-034: Expose spreads through observable replicators
+**Description:** As a Delta maintainer, I want spreads to reuse the physical sharing calculus so there is no second fan-out mechanism.
 
 **Acceptance Criteria:**
 - [ ] Extend `new_replicator(..., Polarity principal_polarity, bool observable = false, ulong origin = 0)`.
 - [ ] Extend `Replicator` with persisted `observable` and `origin` fields.
-- [ ] A physical superposition uses a marked `REPLICATOR` with a `PARENT` principal and `CHILD` auxiliaries.
-- [ ] Practical `DELTA_SUPERPOSE` and `DELTA_COLLAPSE` nodes lower through the marked boundary.
-- [ ] Practical `COLLAPSE_AGENT` and `ARRAY_AGENT` perform observation and ordered materialization.
-- [ ] No `SUP` member is added to the core agent enum.
+- [ ] A spread is physically represented by a marked `REPLICATOR` with a `PARENT` principal and `CHILD` auxiliaries.
+- [ ] Practical `DELTA_SPREAD` and `DELTA_GATHER` nodes lower through the marked boundary.
+- [ ] Practical `GATHER_AGENT` and `ARRAY_AGENT` perform observation and ordered materialization.
+- [ ] No separate core agent for spreads is added.
 - [ ] Existing effect tags 32 through 35 and every prior enum ordinal remain unchanged.
 
-### US-035: Collapse strictly and format canonically
+### US-035: Gather strictly and format canonically
 **Description:** As a Mitos programmer, I want one explicit observation operation whose result is stable and inspectable.
 
 **Acceptance Criteria:**
-- [ ] `collapse` accepts exactly one argument of runtime type `Superposition of T`.
-- [ ] Passing an ordinary value is an error; it is not promoted to a singleton superposition.
+- [ ] `gather` accepts exactly one argument of runtime type `Spread of T`.
+- [ ] Passing an ordinary value is an error; it is not promoted to a singleton spread.
 - [ ] The result is a variable-length `Array of T` in deterministic assignment order.
-- [ ] Empty output is impossible for a valid nonempty superposition.
-- [ ] Uncollapsed superpositions format as `superpose(a, b)` and collapsed arrays format as `[a, b]`, including singleton and nested constructor values.
+- [ ] Empty output is impossible for a valid nonempty spread.
+- [ ] Ungathered spreads format as `spread(a, b)` and gathered arrays format as `[a, b]`, including singleton and nested constructor values.
 
-### US-036: Carry superposition through Delta, MIR, helpers, and AOT
-**Description:** As a backend user, I want run, native execution, and artifacts to implement one superposition contract.
+### US-036: Carry spreads through Delta, MIR, helpers, and AOT
+**Description:** As a backend user, I want run, native execution, and artifacts to implement one spread/gather contract.
 
 **Acceptance Criteria:**
-- [ ] Delta schema version is 4.0 and serializes superposition nodes, stable origins, and observable replicator fields as tagged records.
+- [ ] Delta schema version is 4.0 and serializes spread nodes, stable origins, and observable replicator fields as tagged records.
 - [ ] MIR preserves correlation, Cartesian order, nested flattening, lifting, and source-ordered observations from the Delta image.
-- [ ] Runtime helper ABI 2.0 publishes `DELTA_FEATURE_SUPERPOSITION` and validates the required/optional manifest before superposition execution.
+- [ ] Runtime helper ABI 2.0 publishes `DELTA_FEATURE_SPREAD` and validates the required/optional manifest before spread execution.
 - [ ] AOT version 4 persists all required Delta/helper metadata and negotiates additive optional capabilities.
 - [ ] AOT versions 1 through 3 are rejected cleanly without partial upgrade or execution.
 - [ ] `run`, `jit`, and `aot-run` produce byte-identical canonical results for the same program.
@@ -760,8 +762,8 @@ The canonical result is `[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`. 
 **Description:** As a user, I want an executable example that makes correlation and Cartesian composition visible.
 
 **Acceptance Criteria:**
-- [ ] Add `examples/superposition.mitos` using current Mitos syntax.
-- [ ] The example repeats one origin and combines it with one distinct origin in the same collapsed result.
+- [ ] Add `examples/spread.mitos` using current Mitos syntax.
+- [ ] The example repeats one origin and combines it with one distinct origin in the same gathered result.
 - [ ] The example states the expected output `[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`.
 - [ ] The Quality Gates run `check`, `run`, `jit`, `aot`, and `aot-run` on the example.
 - [ ] The three executing backends print the stated output.
@@ -769,9 +771,9 @@ The canonical result is `[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`. 
 
 ### 10.2 Phase-three non-goals
 
-- A `SUP` core interaction agent or a second fan-out calculus.
+- A separate core interaction agent for spreads or a second fan-out calculus.
 - Lazy branch creation or unordered branch observation.
-- Implicit collapse, implicit singleton promotion, or heterogeneous alternatives.
+- Implicit gathering, implicit singleton promotion, or heterogeneous alternatives.
 - Probabilistic, weighted, fair-search, or breadth-first choice policies.
 - Compatibility loading for AOT v1 or v2.
 
@@ -823,7 +825,7 @@ end
 - [x] Implement effect-mediated `create`, `read`, `write`, and consuming `freeze` operations with checked type, runtime, generation, bounds, and lifecycle validation.
 - [x] Reject stale, frozen, cross-runtime, cross-program, or double-released cells before access.
 - [x] Erasers, handler exit, abort, cancellation, and partial construction release cell storage exactly once.
-- [x] Reject implicit replication through constructors, superposition, parallel capture, or multi-shot continuation capture unless an explicit snapshot/freeze/synchronized-sharing policy applies.
+- [x] Reject implicit replication through constructors, spreads, parallel capture, or multi-shot continuation capture unless an explicit snapshot/freeze/synchronized-sharing policy applies.
 - [x] Generic Delta and every advertised backend agree on successful results and deterministic rejection diagnostics.
 
 ### US-040: Prove branch and concurrency policy before sugar
@@ -831,7 +833,7 @@ end
 **Description:** As a language designer, I want mutation behavior under replication to be explicit before considering convenient surface syntax.
 
 **Acceptance Criteria:**
-- [x] Demonstrate branch-local `State` behavior under superposition and multi-shot effects.
+- [x] Demonstrate branch-local `State` behavior under spreads and multi-shot effects.
 - [x] Demonstrate that two distinct state handlers do not alias.
 - [x] Demonstrate deterministic rejection of an affine cell shared across simultaneous parallel roots.
 - [x] Keep synchronized `SharedCell`/`AtomicCell`, transaction, lock, and scheduler policy as separate libraries or host effects.
@@ -860,7 +862,7 @@ end
 10. Remove direct surface MIR and legacy AOT paths.
 11. Typed examples, documentation, and complete CLI smoke.
 12. Algebraic effects US-022 through US-030.
-13. Deterministic superposition US-031 through US-037.
+13. Deterministic spreads US-031 through US-037.
 14. Pure `State of S` standard handler and deterministic branch examples.
 15. Opaque affine `Cell of T` adapter over the locked storage/runtime seams.
 16. Mutation ergonomics only after state, lifecycle, replication, and parallel policy gates pass.
@@ -876,15 +878,15 @@ Each step must leave `c3c build mitos` and the active CLI quality-gate smoke pas
 - AOT v4 artifacts contain no MirProgram instruction section and invoke no source parser/lowerer.
 - AOT versions 1 through 3 fail cleanly before reconstruction.
 - Existing untyped arithmetic and parallel examples continue to produce `42`.
-- No tracing GC, backend fallback, alternate JIT, compatibility type syntax, or `SUP` core agent is introduced.
+- No tracing GC, backend fallback, alternate JIT, compatibility type syntax, or separate core agent for spreads is introduced.
 - One-shot and multi-shot effect examples agree under Delta and MIR execution.
-- The superposition example returns the stated correlated Cartesian array under `run`, `jit`, and `aot-run`.
-- Helper ABI 2.0 and `DELTA_FEATURE_SUPERPOSITION` gate every superposition-capable native path.
+- The spread example returns the stated correlated Cartesian array under `run`, `jit`, and `aot-run`.
+- Helper ABI 2.0 and `DELTA_FEATURE_SPREAD` gate every spread-capable native path.
 - A pure State example returns the same result and final state under every advertised backend.
 - Affine cells reject stale, cross-runtime, frozen, replicated, and multiply consumed handles deterministically.
 - No mutable binding, mutable field, implicit shared box, new core agent, or serialized live resource is introduced.
 
 ## 14. Open Questions
 
-The typed/effect/superposition core and its v4 backend contract remain locked. The planned post-core mutation phase must resolve two questions before implementation: the most economical surface form for passing immutable state through handlers, and whether one-shot closure capture of an affine cell is permitted or all continuation capture requires an explicit resource policy. Library packaging, dependency resolution, synchronized shared cells, and cross-artifact linking remain deferred.
+The typed/effect/spread core and its v4 backend contract remain locked. The planned post-core mutation phase must resolve two questions before implementation: the most economical surface form for passing immutable state through handlers, and whether one-shot closure capture of an affine cell is permitted or all continuation capture requires an explicit resource policy. Library packaging, dependency resolution, synchronized shared cells, and cross-artifact linking remain deferred.
 [/PRD]

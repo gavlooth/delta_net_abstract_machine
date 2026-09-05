@@ -111,7 +111,7 @@ fn bool node_is_valid(Net* net, NetRef node_ref, Node* node)
     return false;
    }
   }
-  if (node.type == COLLAPSE_AGENT && practical.auxiliaries.len != 1) return false;
+  if (node.type == GATHER_AGENT && practical.auxiliaries.len != 1) return false;
   if (node.type == ARRAY_AGENT && has_storage && practical.auxiliaries.len) return false;
   if (node.type == EFFECT_AGENT
    && (!practical.effect_id || !practical.operation_id || !practical.effect_epoch)) return false;

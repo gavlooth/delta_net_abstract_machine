@@ -2231,7 +2231,7 @@ fn bool effect_producer_contains_closure(
 				calls, callable, callable_scope, work, depth + 1
 			);
 			if (!callable_name.len) return false;
-			if (callable_name == "superpose")
+			if (callable_name == "spread")
 			{
 				if (!application.arguments.len) return false;
 				foreach (alternative : application.arguments)
@@ -2799,7 +2799,7 @@ fn void collect_callable_producer_effects(
 				if (work.exhausted) return;
 				if (!lexical)
 				{
-					if (producer_name == "superpose")
+					if (producer_name == "spread")
 					{
 						foreach (alternative : application.arguments)
 						{
@@ -2811,7 +2811,7 @@ fn void collect_callable_producer_effects(
 						}
 						return;
 					}
-					if (producer_name == "collapse" || producer_name == "typeOf"
+					if (producer_name == "gather" || producer_name == "typeOf"
 						|| producer_name == "assertType")
 					{
 						effects_add_diagnostic(
@@ -3632,7 +3632,7 @@ fn void collect_callable_producer_edges(
 				if (work.exhausted) return;
 				if (!lexical)
 				{
-					if (producer_name == "superpose")
+					if (producer_name == "spread")
 					{
 						foreach (alternative : application.arguments)
 						{
@@ -3643,7 +3643,7 @@ fn void collect_callable_producer_edges(
 						}
 						return;
 					}
-					if (producer_name == "collapse" || producer_name == "typeOf"
+					if (producer_name == "gather" || producer_name == "typeOf"
 						|| producer_name == "assertType") return;
 					EffectCallGroup* group = effect_call_group(
 						calls, producer_name, application.arguments.len

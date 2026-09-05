@@ -76,7 +76,7 @@ fn AgentType delta_practical_agent_type(mitos::DeltaNodeKind kind)
 		case DELTA_HANDLER: return HANDLER_AGENT;
 		case DELTA_RESUME: return RESUME_AGENT;
 		case DELTA_ABORT: return ABORT_AGENT;
-		case DELTA_COLLAPSE: return COLLAPSE_AGENT;
+		case DELTA_GATHER: return GATHER_AGENT;
 		default: return ABORT_AGENT;
 	}
 }
@@ -411,7 +411,7 @@ fn usz delta_resume_occurrences(
  return count;
 }
 
-fn bool delta_superposition_leaf_type(
+fn bool delta_spread_leaf_type(
  mitos::DeltaProgram* program,
  mitos::DeltaNodeId node_id,
  uint* concrete_type,
@@ -424,29 +424,29 @@ fn bool delta_superposition_leaf_type(
  if (depth >= mitos::DELTA_MAX_EVALUATION_DEPTH)
  {
   diagnostic.init(
-   allocator, "superposition leaf validation exceeds the materialization depth limit"
+   allocator, "spread leaf validation exceeds the materialization depth limit"
   );
   return false;
  }
  mitos::DeltaNode* node = mitos::delta_node(program, node_id);
  if (!node)
  {
-  diagnostic.init(allocator, "superposition contains an invalid branch identity");
+  diagnostic.init(allocator, "spread contains an invalid branch identity");
   return false;
  }
  if (!delta_charge_materialization(
    materialization_work, 1, diagnostic, allocator
   )) return false;
- if (node.kind == DELTA_SUPERPOSE)
+ if (node.kind == DELTA_SPREAD)
  {
   if (!node.inputs.len || !node.descriptor || node.branches.len)
   {
-   diagnostic.init(allocator, "nested superposition has an invalid ordered layout");
+   diagnostic.init(allocator, "nested spread has an invalid ordered layout");
    return false;
   }
   foreach (input : node.inputs)
   {
-   if (!delta_superposition_leaf_type(
+   if (!delta_spread_leaf_type(
      program,
      input,
      concrete_type,
@@ -468,7 +468,7 @@ fn bool delta_superposition_leaf_type(
  }
  if (*concrete_type == leaf_type) return true;
  diagnostic.init(
-  allocator, "superposition branches do not share one concrete runtime type"
+  allocator, "spread branches do not share one concrete runtime type"
  );
  return false;
 }
@@ -546,27 +546,27 @@ fn bool delta_materialize_node(
 	List{DeltaMaterializedEffect} handled_effects;
 	if (source.kind == DELTA_HANDLER) handled_effects.init(allocator);
 	defer if (source.kind == DELTA_HANDLER) handled_effects.free();
-	if (source.kind == DELTA_SUPERPOSE)
+	if (source.kind == DELTA_SPREAD)
 	{
 		if (!source.inputs.len)
 		{
-			diagnostic.init(allocator, "superposition node must contain at least one ordered branch");
+			diagnostic.init(allocator, "spread node must contain at least one ordered branch");
 			return false;
 		}
 		if (!source.descriptor)
 		{
-			diagnostic.init(allocator, "superposition node is missing its stable origin");
+			diagnostic.init(allocator, "spread node is missing its stable origin");
 			return false;
 		}
 		if (source.branches.len)
 		{
-			diagnostic.init(allocator, "superposition node stores branches outside its ordered input list");
+			diagnostic.init(allocator, "spread node stores branches outside its ordered input list");
 			return false;
 		}
 		uint concrete_type = 0;
 		foreach (input : source.inputs)
 		{
-			if (!delta_superposition_leaf_type(
+			if (!delta_spread_leaf_type(
 				program,
 				input,
 				&concrete_type,

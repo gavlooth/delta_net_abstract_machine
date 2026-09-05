@@ -395,8 +395,8 @@ def _program_strategy(
         if selected == "effect_multi":
             source = "\n".join(
                 (
-                    "multi effect Choice:",
-                    "  choose(label of String) of I64",
+                    "effect Choice:",
+                    "  multi choose(label of String) of I64",
                     "end",
                     "",
                     "main():",
@@ -410,8 +410,8 @@ def _program_strategy(
             )
             repl = "\n".join(
                 (
-                    "multi effect Choice:",
-                    "  choose(label of String) of I64",
+                    "effect Choice:",
+                    "  multi choose(label of String) of I64",
                     "end",
                     'x of I64 := handle Choice.choose("choice"):',
                     f"  Choice.choose(label of String): resume({first}) + resume({second})",
@@ -419,8 +419,8 @@ def _program_strategy(
                     "end",
                     "x",
                     ":clear",
-                    "multi effect Choice:",
-                    "  choose(label of String) of I64",
+                    "effect Choice:",
+                    "  multi choose(label of String) of I64",
                     "end",
                     'y of I64 := handle Choice.choose("again"):',
                     f"  Choice.choose(label of String): resume({second}) + resume({first})",
@@ -500,7 +500,7 @@ def _program_strategy(
         if selected == "storage_string":
             values = draw(st.lists(text, min_size=2, max_size=4, unique=True))
             literals = ", ".join(_mitos_string(value) for value in values)
-            source = "\n".join(("main():", f"  collapse(superpose({literals}))", "end", ""))
+            source = "\n".join(("main():", f"  gather(spread({literals}))", "end", ""))
             repl = (
                 f"value := {_mitos_string(values[0])}\n"
                 "value\n"
@@ -526,7 +526,7 @@ def _program_strategy(
             literals = ", ".join(f"Item({_mitos_string(value)})" for value in values)
             declaration = "\n".join(("enum Box:", "  Item(value of String)", "end"))
             source = "\n".join(
-                (declaration, "", "main():", f"  collapse(superpose({literals}))", "end", "")
+                (declaration, "", "main():", f"  gather(spread({literals}))", "end", "")
             )
             repl = "\n".join(
                 (

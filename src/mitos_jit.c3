@@ -10,7 +10,7 @@ const uint JIT_MAX_REGISTERS    = 65_536;
 const uint JIT_MAX_INSTRUCTIONS = 1_000_000;
 const uint JIT_MAX_OPERANDS     = 4_000_000;
 const uint JIT_MAX_DEPTH        = 1_024;
-const usz JIT_MAX_SUPERPOSE_BRANCHES = 65_536;
+const usz JIT_MAX_SPREAD_BRANCHES = 65_536;
 
 const mitos::DeltaFeatureBits MIR_SUPPORTED_DELTA_FEATURES =
 	mitos::DELTA_FEATURE_ALL_KNOWN
@@ -795,14 +795,14 @@ fn mitos_mir::MirOpcode primitive_opcode(DeltaMirLowerer* lowerer, mitos::DeltaP
 			return CONST;
 	}
 }
-fn bool superposition_element_type(
+fn bool spread_element_type(
 	DeltaMirLowerer* lowerer,
 	mitos::TypeId type_id,
 	mitos::TypeId* element
 )
 {
 	mitos::TypeDescriptor* descriptor = mitos::type_descriptor(&lowerer.source.types, type_id);
-	if (!descriptor || descriptor.constructor != mitos::TYPE_ID_SUPERPOSITION
+	if (!descriptor || descriptor.constructor != mitos::TYPE_ID_SPREAD
 		|| descriptor.arguments.len != 1) return false;
 	if (element) *element = descriptor.arguments[0];
 	return true;
@@ -815,7 +815,7 @@ fn mitos::TypeId branch_runtime_type(
 )
 {
 	mitos::TypeId element;
-	if (superposition_element_type(lowerer, type_id, &element))
+	if (spread_element_type(lowerer, type_id, &element))
 	{
 		if (lifted) *lifted = true;
 		return element;
@@ -833,7 +833,7 @@ fn bool type_is_abstract(DeltaMirLowerer* lowerer, mitos::TypeId type_id)
 		== mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_ABSTRACT;
 }
 
-fn mitos::TypeId intern_superposition_type(
+fn mitos::TypeId intern_spread_type(
 	DeltaMirLowerer* lowerer,
 	mitos::TypeId element
 )
@@ -848,7 +848,7 @@ fn mitos::TypeId intern_superposition_type(
 	mitos::MitosDiagnostic diagnostic;
 	if (!mitos::intern_type(
 		&lowerer.source.types,
-		mitos::TYPE_ID_SUPERPOSITION,
+		mitos::TYPE_ID_SPREAD,
 		arguments[..],
 		&result,
 		&diagnostic
@@ -1413,14 +1413,14 @@ fn LoweredValue materialize_runtime_value(
 		bool lifted = false;
 		foreach (capture_type : capture_types)
 		{
-			if (superposition_element_type(lowerer, capture_type, null))
+			if (spread_element_type(lowerer, capture_type, null))
 			{
 				lifted = true;
 				break;
 			}
 		}
 		mitos::TypeId closure_type = lifted
-			? intern_superposition_type(lowerer, lambda.runtime_type)
+			? intern_spread_type(lowerer, lambda.runtime_type)
 			: lambda.runtime_type;
 		uint closure = new_register(lowerer);
 		emit(lowerer, {
@@ -1460,7 +1460,7 @@ fn LoweredValue materialize_runtime_value(
 			field = materialize_runtime_value(lowerer, field, depth + 1);
 			if (lowerer.failed || field.pending_effect) return { };
 			fields[index] = field.register;
-			lifted = lifted || superposition_element_type(
+			lifted = lifted || spread_element_type(
 				lowerer, field.type_id, null
 			);
 		}
@@ -1558,7 +1558,7 @@ fn LoweredValue materialize_runtime_value(
 			emit(lowerer, { .opcode = LABEL, .a = join });
 			value.register = matched;
 		}
-		else if (source.kind == mitos::DeltaNodeKind.DELTA_SUPERPOSE
+		else if (source.kind == mitos::DeltaNodeKind.DELTA_SPREAD
 			&& source.inputs.len == value.alternatives.len)
 		{
 			uint[] alternatives = alloc::new_array(
@@ -1573,16 +1573,16 @@ fn LoweredValue materialize_runtime_value(
 				if (lowerer.failed || alternative.pending_effect) return { };
 				alternatives[index] = alternative.register;
 			}
-			uint superposition = new_register(lowerer);
+			uint spread = new_register(lowerer);
 			emit(lowerer, {
-				.opcode = SUPERPOSE,
-				.destination = superposition,
+				.opcode = SPREAD,
+				.destination = spread,
 				.b = (uint)value.type_id,
 				.operand_start = append_operands(lowerer, alternatives),
 				.operand_count = (uint)alternatives.len,
 				.immediate = (long)source.descriptor,
 			});
-			value.register = superposition;
+			value.register = spread;
 		}
 		else
 		{
@@ -1952,7 +1952,7 @@ fn LoweredValue lower_generic_call(
 		return { };
 	}
 	mitos::TypeId lowered_result_type = lifted
-		? intern_superposition_type(lowerer, result_type) : result_type;
+		? intern_spread_type(lowerer, result_type) : result_type;
 	if (lowerer.failed) return { };
 	mitos::DeltaMethodRoot* root = method_root(
 		lowerer, method.function_index, &method.key
@@ -2451,16 +2451,16 @@ fn LoweredValue lower_match(
 	if (lowerer.failed) return { };
 	if (scrutinee.pending_effect) return scrutinee;
 	if (scrutinee.alternatives.len
-		&& superposition_element_type(lowerer, scrutinee.type_id, null))
+		&& spread_element_type(lowerer, scrutinee.type_id, null))
 	{
 		mitos::DeltaNode* alternatives_source = mitos::delta_node(
 			lowerer.source, scrutinee.alternatives_node
 		);
 		if (!alternatives_source
-			|| alternatives_source.kind != mitos::DeltaNodeKind.DELTA_SUPERPOSE
+			|| alternatives_source.kind != mitos::DeltaNodeKind.DELTA_SPREAD
 			|| alternatives_source.inputs.len != scrutinee.alternatives.len)
 		{
-			lowerer.fail("MIR lifted match lost its superposition provenance");
+			lowerer.fail("MIR lifted match lost its spread provenance");
 			return { };
 		}
 		LoweredValue[] matched_alternatives = alloc::new_array(
@@ -2506,13 +2506,13 @@ fn LoweredValue lower_match(
 		{
 			element_type = mitos::TYPE_ID_ANY;
 		}
-		mitos::TypeId matched_type = intern_superposition_type(
+		mitos::TypeId matched_type = intern_spread_type(
 			lowerer, element_type
 		);
 		if (lowerer.failed) return { };
 		uint matched = new_register(lowerer);
 		emit(lowerer, {
-			.opcode = SUPERPOSE,
+			.opcode = SPREAD,
 			.destination = matched,
 			.b = (uint)matched_type,
 			.operand_start = append_operands(lowerer, registers),
@@ -2528,7 +2528,7 @@ fn LoweredValue lower_match(
 	}
 	scrutinee = materialize_runtime_value(lowerer, scrutinee, depth + 1);
 	if (lowerer.failed) return { };
-	if (superposition_element_type(lowerer, scrutinee.type_id, null))
+	if (spread_element_type(lowerer, scrutinee.type_id, null))
 	{
 		uint[] closures = alloc::new_array(lowerer.allocator, uint, (sz)node.branches.len);
 		defer alloc::free(lowerer.allocator, closures);
@@ -2581,7 +2581,7 @@ fn LoweredValue lower_match(
 			bool lifted_closure = false;
 			foreach (capture_type : capture_types)
 			{
-				if (superposition_element_type(lowerer, capture_type, null))
+				if (spread_element_type(lowerer, capture_type, null))
 				{
 					lifted_closure = true;
 					break;
@@ -2635,7 +2635,7 @@ fn LoweredValue lower_match(
 		}
 		mitos::TypeId result_element_type = result_element == mitos::TYPE_ID_INVALID
 			? mitos::TYPE_ID_ANY : result_element;
-		mitos::TypeId result_type = intern_superposition_type(
+		mitos::TypeId result_type = intern_spread_type(
 			lowerer, result_element_type
 		);
 		if (lowerer.failed) return { };
@@ -2889,7 +2889,7 @@ fn LoweredValue lower_effectful_lifted_lambda(
 	usz lifted_argument = values.len;
 	for (usz index = first_argument; index < values.len; index++)
 	{
-		if (superposition_element_type(lowerer, values[index].type_id, null))
+		if (spread_element_type(lowerer, values[index].type_id, null))
 		{
 			lifted_argument = index;
 			break;
@@ -2923,7 +2923,7 @@ fn LoweredValue lower_effectful_lifted_lambda(
 		lowerer.source, lifted.alternatives_node
 	);
 	if (!lifted.alternatives.len || !alternatives_source
-		|| alternatives_source.kind != mitos::DeltaNodeKind.DELTA_SUPERPOSE
+		|| alternatives_source.kind != mitos::DeltaNodeKind.DELTA_SPREAD
 		|| alternatives_source.inputs.len != lifted.alternatives.len)
 	{
 		lowerer.fail(
@@ -2994,11 +2994,11 @@ fn LoweredValue lower_effectful_lifted_lambda(
 	closure_nodes[lifted_argument] = lifted.closure_node;
 	closure_environments[lifted_argument] = lifted.closure_environment;
 	fields[lifted_argument] = lifted.fields;
-	mitos::TypeId result_type = intern_superposition_type(lowerer, element_type);
+	mitos::TypeId result_type = intern_spread_type(lowerer, element_type);
 	if (lowerer.failed) return { };
 	uint result = new_register(lowerer);
 	emit(lowerer, {
-		.opcode = SUPERPOSE,
+		.opcode = SPREAD,
 		.destination = result,
 		.b = (uint)result_type,
 		.operand_start = append_operands(lowerer, branch_registers),
@@ -3067,20 +3067,20 @@ fn LoweredValue lower_node(
 				.a = string_index,
 			});
 			return { .register = string_value, .type_id = string_type };
-		case DELTA_SUPERPOSE:
-			if (!node.inputs.len || node.inputs.len > JIT_MAX_SUPERPOSE_BRANCHES
+		case DELTA_SPREAD:
+			if (!node.inputs.len || node.inputs.len > JIT_MAX_SPREAD_BRANCHES
 				|| !node.descriptor
 				|| !mitos::type_id_is_valid(&lowerer.source.types, node.runtime_type)
 				|| !mitos::type_id_is_valid(&lowerer.source.types, node.result_type))
 			{
-				lowerer.fail("MIR superpose node has invalid origin, alternatives, or TypeIds");
+				lowerer.fail("MIR spread node has invalid origin, alternatives, or TypeIds");
 				return { };
 			}
 			mitos::TypeId declared_element;
-			if (!superposition_element_type(lowerer, node.runtime_type, &declared_element)
+			if (!spread_element_type(lowerer, node.runtime_type, &declared_element)
 				|| declared_element != node.result_type)
 			{
-				lowerer.fail("MIR superpose metadata is not Superposition of its element TypeId");
+				lowerer.fail("MIR spread metadata is not Spread of its element TypeId");
 				return { };
 			}
 			uint[] alternatives = alloc::new_array(lowerer.allocator, uint, (sz)node.inputs.len);
@@ -3110,7 +3110,7 @@ fn LoweredValue lower_node(
 						&& alternative_type != mitos::TYPE_ID_ANY
 						&& alternative_type != actual_element))
 				{
-					lowerer.fail("MIR superpose alternatives must have one concrete runtime TypeId");
+					lowerer.fail("MIR spread alternatives must have one concrete runtime TypeId");
 					return { };
 				}
 				if (actual_element == mitos::TYPE_ID_INVALID)
@@ -3123,80 +3123,80 @@ fn LoweredValue lower_node(
 				}
 				alternatives[index] = alternative.register;
 			}
-			mitos::TypeId superposition_type = declared_element == mitos::TYPE_ID_ANY
+			mitos::TypeId spread_type = declared_element == mitos::TYPE_ID_ANY
 				&& actual_element != mitos::TYPE_ID_ANY
-				? intern_superposition_type(lowerer, actual_element) : node.runtime_type;
-			if (lowerer.failed || superposition_type == mitos::TYPE_ID_INVALID)
+				? intern_spread_type(lowerer, actual_element) : node.runtime_type;
+			if (lowerer.failed || spread_type == mitos::TYPE_ID_INVALID)
 			{
-				lowerer.fail("MIR superpose could not intern its runtime TypeId");
+				lowerer.fail("MIR spread could not intern its runtime TypeId");
 				return { };
 			}
 			if (provenance_only)
 			{
 				return {
-					.type_id = superposition_type,
+					.type_id = spread_type,
 					.alternatives = alternative_values,
 					.alternatives_node = node_id,
 					.provenance_only = true,
 					.lazy = new_lazy_materialization(lowerer),
 				};
 			}
-			uint superposition = new_register(lowerer);
+			uint spread = new_register(lowerer);
 			emit(lowerer, {
-				.opcode = SUPERPOSE,
-				.destination = superposition,
-				.b = (uint)superposition_type,
+				.opcode = SPREAD,
+				.destination = spread,
+				.b = (uint)spread_type,
 				.operand_start = append_operands(lowerer, alternatives),
 				.operand_count = (uint)alternatives.len,
 				.immediate = (long)node.descriptor,
 			});
 			return {
-				.register = superposition,
-				.type_id = superposition_type,
+				.register = spread,
+				.type_id = spread_type,
 				.alternatives = alternative_values,
 				.alternatives_node = node_id,
 			};
-		case DELTA_COLLAPSE:
+		case DELTA_GATHER:
 			if (node.inputs.len != 1
 				|| !mitos::type_id_is_valid(&lowerer.source.types, node.runtime_type)
 				|| !mitos::type_id_is_valid(&lowerer.source.types, node.result_type))
 			{
-				lowerer.fail("MIR collapse node has invalid arity or TypeIds");
+				lowerer.fail("MIR gather node has invalid arity or TypeIds");
 				return { };
 			}
-			LoweredValue collapsed_input = lower_node(
+			LoweredValue gathered_input = lower_node(
 				lowerer, node.inputs[0], scope, depth + 1
 			);
-			if (lowerer.failed || collapsed_input.pending_effect) return collapsed_input;
-			collapsed_input = materialize_runtime_value(
-				lowerer, collapsed_input, depth + 1
+			if (lowerer.failed || gathered_input.pending_effect) return gathered_input;
+			gathered_input = materialize_runtime_value(
+				lowerer, gathered_input, depth + 1
 			);
 			if (lowerer.failed) return { };
-			mitos::TypeId collapsed_element;
-			if (!superposition_element_type(lowerer, collapsed_input.type_id, &collapsed_element)
+			mitos::TypeId gathered_element;
+			if (!spread_element_type(lowerer, gathered_input.type_id, &gathered_element)
 				|| (node.result_type != mitos::TYPE_ID_ANY
-					&& collapsed_element != node.result_type))
+					&& gathered_element != node.result_type))
 			{
-				lowerer.fail("collapse strictly requires a superposition");
+				lowerer.fail("gather strictly requires a spread");
 				return { };
 			}
 			mitos::TypeId array_type = node.result_type == mitos::TYPE_ID_ANY
-				&& collapsed_element != mitos::TYPE_ID_ANY
-				? intern_array_type(lowerer, collapsed_element) : node.runtime_type;
+				&& gathered_element != mitos::TYPE_ID_ANY
+				? intern_array_type(lowerer, gathered_element) : node.runtime_type;
 			if (lowerer.failed || array_type == mitos::TYPE_ID_INVALID)
 			{
-				lowerer.fail("collapse could not intern its Array result TypeId");
+				lowerer.fail("gather could not intern its Array result TypeId");
 				return { };
 			}
-			uint collapsed = new_register(lowerer);
+			uint gathered = new_register(lowerer);
 			emit(lowerer, {
-				.opcode = COLLAPSE,
-				.destination = collapsed,
-				.a = collapsed_input.register,
+				.opcode = GATHER,
+				.destination = gathered,
+				.a = gathered_input.register,
 				.b = (uint)array_type,
-				.immediate = (long)collapsed_element,
+				.immediate = (long)gathered_element,
 			});
-			return { .register = collapsed, .type_id = array_type };
+			return { .register = gathered, .type_id = array_type };
 		case DELTA_PRIMITIVE:
 			if (node.descriptor >= lowerer.source.primitives.len || node.inputs.len != 2)
 			{
@@ -3223,7 +3223,7 @@ fn LoweredValue lower_node(
 				return { };
 			}
 			mitos::TypeId primitive_type = lifted
-				? intern_superposition_type(lowerer, descriptor.result) : descriptor.result;
+				? intern_spread_type(lowerer, descriptor.result) : descriptor.result;
 			if (lowerer.failed) return { };
 			uint primitive = new_register(lowerer);
 			emit(lowerer, {
@@ -3318,7 +3318,7 @@ fn LoweredValue lower_node(
 				return { };
 			}
 			mitos::TypeId lowered_type = lifted
-				? intern_superposition_type(lowerer, constructed_type) : constructed_type;
+				? intern_spread_type(lowerer, constructed_type) : constructed_type;
 			if (lowerer.failed) return { };
 			if (provenance_only)
 			{
@@ -3598,12 +3598,12 @@ fn LoweredValue lower_node(
 				if (lowerer.failed) return { };
 				if (effect_arguments[index].pending_effect) return effect_arguments[index];
 				mitos::TypeId expected_argument = node.types[index];
-				if (superposition_element_type(
+				if (spread_element_type(
 					lowerer, effect_arguments[index].type_id, null
 				))
 				{
 					lowerer.fail(
-						"effect operation arguments cannot be superpositions; superpose the effect calls explicitly"
+						"effect operation arguments cannot be spreads; spread the effect calls explicitly"
 					);
 					return { };
 				}
@@ -3780,7 +3780,7 @@ fn LoweredValue lower_node(
 				);
 				lowerer.provenance_field_sets.push(applied_alternatives);
 				if (alternatives_source.kind
-					== mitos::DeltaNodeKind.DELTA_SUPERPOSE)
+					== mitos::DeltaNodeKind.DELTA_SPREAD)
 				{
 					uint[] registers = alloc::new_array(
 						lowerer.allocator, uint, (sz)callee.alternatives.len
@@ -3822,13 +3822,13 @@ fn LoweredValue lower_node(
 					{
 						element_type = mitos::TYPE_ID_ANY;
 					}
-					mitos::TypeId distributed_type = intern_superposition_type(
+					mitos::TypeId distributed_type = intern_spread_type(
 						lowerer, element_type
 					);
 					if (lowerer.failed) return { };
 					uint distributed = new_register(lowerer);
 					emit(lowerer, {
-						.opcode = SUPERPOSE,
+						.opcode = SPREAD,
 						.destination = distributed,
 						.b = (uint)distributed_type,
 						.operand_start = append_operands(lowerer, registers),
@@ -3988,7 +3988,7 @@ fn LoweredValue lower_node(
 						lowerer, argument.type_id
 					);
 					direct_lifted = direct_lifted
-						|| superposition_element_type(lowerer, argument.type_id, null);
+						|| spread_element_type(lowerer, argument.type_id, null);
 					if (expected != mitos::TYPE_ID_ANY
 						&& !mitos::type_is_subtype(
 							&lowerer.source.types, actual_type, expected
@@ -4052,7 +4052,7 @@ fn LoweredValue lower_node(
 					concrete_result = static_lambda_result_type(
 						lowerer, static_callee, concrete_result
 					);
-					mitos::TypeId lifted_result = intern_superposition_type(
+					mitos::TypeId lifted_result = intern_spread_type(
 						lowerer, concrete_result
 					);
 					if (lowerer.failed) return { };
@@ -4089,7 +4089,7 @@ fn LoweredValue lower_node(
 					depth + 1
 				);
 			}
-			bool lifted = superposition_element_type(lowerer, callee.type_id, null);
+			bool lifted = spread_element_type(lowerer, callee.type_id, null);
 			mitos::TypeId callee_type = branch_runtime_type(lowerer, callee.type_id);
 			mitos::TypeDescriptor* callee_descriptor = mitos::type_descriptor(
 				&lowerer.source.types, callee_type
@@ -4128,7 +4128,7 @@ fn LoweredValue lower_node(
 				);
 				if (lowerer.failed) return { };
 				arguments[index - 1] = argument.register;
-				lifted = lifted || superposition_element_type(
+				lifted = lifted || spread_element_type(
 					lowerer, argument.type_id, null
 				);
 			}
@@ -4140,7 +4140,7 @@ fn LoweredValue lower_node(
 				concrete_result = callee_descriptor.function_result;
 			}
 			mitos::TypeId application_type = lifted
-				? intern_superposition_type(lowerer, concrete_result) : concrete_result;
+				? intern_spread_type(lowerer, concrete_result) : concrete_result;
 			if (lowerer.failed) return { };
 			uint applied = new_register(lowerer);
 			emit(lowerer, {
@@ -4308,7 +4308,7 @@ fn LoweredValue materialize_external_effect(
 		argument = materialize_runtime_value(lowerer, argument, 0);
 		if (lowerer.failed) return { };
 		arguments[index] = argument.register;
-		lifted = lifted || superposition_element_type(
+		lifted = lifted || spread_element_type(
 			lowerer, argument.type_id, null
 		);
 	}
@@ -4316,7 +4316,7 @@ fn LoweredValue materialize_external_effect(
 	mitos::TypeId result_type = effect_node && effect_node.result_type
 		? effect_node.result_type : mitos::TYPE_ID_ANY;
 	mitos::TypeId lowered_result_type = lifted
-		? intern_superposition_type(lowerer, result_type) : result_type;
+		? intern_spread_type(lowerer, result_type) : result_type;
 	if (lowerer.failed) return { };
 	ulong packed = ((ulong)request.effect_instance << 32)
 		| (ulong)(uint)result_type;

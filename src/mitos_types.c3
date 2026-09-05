@@ -19,7 +19,7 @@ const TypeId TYPE_ID_UNIT = (TypeId)6;
 const TypeId TYPE_ID_STRING = (TypeId)7;
 const TypeId TYPE_ID_ARRAY = (TypeId)8;
 const TypeId TYPE_ID_FUNCTION = (TypeId)9;
-const TypeId TYPE_ID_SUPERPOSITION = (TypeId)10;
+const TypeId TYPE_ID_SPREAD = (TypeId)10;
 const TypeId TYPE_ID_CELL = (TypeId)11;
 const usz MITOS_DEFAULT_MAX_TYPES = 16_384;
 const usz MITOS_MAX_TYPE_FORMAT_DEPTH = 256;
@@ -984,7 +984,7 @@ fn bool type_registry_bootstrap(TypeRegistry* registry) @private
 		registry.allocator, "Function", TYPE_DESCRIPTOR_CONCRETE, TYPE_ID_ANY, 0,
 		LAYOUT_CALLABLE, COPY_AFFINE, false, 0, 1, 0, TYPE_ID_INVALID, span
 	)) && type_registry_append(registry, builtin_type_descriptor(
-		registry.allocator, "Superposition", TYPE_DESCRIPTOR_CONCRETE, TYPE_ID_ANY, 1,
+		registry.allocator, "Spread", TYPE_DESCRIPTOR_CONCRETE, TYPE_ID_ANY, 1,
 		LAYOUT_SEQUENCE, COPY_SHARED_IMMUTABLE, false, 0, 1, 0, TYPE_ID_INVALID, span
 	)) && type_registry_append(registry, builtin_type_descriptor(
 		registry.allocator, "Cell", TYPE_DESCRIPTOR_CONCRETE, TYPE_ID_ANY, 1,
@@ -2225,13 +2225,13 @@ fn TypeRegistryBuildResult build_type_registry(
 
 		TypeId existing = find_type_by_key(&result.registry, &type_decl.key);
 		TypeId reserved = find_type(&result.registry, type_decl.name);
-		if (reserved == TYPE_ID_SUPERPOSITION || reserved == TYPE_ID_CELL)
+		if (reserved == TYPE_ID_SPREAD || reserved == TYPE_ID_CELL)
 		{
 			types_add_diagnostic(
 				&diagnostics, allocator,
 				reserved == TYPE_ID_CELL
 					? "Cell is an opaque runtime type constructor and cannot be redeclared"
-					: "Superposition is a reserved type constructor and cannot be redeclared",
+					: "Spread is a reserved type constructor and cannot be redeclared",
 				type_decl.span
 			);
 			continue;

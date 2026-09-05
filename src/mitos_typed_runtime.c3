@@ -25,7 +25,7 @@ enum TypedDeltaValueKind : char
  TYPED_VALUE_CLOSURE,
  TYPED_VALUE_TYPE,
  TYPED_VALUE_ARRAY,
- TYPED_VALUE_SUPERPOSITION,
+ TYPED_VALUE_SPREAD,
  TYPED_VALUE_CELL,
  TYPED_VALUE_EFFECT_REQUEST,
 }
@@ -1622,7 +1622,7 @@ fn bool typed_delta_value_has_live_cell(
   case TYPED_VALUE_ARRAY:
    foreach (element : value.elements)
     if (typed_delta_value_has_live_cell(context, element, depth + 1)) return true;
-  case TYPED_VALUE_SUPERPOSITION:
+  case TYPED_VALUE_SPREAD:
    foreach (&alternative : value.alternatives)
     if (typed_delta_value_has_live_cell(
      context, alternative.value, depth + 1
@@ -1677,7 +1677,7 @@ fn bool typed_delta_immutable_copyable(
     if (!typed_delta_immutable_copyable(
      context, element, depth + 1
     )) return false;
-  case TYPED_VALUE_SUPERPOSITION:
+  case TYPED_VALUE_SPREAD:
    foreach (&alternative : value.alternatives)
     if (!typed_delta_immutable_copyable(
      context, alternative.value, depth + 1
@@ -2314,7 +2314,7 @@ fn void typed_delta_free_alternatives(
 	alloc::free(context.allocator, alternatives);
 }
 
-fn TypedDeltaValue* typed_delta_superposition_owned(
+fn TypedDeltaValue* typed_delta_spread_owned(
 	TypedDeltaContext* context,
 	TypedDeltaAlternative[] alternatives,
 	ulong origin
@@ -2324,7 +2324,7 @@ fn TypedDeltaValue* typed_delta_superposition_owned(
 	{
 		typed_delta_fail(
 			context,
-			"superposition must contain a stable origin and at least one compatible alternative"
+			"spread must contain a stable origin and at least one compatible alternative"
 		);
 		typed_delta_free_alternatives(context, alternatives);
 		return null;
@@ -2334,7 +2334,7 @@ fn TypedDeltaValue* typed_delta_superposition_owned(
 		if (typed_delta_value_has_live_cell(context, alternative.value))
 		{
 			if (!context.failed) typed_delta_fail(
-				context, "live Cell cannot be embedded in a superposition"
+				context, "live Cell cannot be embedded in a spread"
 			);
 			typed_delta_free_alternatives(context, alternatives);
 			return null;
@@ -2344,10 +2344,10 @@ fn TypedDeltaValue* typed_delta_superposition_owned(
 	foreach (&alternative : alternatives)
 	{
 		if (!alternative.value
-			|| alternative.value.kind == TYPED_VALUE_SUPERPOSITION
+			|| alternative.value.kind == TYPED_VALUE_SPREAD
 			|| (element_type && alternative.value.type_id != element_type))
 		{
-			typed_delta_fail(context, "superposition alternatives must have one concrete runtime TypeId");
+			typed_delta_fail(context, "spread alternatives must have one concrete runtime TypeId");
 			typed_delta_free_alternatives(context, alternatives);
 			return null;
 		}
@@ -2357,13 +2357,13 @@ fn TypedDeltaValue* typed_delta_superposition_owned(
 	{
 		typed_delta_fail(
 			context,
-			"superposition alternatives require a concrete runtime TypeId"
+			"spread alternatives require a concrete runtime TypeId"
 		);
 		typed_delta_free_alternatives(context, alternatives);
 		return null;
 	}
 	mitos::TypeId aggregate_type = typed_delta_aggregate_type(
-		context, mitos::TYPE_ID_SUPERPOSITION, element_type
+		context, mitos::TYPE_ID_SPREAD, element_type
 	);
 	if (!aggregate_type)
 	{
@@ -2371,7 +2371,7 @@ fn TypedDeltaValue* typed_delta_superposition_owned(
 		return null;
 	}
 	TypedDeltaValue* value = typed_delta_value(context, {
-		.kind = TYPED_VALUE_SUPERPOSITION,
+		.kind = TYPED_VALUE_SPREAD,
 		.type_id = aggregate_type,
 		.alternatives = alternatives,
 		.origin = origin,
@@ -2832,7 +2832,7 @@ fn bool typed_delta_equal(
      context, element, right.elements[index], depth + 1
     )) return false;
    return true;
-  case TYPED_VALUE_SUPERPOSITION:
+  case TYPED_VALUE_SPREAD:
    if (left.type_id != right.type_id
     || left.origin != right.origin
     || left.alternatives.len != right.alternatives.len) return false;
@@ -3101,7 +3101,7 @@ fn TypedDeltaHostDisposition typed_delta_invoke_external(
  foreach (argument : request.effect_arguments)
  {
   if (argument.kind == TYPED_VALUE_ARRAY
-   || argument.kind == TYPED_VALUE_SUPERPOSITION)
+   || argument.kind == TYPED_VALUE_SPREAD)
   {
    typed_delta_fail(context, "external effect host helpers do not accept aggregate values");
    return HOST_FAIL;
@@ -3911,7 +3911,7 @@ fn bool typed_delta_collect_assignments(
 	*result = { };
 	if (selections.len > TYPED_DELTA_MAX_NATIVE_DEPTH)
 	{
-		typed_delta_fail(context, "superposition assignment merge exceeds its cursor bound");
+		typed_delta_fail(context, "spread assignment merge exceeds its cursor bound");
 		return false;
 	}
 	usz capacity = 0;
@@ -3924,7 +3924,7 @@ fn bool typed_delta_collect_assignments(
 			{
 				typed_delta_fail(
 					context,
-					"superposition assignment metadata is not canonical"
+					"spread assignment metadata is not canonical"
 				);
 				return false;
 			}
@@ -3932,7 +3932,7 @@ fn bool typed_delta_collect_assignments(
 		}
 		if (selection.assignments.len > usz::max - capacity)
 		{
-			typed_delta_fail(context, "superposition assignment metadata exceeds resource bounds");
+			typed_delta_fail(context, "spread assignment metadata exceeds resource bounds");
 			return false;
 		}
 		capacity += selection.assignments.len;
@@ -3942,7 +3942,7 @@ fn bool typed_delta_collect_assignments(
 	if (capacity > TYPED_DELTA_MAX_ASSIGNMENTS
 		|| capacity > byte_limit / (usz)TypedDeltaAssignment::size)
 	{
-		typed_delta_fail(context, "superposition assignment metadata exceeds resource bounds");
+		typed_delta_fail(context, "spread assignment metadata exceeds resource bounds");
 		return false;
 	}
 	if (!capacity) return true;
@@ -4086,9 +4086,9 @@ fn bool typed_delta_push_alternative(
 	mitos::TypeId* element_type
 ) @private
 {
-	if (!value || value.kind == TYPED_VALUE_SUPERPOSITION)
+	if (!value || value.kind == TYPED_VALUE_SPREAD)
 	{
-		typed_delta_fail(context, "nested superposition was not flattened");
+		typed_delta_fail(context, "nested spread was not flattened");
 		alloc::free(context.allocator, assignments);
 		return false;
 	}
@@ -4108,7 +4108,7 @@ fn bool typed_delta_push_alternative(
 			byte_limit - context.owned_bytes
 		) / (usz)TypedDeltaAlternative::size)
 	{
-		typed_delta_fail(context, "superposition Cartesian product exceeds its resource bound");
+		typed_delta_fail(context, "spread Cartesian product exceeds its resource bound");
 		alloc::free(context.allocator, assignments);
 		return false;
 	}
@@ -4129,7 +4129,7 @@ fn bool typed_delta_append_flattened(
 		alloc::free(context.allocator, base_assignments);
 		return false;
 	}
-	if (value.kind != TYPED_VALUE_SUPERPOSITION)
+	if (value.kind != TYPED_VALUE_SPREAD)
 	{
 		return typed_delta_push_alternative(
 			context, alternatives, value, base_assignments, element_type
@@ -4210,13 +4210,13 @@ fn bool typed_delta_lift_recurse(
 	if (input_index < inputs.len)
 	{
 		TypedDeltaValue* input = inputs[input_index];
-		if (input.kind == TYPED_VALUE_SUPERPOSITION)
+		if (input.kind == TYPED_VALUE_SPREAD)
 		{
 			foreach (&alternative : input.alternatives)
 			{
 				if (!typed_delta_take_step(
 					context,
-					"superposition Cartesian lifting exceeded its evaluation-step bound"
+					"spread Cartesian lifting exceeded its evaluation-step bound"
 				)) return false;
 				if (!typed_delta_selection_compatible(
 					selections, input_index, alternative.assignments
@@ -4278,7 +4278,7 @@ fn TypedDeltaValue* typed_delta_lift_values(
 	ulong primary_origin = 0;
 	foreach (input : inputs)
 	{
-		if (input.kind != TYPED_VALUE_SUPERPOSITION) continue;
+		if (input.kind != TYPED_VALUE_SPREAD) continue;
 		lifted = true;
 		if (!primary_origin) primary_origin = input.origin;
 	}
@@ -4289,7 +4289,7 @@ fn TypedDeltaValue* typed_delta_lift_values(
 	{
 		if (!typed_delta_value_has_live_cell(context, input)) continue;
 		if (!context.failed) typed_delta_fail(
-			context, "superposition lifting cannot replicate a live Cell"
+			context, "spread lifting cannot replicate a live Cell"
 		);
 		return null;
 	}
@@ -4306,7 +4306,7 @@ fn TypedDeltaValue* typed_delta_lift_values(
 	{
 		typed_delta_fail(
 			context,
-			"superposition Cartesian lifting exceeds its native recursion bound"
+			"spread Cartesian lifting exceeds its native recursion bound"
 		);
 		return null;
 	}
@@ -4334,7 +4334,7 @@ fn TypedDeltaValue* typed_delta_lift_values(
 	}
 	if (!alternatives.len())
 	{
-		typed_delta_fail(context, "superposition correlation left no compatible alternatives");
+		typed_delta_fail(context, "spread correlation left no compatible alternatives");
 		alternatives.free();
 		return null;
 	}
@@ -4346,13 +4346,13 @@ fn TypedDeltaValue* typed_delta_lift_values(
 	}
 	TypedDeltaAlternative[] owned = alternatives.to_array(context.allocator);
 	alternatives.free();
-	TypedDeltaValue* lifted_value = typed_delta_superposition_owned(
+	TypedDeltaValue* lifted_value = typed_delta_spread_owned(
 		context, owned, primary_origin
 	);
 	return lifted_value;
 }
 
-fn TypedDeltaValue* typed_delta_superpose(
+fn TypedDeltaValue* typed_delta_spread(
 	TypedDeltaContext* context,
 	mitos::DeltaNode* node,
 	TypedDeltaEnvironment environment,
@@ -4362,7 +4362,7 @@ fn TypedDeltaValue* typed_delta_superpose(
 	if (!node.descriptor || !node.inputs.len
 		|| node.inputs.len > TYPED_DELTA_MAX_ALTERNATIVES)
 	{
-		typed_delta_fail(context, "superpose requires a stable origin and at least one alternative");
+		typed_delta_fail(context, "spread requires a stable origin and at least one alternative");
 		return null;
 	}
 	List{TypedDeltaAlternative} alternatives;
@@ -4400,7 +4400,7 @@ fn TypedDeltaValue* typed_delta_superpose(
 	}
 	if (!alternatives.len())
 	{
-		typed_delta_fail(context, "superpose contains no compatible flattened alternatives");
+		typed_delta_fail(context, "spread contains no compatible flattened alternatives");
 		alternatives.free();
 		return null;
 	}
@@ -4412,30 +4412,30 @@ fn TypedDeltaValue* typed_delta_superpose(
 	}
 	TypedDeltaAlternative[] owned = alternatives.to_array(context.allocator);
 	alternatives.free();
-	TypedDeltaValue* superposed_value = typed_delta_superposition_owned(
+	TypedDeltaValue* spread_value = typed_delta_spread_owned(
 		context, owned, (ulong)node.descriptor
 	);
-	if (superposed_value && node.result_type != mitos::TYPE_ID_ANY
+	if (spread_value && node.result_type != mitos::TYPE_ID_ANY
 		&& node.static_type && !typed_delta_assert_type(
-			context, superposed_value.type_id, node.static_type
+			context, spread_value.type_id, node.static_type
 		)) return null;
-	return superposed_value;
+	return spread_value;
 }
 
-fn TypedDeltaValue* typed_delta_collapse(
+fn TypedDeltaValue* typed_delta_gather(
 	TypedDeltaContext* context,
 	TypedDeltaValue* value
 ) @private
 {
-	if (!value || value.kind != TYPED_VALUE_SUPERPOSITION)
+	if (!value || value.kind != TYPED_VALUE_SPREAD)
 	{
-		typed_delta_fail(context, "collapse strictly requires a superposition");
+		typed_delta_fail(context, "gather strictly requires a spread");
 		return null;
 	}
 	if (typed_delta_value_has_live_cell(context, value))
 	{
 		if (!context.failed) typed_delta_fail(
-			context, "collapse cannot replicate a live Cell"
+			context, "gather cannot replicate a live Cell"
 		);
 		return null;
 	}
@@ -5070,7 +5070,7 @@ fn bool typed_delta_value_reaches_cell(
   case TYPED_VALUE_ARRAY:
    foreach (element : value.elements)
     if (typed_delta_value_reaches_cell(element, target, depth + 1)) return true;
-  case TYPED_VALUE_SUPERPOSITION:
+  case TYPED_VALUE_SPREAD:
    foreach (&alternative : value.alternatives)
     if (typed_delta_value_reaches_cell(
      alternative.value, target, depth + 1
@@ -5546,29 +5546,29 @@ fn TypedDeltaValue* typed_delta_evaluate(
 				context, node, environment, primitive_inputs[..],
 				TYPED_LIFT_PRIMITIVE, depth
 			);
-		case DELTA_SUPERPOSE:
-			return typed_delta_superpose(context, node, environment, depth);
-		case DELTA_COLLAPSE:
+		case DELTA_SPREAD:
+			return typed_delta_spread(context, node, environment, depth);
+		case DELTA_GATHER:
 			if (node.inputs.len != 1)
 			{
-				typed_delta_fail(context, "collapse requires exactly one input");
+				typed_delta_fail(context, "gather requires exactly one input");
 				return null;
 			}
-			TypedDeltaValue* collapsed_input = typed_delta_evaluate(
+			TypedDeltaValue* gathered_input = typed_delta_evaluate(
 				context, node.inputs[0], environment, depth + 1
 			);
-			if (context.failed || typed_delta_is_effect(collapsed_input))
+			if (context.failed || typed_delta_is_effect(gathered_input))
 			{
-				return collapsed_input;
+				return gathered_input;
 			}
-			TypedDeltaValue* collapsed_value = typed_delta_collapse(
-				context, collapsed_input
+			TypedDeltaValue* gathered_value = typed_delta_gather(
+				context, gathered_input
 			);
-			if (collapsed_value && node.result_type != mitos::TYPE_ID_ANY
+			if (gathered_value && node.result_type != mitos::TYPE_ID_ANY
 				&& node.static_type && !typed_delta_assert_type(
-					context, collapsed_value.type_id, node.static_type
+					context, gathered_value.type_id, node.static_type
 				)) return null;
-			return collapsed_value;
+			return gathered_value;
 		case DELTA_PARALLEL_ROOT: return typed_delta_evaluate(context, node.inputs[0], environment, depth + 1);
 		case DELTA_PARALLEL_JOIN:
 			usz binding_count = node.names.len;
@@ -5638,10 +5638,10 @@ fn TypedDeltaValue* typed_delta_evaluate(
 			}
 			foreach (effect_input : effect_inputs)
 			{
-				if (effect_input.kind != TYPED_VALUE_SUPERPOSITION) continue;
+				if (effect_input.kind != TYPED_VALUE_SPREAD) continue;
 				typed_delta_fail(
 					context,
-					"effect operation arguments cannot be superpositions; superpose the effect calls explicitly"
+					"effect operation arguments cannot be spreads; spread the effect calls explicitly"
 				);
 				return null;
 			}
@@ -5980,8 +5980,8 @@ fn void typed_delta_append_value(
     if (context.failed) return;
    }
    (void)typed_delta_format_append(context, output, "]");
-  case TYPED_VALUE_SUPERPOSITION:
-   if (!typed_delta_format_append(context, output, "superpose(")) return;
+  case TYPED_VALUE_SPREAD:
+   if (!typed_delta_format_append(context, output, "spread(")) return;
    foreach (index, &alternative : value.alternatives)
    {
     if (index && !typed_delta_format_append(context, output, ", ")) return;
@@ -6112,14 +6112,14 @@ fn bool typed_delta_reify_value(
 		typed_delta_fail(context, "typed value exceeds practical reification depth");
 		return false;
 	}
-	if (value.kind == TYPED_VALUE_SUPERPOSITION)
+	if (value.kind == TYPED_VALUE_SPREAD)
 	{
 		usz scratch_bytes;
 		if (value.alternatives.len > usz::max / (usz)long::size)
 		{
 			typed_delta_fail(
 				context,
-				"superposition reification exceeds its resource bound"
+				"spread reification exceeds its resource bound"
 			);
 			return false;
 		}

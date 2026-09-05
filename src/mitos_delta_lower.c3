@@ -570,7 +570,7 @@ fn TypeId delta_known_node_type(DeltaProgramLowerer* lowerer, DeltaNodeId node_i
 {
 	if (!node_id || (usz)node_id > (usz)lowerer.nodes.len()) return TYPE_ID_ANY;
 	DeltaNode* node = &lowerer.nodes[(sz)node_id - 1];
-	if (node.kind == DELTA_SUPERPOSE) return node.result_type;
+	if (node.kind == DELTA_SPREAD) return node.result_type;
 	return node.runtime_type ? node.runtime_type : node.static_type;
 }
 
@@ -654,11 +654,11 @@ fn DeltaNodeId delta_lower_application(
 				.inputs = inputs,
 			}, expression.span);
 		}
-		if (!lexical_callee && name == "superpose")
+		if (!lexical_callee && name == "spread")
 		{
 			if (!arity)
 			{
-				delta_lower_error(lowerer, "superpose requires at least one branch", expression.span);
+				delta_lower_error(lowerer, "spread requires at least one branch", expression.span);
 				return DELTA_NODE_INVALID;
 			}
 			DeltaNodeId[] inputs = alloc::new_array(lowerer.allocator, DeltaNodeId, (sz)arity);
@@ -680,7 +680,7 @@ fn DeltaNodeId delta_lower_application(
 				{
 					delta_lower_error(
 						lowerer,
-						"superpose branches must have one concrete runtime type",
+						"spread branches must have one concrete runtime type",
 						argument.span
 					);
 					alloc::free(lowerer.allocator, inputs);
@@ -689,11 +689,11 @@ fn DeltaNodeId delta_lower_application(
 			}
 			if (element_type == TYPE_ID_INVALID) element_type = TYPE_ID_ANY;
 			TypeId runtime_type = delta_intern_unary_runtime_type(
-				lowerer, TYPE_ID_SUPERPOSITION, element_type, expression.span
+				lowerer, TYPE_ID_SPREAD, element_type, expression.span
 			);
 			TypeId[1] types = { element_type };
 			return delta_node_with_span(lowerer, {
-				.kind = DELTA_SUPERPOSE,
+				.kind = DELTA_SPREAD,
 				.static_type = runtime_type,
 				.runtime_type = runtime_type,
 				.result_type = element_type,
@@ -702,7 +702,7 @@ fn DeltaNodeId delta_lower_application(
 				.inputs = inputs,
 			}, expression.span);
 		}
-		if (!lexical_callee && name == "collapse" && arity == 1)
+		if (!lexical_callee && name == "gather" && arity == 1)
 		{
 			DeltaNodeId[] inputs = alloc::new_array(lowerer.allocator, DeltaNodeId, 1);
 			inputs[0] = delta_lower_expression(lowerer, application.arguments[0], scope);
@@ -711,7 +711,7 @@ fn DeltaNodeId delta_lower_application(
 			if (input_type != TYPE_ID_ANY && input_type != TYPE_ID_INVALID)
 			{
 				TypeDescriptor* descriptor = type_descriptor(&lowerer.program.types, input_type);
-				if (descriptor && descriptor.constructor == TYPE_ID_SUPERPOSITION
+				if (descriptor && descriptor.constructor == TYPE_ID_SPREAD
 					&& descriptor.arguments.len == 1)
 				{
 					element_type = descriptor.arguments[0];
@@ -722,7 +722,7 @@ fn DeltaNodeId delta_lower_application(
 			);
 			TypeId[1] types = { element_type };
 			return delta_node_with_span(lowerer, {
-				.kind = DELTA_COLLAPSE,
+				.kind = DELTA_GATHER,
 				.static_type = runtime_type,
 				.runtime_type = runtime_type,
 				.result_type = element_type,
@@ -731,9 +731,9 @@ fn DeltaNodeId delta_lower_application(
 				.inputs = inputs,
 			}, expression.span);
 		}
-		if (!lexical_callee && name == "collapse")
+		if (!lexical_callee && name == "gather")
 		{
-			delta_lower_error(lowerer, "collapse expects exactly one argument", expression.span);
+			delta_lower_error(lowerer, "gather expects exactly one argument", expression.span);
 			return DELTA_NODE_INVALID;
 		}
 		if (!lexical_callee && name == "typeOf" && arity == 1)
@@ -1326,7 +1326,7 @@ fn DeltaConstructorDescriptor[] delta_build_constructors(
 		if (!constructor_type)
 		{
 			TypeId reserved = find_type(&lowerer.program.types, type_decl.name);
-			if (reserved <= TYPE_ID_SUPERPOSITION) constructor_type = reserved;
+			if (reserved <= TYPE_ID_SPREAD) constructor_type = reserved;
 		}
 		TypeDescriptor* type = type_descriptor(&lowerer.program.types, constructor_type);
 		SymbolKey* constructor_key = type && constructor_type <= TYPE_ID_CELL
@@ -1500,7 +1500,7 @@ fn void delta_preintern_aggregate_types(DeltaProgramLowerer* lowerer) @private
 		TypeId descriptor_id = descriptor.id;
 		MitosSpan descriptor_span = descriptor.span;
 		(void)delta_intern_unary_runtime_type(
-			lowerer, TYPE_ID_SUPERPOSITION, descriptor_id, descriptor_span
+			lowerer, TYPE_ID_SPREAD, descriptor_id, descriptor_span
 		);
 		(void)delta_intern_unary_runtime_type(
 			lowerer, TYPE_ID_ARRAY, descriptor_id, descriptor_span
@@ -1517,7 +1517,7 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 		.feature_manifest = delta_feature_manifest(
 			DELTA_V4_CORE_REQUIRED_FEATURES,
 			DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS | DELTA_FEATURE_PARALLEL
-				| DELTA_FEATURE_HOST | DELTA_FEATURE_SUPERPOSITION | DELTA_FEATURE_SUSPENSION
+				| DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD | DELTA_FEATURE_SUSPENSION
 		),
 		.effects = {
 			.next_effect_id = (EffectId)1,
@@ -1526,7 +1526,7 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 		.helper_abi = delta_helper_abi_v2(delta_feature_manifest(
 			DELTA_V4_CORE_REQUIRED_FEATURES,
 			DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS | DELTA_FEATURE_PARALLEL
-				| DELTA_FEATURE_HOST | DELTA_FEATURE_SUPERPOSITION | DELTA_FEATURE_SUSPENSION
+				| DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD | DELTA_FEATURE_SUSPENSION
 		)),
 	};
 	if (!source)
@@ -1539,7 +1539,7 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 	result.program.feature_manifest = source.feature_manifest;
 	result.program.feature_manifest.required |= DELTA_V4_CORE_REQUIRED_FEATURES;
 	result.program.feature_manifest.optional |= DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS
-		| DELTA_FEATURE_PARALLEL | DELTA_FEATURE_HOST | DELTA_FEATURE_SUPERPOSITION
+		| DELTA_FEATURE_PARALLEL | DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD
 		| DELTA_FEATURE_SUSPENSION;
 	result.program.helper_abi.features = result.program.feature_manifest;
 	result.diagnostics = validate_program(source, allocator);

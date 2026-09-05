@@ -28,7 +28,7 @@ build/mitos aot-run ARTIFACT
 - `eval` wraps one source expression in `main()` and runs the resulting Delta image.
 - `repl` retains single-line nominal declarations such as `abstract Number` and `type I64 is Number`, annotated bindings such as `x of I64 := 20`, strings, effects, and methods. Effect rows use `effect`, and operation multiplicity is written on each declaration as `multi operation(...)`; stateful handlers use `resumeWithState(value, next_state)`. Every successful entry reparses the retained source and lowers the current program into a fresh `DeltaProgram`; any MIR execution specializes that program image. A same-name, same-arity, same-parameter-signature method replaces its prior declaration in place and advances that generic's epoch, which participates in semantic method dispatch so the next call observes the replacement.
 - `aot FILE OUTPUT` atomically writes portable AOT **v4.0** over Delta schema 4.0. A fixed little-endian header carries container major/minor, header length, and checked artifact length. A required manifest is the first record; all following records are tagged, REQUIRED or OPTIONAL, length-delimited, and emitted once in ascending tag order.
-- The image persists the program `ModuleKey`, canonical `SymbolKey` identities and owners, generic/method coherence metadata, resolved effect rows (including open tails), `TypeId`-indexed layout descriptors and copy policies, constructors, primitives, graph/effect/superposition metadata, and schema/helper required and optional capabilities. Runtime registries, storage handles, pointers, callbacks, refcounts, views, live resources, execution contexts, suspension tokens, and resumption tokens are never serialized.
+- The image persists the program `ModuleKey`, canonical `SymbolKey` identities and owners, generic/method coherence metadata, resolved effect rows (including open tails), `TypeId`-indexed layout descriptors and copy policies, constructors, primitives, graph/effect/spread metadata, and schema/helper required and optional capabilities. Runtime registries, storage handles, pointers, callbacks, refcounts, views, live resources, execution contexts, suspension tokens, and resumption tokens are never serialized.
 - `aot-run ARTIFACT` negotiates major/minor capabilities through the manifest. A higher minor loads when every required feature and record is supported; unknown OPTIONAL records are skipped by their checked length, while unknown REQUIRED records and missing, duplicate, misflagged, out-of-order, or feature-incoherent records fail closed. After validation, `aot-run` uses the same required-feature predicate as `jit`: an image requiring a capability MIR does not advertise deliberately selects generic Delta; an image whose required bits are all MIR-supported uses MIR specialization. This selection happens before native emission and is not recovery from native failure. AOT v1, v2, and v3 are deliberately rejected rather than guessed or migrated at load time.
 
 `run` accepts simultaneous `parallel` bindings and uses `--threads N` to bound parallel work while preserving source-order joins and deterministic error precedence. Thread counts must be from 1 through 256. Source input is limited to 16 MiB; decoded string literals are limited to 1 MiB; and AOT artifacts are limited to 64 MiB. Before allocating decoded collections, the AOT reader proves structural bounds using checked lengths, count ceilings, bounded record readers, and one cumulative allocation budget. After reconstruction it validates all semantic identities, owners, rows, layouts, local-ID mappings, and graph references before execution.
@@ -37,11 +37,13 @@ External `Console` and `IO` operations are host effects. Execution requires a co
 
 `handle COMPUTATION with state := INITIAL:` provides lexical logical state without mutable language bindings. Stateful operation clauses resume with `resumeWithState(value, next_state)`, committing that explicit next state; stateless clauses use `resume(value)`. Every multi-shot path receives its explicit immutable snapshot, abort commits nothing, and nested handlers select the nearest boundary. [`examples/state.mitos`](examples/state.mitos) returns both result and final state as a nominal value. `run`, REPL, and `aot-run` use generic Delta for `HANDLER_STATE`; direct `jit` reports the unsupported capability.
 
-`Cell of T` is the opaque affine value type. `Cells of T` is its privileged effect adapter, and only that adapter can create live cells. Each live cell owns a runtime-local authenticated generation-bearing `COPY_AFFINE` storage lease. Checked `create`, `read`, `write`, and consuming `freeze` operations never expose a raw address or serialize live state. Implicit constructor/array embedding, superposition, multi-shot capture, external ABI crossing, practical reification, final-result escape, and sharing one cell across simultaneous parallel roots are rejected deterministically. Independently created branch-local cells may be frozen before returning. `:=` remains immutable definition syntax; this phase adds no reassignment, mutable fields, `SharedCell`, locks, transactions, or mutation operator.
+`Cell of T` is the opaque affine value type. `Cells of T` is its privileged effect adapter, and only that adapter can create live cells. Each live cell owns a runtime-local authenticated generation-bearing `COPY_AFFINE` storage lease. Checked `create`, `read`, `write`, and consuming `freeze` operations never expose a raw address or serialize live state. Implicit constructor/array embedding, inclusion in spreads, multi-shot capture, external ABI crossing, practical reification, final-result escape, and sharing one cell across simultaneous parallel roots are rejected deterministically. Independently created branch-local cells may be frozen before returning. `:=` remains immutable definition syntax; this phase adds no reassignment, mutable fields, `SharedCell`, locks, transactions, or mutation operator.
 
-`superpose(a, b, ...)` is nonempty and eager. Its recursively flattened alternatives must share one concrete runtime `TypeId`, and it produces `Superposition of T`. Operations, constructors, generic calls, lambdas/applications, and matches lift over compatible alternatives. Repeated uses of the same source origin correlate their branch indexes; distinct origins form a lexicographic Cartesian product ordered by origin encounter and branch position. Effect operations remain explicit branch boundaries: use `superpose(Effect.op(a), Effect.op(b))` rather than passing a superposition as one scalar effect argument. Uncollapsed values format as `superpose(a, b)`. `collapse(value)` strictly requires a superposition and returns an ordered `Array of T`, formatted `[a, b]`.
+A spread carries alternatives through shared computation: references to the same spread stay aligned, while independent spreads combine. `spread(a, b, ...)` is nonempty and eager. Its recursively flattened alternatives must share one concrete runtime `TypeId`, and it produces `Spread of T`. Operations, constructors, generic calls, lambdas/applications, and matches lift over compatible alternatives. Repeated uses of the same source origin correlate their branch indexes; distinct origins form a lexicographic Cartesian product ordered by origin encounter and branch position. Effect operations remain explicit branch boundaries: use `spread(Effect.op(a), Effect.op(b))` rather than passing a spread as one scalar effect argument. Ungathered values format as `spread(a, b)`. `gather(value)` strictly requires a spread and preserves its ordered individual results in an `Array of T`, formatted `[a, b]`.
 
-The physical boundary is an observable, origin-marked core `REPLICATOR`: its principal port is `PARENT` and its auxiliaries are `CHILD`. There is no `SUP` core agent; practical superpose/collapse and array operations expose and read back the marked replicator without introducing a second sharing calculus.
+The physical boundary is an observable, origin-marked core `REPLICATOR`: its principal port is `PARENT` and its auxiliaries are `CHILD`. Spreads introduce no separate core agent; practical spread/gather and array operations expose and read back the marked replicator without introducing a second sharing calculus.
+
+**Migration:** Replace `superpose` with `spread`, `collapse` with `gather`, and `Superposition of T` with `Spread of T`; the old built-in names have no compatibility aliases. Sharing, correlation, eager evaluation, and result ordering are unchanged. Regenerate pre-rename AOT artifacts because the canonical built-in identity changed. `TypeId` 10, feature bit positions, opcode/agent ordinals, Delta schema 4.0, helper ABI 2.0, and AOT v4.0 are unchanged.
 
 Diagnostics go to stderr. Method errors print the concrete argument tuple and ambiguity candidates; type assertions print the actual and required types with their source span. Reflected values use canonical nominal syntax—`typeOf(42)` prints `Type of I64`. Successful `run`, `jit`, `eval`, and `aot-run` invocations print the resulting value; `Console` effects may emit additional output during execution.
 
@@ -77,12 +79,12 @@ The AOT output is a portable source-free Delta schema 4.0 artifact, **not a nati
 ./build/mitos aot-run /tmp/cells.mita
 # 84
 
-./build/mitos run examples/superposition.mitos
-./build/mitos jit examples/superposition.mitos
+./build/mitos run examples/spread.mitos
+./build/mitos jit examples/spread.mitos
 # [Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]
 
-./build/mitos aot examples/superposition.mitos /tmp/superposition.mita
-./build/mitos aot-run /tmp/superposition.mita
+./build/mitos aot examples/spread.mitos /tmp/spread.mita
+./build/mitos aot-run /tmp/spread.mita
 # [Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]
 
 ./build/mitos aot examples/effects_abort.mitos /tmp/effects-abort.mita
@@ -97,7 +99,7 @@ printf 'effect Abort:\n  abort(message of String) of I64\nend\nx of I64 := handl
 # 42
 ```
 
-This smoke matrix covers nominal/parametric specificity and `typeOf`, deterministic one-shot abort with continuation erasure, immutable State snapshots, affine Cell lifecycle, multi-shot resumption, parallel effect scheduling, and same-origin correlation plus distinct-origin Cartesian superposition across the supported run/REPL/JIT/AOT boundaries.
+This smoke matrix covers nominal/parametric specificity and `typeOf`, deterministic one-shot abort with continuation erasure, immutable State snapshots, affine Cell lifecycle, multi-shot resumption, parallel effect scheduling, and same-origin correlation plus distinct-origin Cartesian combinations of spreads across the supported run/REPL/JIT/AOT boundaries.
 
 ## Assurance
 
@@ -168,7 +170,7 @@ memory limit because sanitizer shadow mappings need a large address space.
 
 ## Language
 
-A Mitos program contains enums and named functions and defines a zero-argument `main()`. Definitions use `:=`, calls and function declarations always use parentheses, and every block ends in its result expression. `match` is the only branching construct. A `parallel` block declares two or more simultaneous bindings and then computes a result after all bindings finish. `superpose` expresses deterministic alternatives; `collapse` is the explicit observable boundary that returns their ordered array.
+A Mitos program contains enums and named functions and defines a zero-argument `main()`. Definitions use `:=`, calls and function declarations always use parentheses, and every block ends in its result expression. `match` is the only branching construct. A `parallel` block declares two or more simultaneous bindings and then computes a result after all bindings finish. `spread` expresses deterministic alternatives; `gather` is the explicit observable boundary that returns their ordered array.
 
 ```mitos
 enum Choice:
