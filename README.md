@@ -2,6 +2,14 @@
 
 Mitos is a small typed expression language whose sole executable semantic image is an owned `DeltaProgram`. The project is implemented in C3 and vendors MIR as its only native JIT backend; there is no legacy Core execution path.
 
+## Runtime direction and architecture advisor
+
+**Implemented today:** the owned `DeltaProgram` is the shared executable image, not proof of a completed net-native evaluator. The practical runtime recursively evaluates `DeltaNode`s in `typed_delta_evaluate` and reifies values in `typed_delta_finish_result`; local interactions in `src/reductions.c3` are coordinator-serialized. Explicit `parallel` bindings and MIR specialization do not establish an automatic parallel net scheduler.
+
+**Target:** the canonical [Delta runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) governs the next runtime work: ordinary Mitos source → sharing-preserving executable Delta nets → serial reference, automatic parallel CPU, and capability-validated Vulkan-compute evaluation. This means evaluating the nets themselves, not merely a CPU evaluator calling opaque Vulkan FFI, limiting parallelism to explicit roots, or cloning the whole program for each spread alternative. Native code and SPIR-V net-region specialization must preserve Delta sharing rules, polarity, levels, origins, eager spread/gather, and deterministic effects/errors. Foreign libraries and tuned ML kernels are complementary leaf operations, not substitutes for this execution backend.
+
+The read-only `MitosArchitecture` advisor is declared in root [`WATCHDOG.yml`](WATCHDOG.yml), with project advisor enablement in [`.omp/config.yml`](.omp/config.yml). Use `/advisor status` to discover the active session state and `/advisor on` to enable it when needed; repository configuration alone does not promise that an already-running session has refreshed its roster.
+
 ## Build
 
 ```sh

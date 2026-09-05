@@ -4,6 +4,8 @@ Mitos source files use the `.mitos` extension. A complete program declares one o
 
 There is no legacy Core execution path. Surface syntax is parsed only to establish declarations and ownership, then lowered to the typed Delta image that defines execution. The ordinary runtime and the MIR backend consume that image; MIR preserves Delta-first semantics and performs runtime `TypeId` dispatch whenever a call tuple is not statically concrete rather than compiling an abstract tuple as a concrete dispatch choice.
 
+**Runtime scope:** this reference describes current language behavior. An owned image does not imply completed net-native execution: the practical evaluator still recursively evaluates `DeltaNode`s and reifies values. The [canonical runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) targets sharing-preserving executable Delta nets with serial reference, automatic parallel CPU, and Vulkan-compute evaluation—not FFI-only GPU acceleration—without changing the eager spread/gather or deterministic effects/error contracts below.
+
 ## Types
 
 Built-in nominal types are `Any`, `Never`, `Type`, `I64`, `Bool`, `Unit`, `String`, `Function`, `Array`, `Spread`, and `Cell`. Type application uses `of`, never brackets, `::`, unions, or nullable suffixes:
@@ -36,6 +38,8 @@ end
 ```
 
 A single uppercase identifier in a method signature is an implicit method type variable. `where` clauses are intentionally absent.
+
+An explicit result annotation such as `of I64` is a result contract. The [planned validation improvement](docs/DELTA_RUNTIME_PLAN.md) will reject known contradictions before execution and retain runtime enforcement for unknown results; early rejection is not claimed implemented, and this does not introduce a general static type checker.
 
 ## Generic methods and dispatch
 

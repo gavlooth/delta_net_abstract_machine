@@ -1,5 +1,7 @@
 # Next Steps: Encoding Lambda Terms as Δ-Nets
 
+> **Historical encoding guide:** “next steps” and milestone language below concern an earlier lambda-calculus kernel stage, not the current implementation schedule. The [canonical Delta runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) governs ordinary Mitos source → sharing-preserving executable nets → serial reference, automatic parallel CPU, and Vulkan-compute evaluation. The encoding and readback theory remains useful, but an owned program image or opaque Vulkan FFI alone does not complete that runtime target.
+
 This guide uses **encoding** for the operation that constructs a Δ-net graph from
 lambda syntax.
 

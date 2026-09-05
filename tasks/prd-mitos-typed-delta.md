@@ -1,6 +1,8 @@
 [PRD]
 # PRD: Typed Delta-First Mitos
 
+> **Roadmap precedence:** [Delta Runtime Plan](../docs/DELTA_RUNTIME_PLAN.md) governs the next runtime implementation and supersedes this PRD's earlier implementation order and execution-backend non-goals where they conflict. This PRD retains its language contracts, story IDs, and recorded acceptance status; earlier phase statuses and test results are not completion evidence for automatic CPU or Vulkan net evaluation. The owned `DeltaProgram` currently feeds a recursive practical evaluator and value reification, with coordinator-serialized local interactions—not a completed sharing-preserving executable-net backend. The target is ordinary source lowered to executable Delta nets, evaluated by a serial reference, automatic parallel CPU, and capability-validated Vulkan-compute backends, preserving Delta sharing and existing eager spread/gather and deterministic effects/errors. Explicit parallel roots, opaque GPU FFI calls, or whole-program copies per spread alternative do not satisfy that target.
+
 ## 1. Overview
 
 Mitos uses an owned typed `DeltaProgram` as its sole executable semantic image. `run`, `jit`, REPL, AOT creation, and `aot-run` share source lowering, runtime types, generic dispatch, algebraic effects, graph metadata, and observable results. MIR specializes the Delta image; it does not independently compile surface expressions or fall back to another evaluator.
@@ -24,6 +26,8 @@ This phase precedes subsystem implementation. It locks exactly these five seams:
 **Dependency order:** canonical identity → resolved effect rows → persistent data layouts → persistence/helper ABI → host suspension boundary. Downstream parser, lowering, runtime, net, MIR, AOT, REPL, and CLI work starts only after these contracts are fixed.
 
 **Explicit library deferrals:** module/import syntax, collection APIs, scheduler types, FFI syntax, Vulkan types, traits, unions, macros, library implementations, and new core agents are outside this phase. No placeholder library surface or compatibility shim is introduced.
+
+These are foreign-library and source-surface deferrals for the core-lock phase, not a deferral of the Vulkan-compute **net execution backend** in the current roadmap. FFI/resource integration is complementary: it cannot expose optimal evaluation inside arbitrary opaque C, and a native Vulkan binding alone does not implement the backend.
 
 **Security and resource invariants:**
 
@@ -147,6 +151,8 @@ end
 ```
 
 Unresolved single-uppercase identifiers in a method signature are implicit method type variables. Unannotated parameters and results mean `Any`.
+
+An explicit result annotation such as `of I64` is a contract, not a suggestion or implicit conversion. The [planned validation improvement](../docs/DELTA_RUNTIME_PLAN.md) must reject a result already known to contradict that contract before execution, while retaining runtime enforcement when the result is not known. This is not a general static type checker, and early rejection of known result contradictions is not claimed implemented here.
 
 ### 4.4 Type application
 
@@ -432,7 +438,7 @@ Angle brackets, square-bracket generic arguments, `::`, `<:`, `where`, and impli
 - Full reflection over fields, methods, or mutable type construction.
 - Julia world-age semantics.
 - Native object/executable emission from MIR v1.
-- GPU execution or a second JIT backend.
+- GPU execution or a second JIT backend in the original typed-release phase; the current roadmap explicitly adds Vulkan-compute net evaluation.
 - Compatibility loading for AOT v1 or v2 artifacts.
 - Tests that do not defend an observable contract.
 
@@ -849,6 +855,8 @@ end
 - Silently choosing alias, snapshot, or synchronization semantics at a replicator.
 
 ## 12. Implementation Order
+
+This is the retained order for the earlier typed/effect/spread/state work, not the next runtime roadmap; use [Delta Runtime Plan](../docs/DELTA_RUNTIME_PLAN.md) for executable-net, automatic CPU scheduling, and Vulkan backend milestones.
 
 1. Type grammar and owned AST.
 2. Type registry and parametric interning.

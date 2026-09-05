@@ -2,6 +2,8 @@
 
 *A practical guide for this C3 repository*
 
+> **Historical implementation guide:** implementation inventories, file locations, and milestone language below describe an earlier lambda-calculus kernel stage, not the current Mitos runtime. The [canonical Delta runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) governs next work toward sharing-preserving executable nets, automatic parallel CPU scheduling, and Vulkan-compute net evaluation. Retain this guide for its mathematical explanation and sequential-reference discipline, not as completion evidence or a replacement roadmap; an owned image or opaque Vulkan FFI alone is not the target.
+
 ---
 
 If you have ever written a recursive tree-walk interpreter for the lambda

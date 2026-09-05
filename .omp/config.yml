@@ -1,0 +1,4 @@
+# Keep provider/model choice in the user's advisor role configuration.
+# WATCHDOG.yml declares the project-specific read-only reviewer.
+advisor:
+  enabled: true

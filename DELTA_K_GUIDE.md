@@ -1,5 +1,7 @@
 # Guide: finishing ΔK-nets in this C3 project
 
+> **Historical implementation guide:** repository-state claims and the work order below describe an earlier lambda-calculus kernel stage, not current Mitos completion status or authoritative milestones. Use the [canonical Delta runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) for ordinary-source executable nets, automatic parallel CPU scheduling, and Vulkan-compute net evaluation. The mathematical rules and sequential-reference guidance remain useful; neither the existing owned image nor an opaque Vulkan FFI boundary completes that roadmap.
+
 This is the short path through the work. For the full explanation of *why*
 each piece exists—polarity, sharing levels, the two reduction phases, and the
 rest—see `DELTA_K_IMPLEMENTATION_GUIDE.md`.
