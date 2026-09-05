@@ -23,6 +23,13 @@ one semantic contract across a serial reference reducer, automatic parallel CPU 
 reduction, and Vulkan-compute net reduction. Explicit `parallel` remains supported,
 but independent reducible work in ordinary source must be discovered without it.
 
+General native-library interoperability is part of this runtime, not a Vulkan-only
+facility. Automatically overlap independent foreign calls when their declared
+contracts permit it, without requiring `parallel` blocks. This is parallelism
+**between** opaque calls; discovering parallelism inside arbitrary native code is
+still a non-goal. General foreign-call scheduling is a CPU milestone, not deferred
+until the Vulkan backend exists.
+
 Rejected replacements for this destination:
 - A recursive CPU evaluator followed by graph-shaped result reification.
 - CPU evaluation plus opaque Vulkan FFI calls presented as a Vulkan net backend.
@@ -64,6 +71,13 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
 - Existing lambda/method call paths in `mitos_typed_runtime.c3` consult result types
   and assert runtime compatibility. Complete known-contradiction validation and
   cross-backend preservation remain DR-00/DR-02 obligations, not assumptions.
+- `src/delta_runtime.c3` already defines host ABI 2.0, registered handler entries,
+  borrowed call/value views, and READY/SUSPEND/FAIL outcomes. The external invocation
+  path in `src/mitos_typed_runtime.c3` calls the registered handler and validates its
+  result; `Console.print` has a built-in adapter. These non-Vulkan effect adapters
+  are an interoperability starting point, not proof of general C bindings or
+  automatic concurrent foreign-call scheduling. ABI 2.0 entries do not currently
+  describe purity, resource conflicts, reentrancy, or thread affinity.
 - Existing assurance infrastructure is described in `README.md` and lives under
   `tools/fuzz/` and `scripts/`. The previously reported 137 tests and bounded
   campaigns covered earlier vocabulary work, not this new runtime destination.
@@ -113,6 +127,17 @@ capability requirements, and static contracts; live pointers, leases, suspension
 and callbacks are runtime-only. Unsupported capabilities are diagnosed before an
 ineligible backend starts; never silently restart after an effect or native failure.
 
+**INV-FFI — contract-driven foreign concurrency.** A foreign call is a schedulable
+net operation with explicit argument/result, dependency, effect, thread-safety,
+affinity, and ownership contracts, not a global serialization barrier by definition.
+Ready independent calls with compatible contracts must be eligible to overlap.
+Purity does not imply reentrancy; thread safety does not imply effect commutativity.
+Unknown contracts take a conservative ordered/nonconcurrent path. Preserve existing
+ordered effects at the actual external observation boundary: sorting completion
+values cannot undo reordered native I/O. Do not speculate, retry, duplicate, or
+coalesce effectful calls merely because arguments match or a continuation is copied.
+Ordinary Delta sharing still applies to a shared pure call and its result.
+
 ## Milestones and acceptance evidence
 
 A milestone is accepted only with dated, reproducible evidence linked beside its ID:
@@ -127,6 +152,11 @@ Specify agent ports, demand/continuation rules, sharing boundaries, copy policie
 phase transitions, and deterministic observation ordering for every practical node.
 Map result annotation validation and runtime checks, separating known contradictions
 from unknown results. Define small source witnesses for each invariant and error path.
+Include general foreign-call bindings and scheduling contracts: supported native ABI
+signatures/layouts, purity/effect ordering, resource alias/conflict domains, reentrancy,
+thread affinity, blocking behavior, callbacks/reentry, and borrowed/retained lifetimes.
+Resolve these before scheduler implementation; version/negotiate added requirements
+instead of treating existing host ABI 2.0 handlers as implicitly concurrency-safe.
 Gate: reviewed rule/ownership matrix covers every current `DeltaNodeKind`, identifies
 recursive host-evaluation escape hatches, and has no unexplained semantic boundary.
 
@@ -156,6 +186,10 @@ Gate: serial net evaluation matches values, concrete types, ordered effect trace
 errors/spans, and resource lifecycles across that matrix; known contradictory returns
 fail validation and unknown invalid returns fail at runtime. The serial net reducer
 becomes the reference for later backends, not an unexamined replacement oracle.
+Include typed bindings/adapters to non-Vulkan native libraries in the host matrix.
+Specify supported scalar/buffer/resource representations and reject unsupported
+signatures/layouts before calling native code. Preserve serial foreign-call results,
+ordered effects/errors, and cleanup as the reference for concurrent execution.
 
 ### DR-03 — automatic parallel CPU reduction
 Dependencies: DR-02. Schedule redexes exposed by ordinary source, not just explicit
@@ -170,6 +204,13 @@ quiescence, not merely an empty queue. Preserve deterministic effect/error commi
 Gate: adversarial overlapping rewrites, allocation/reuse pressure, cancellation, and
 varied worker schedules preserve validated nets and DR-02 observations; ordinary
 recursive/shared workloads visibly perform concurrent redex work without annotations.
+Integrate general foreign-call readiness and conflict/affinity checks into scheduling.
+Use bounded host execution capacity for blocking calls rather than blocking every net
+worker or spawning an unbounded thread per call; count in-flight calls in quiescence.
+Gate additionally: real independent non-Vulkan native calls overlap without explicit
+parallel syntax, while dependent/conflicting/ordered calls remain correctly sequenced.
+Exercise thread-affine and nonreentrant adapters, continued net progress during a
+blocked call, adverse completion/error order, capacity pressure, and cancellation.
 
 ### DR-04 — portable indexed execution image and Vulkan capability baseline
 Dependencies: DR-02. Define versioned fixed-width node/port/wire indices, generation
@@ -210,6 +251,10 @@ live lease, but device copies of an index never become extra ownership or author
 Gate: mixed recursive/spread programs cross ready/suspend/fail/abort boundaries with
 identical results, effect traces, errors, and exactly-once resource retirement on
 serial, parallel CPU, and Vulkan paths, including adverse completion orders.
+Reuse the general CPU host-call service for device-originated foreign operations:
+Vulkan shaders cannot call arbitrary CPU function pointers. Suspend only dependent
+net work; continue eligible device reduction and independent host calls. Include
+non-Vulkan native-library calls in this cross-backend acceptance evidence.
 
 ### DR-07 — optional native and SPIR-V net-region specialization
 Dependencies: DR-02; CPU integration also DR-03, device integration DR-06.
@@ -227,6 +272,10 @@ Run real source workloads: recursive tree processing with closures/nominal dispa
 string/array transformation, correlated spread search, and state/effect pipelines.
 Include inherently serial, low-parallelism, and sharing-heavy controls; tuned ML leaf
 kernels may supplement these workloads but cannot replace net-runtime acceptance.
+Include independent and dependent non-Vulkan foreign calls, plus blocking host work
+overlapped with net reduction. Separate native-library time, host queueing, concurrency,
+and any library-internal threads from net rewrite work; do not claim FFI overlap proves
+parallelism inside the native library or substitutes for CPU/Vulkan net acceptance.
 Report input sizes, expected outputs, hardware/drivers, repetitions/variance, and
 cold/warm compilation separately from end-to-end and steady-state execution time.
 Account for lowering/materialization, rewrites by rule, duplicated versus shared work,
@@ -243,11 +292,36 @@ allowed without a stated calculus, cost model, and proof beyond these measuremen
 
 ## Library boundary and change protocol
 
-Use a minimal versioned host ABI for bounded primitives, immutable buffers, Console/IO,
-and explicit resource lifecycle/completion operations; preserve existing capability
-negotiation rather than inventing a competing library system. Package management and
-broad library expansion are not prerequisites. Arbitrary C remains opaque: optimal
-sharing evaluation applies to visible nets, not computations hidden inside FFI calls.
+Build on the versioned host ABI for general native-library bindings/adapters, immutable
+buffers, Console/IO, and explicit resource lifecycle/completion operations; preserve
+existing capability negotiation rather than inventing a competing library system.
+Long-running/blocking native operations are supported scheduling targets, not excluded
+because early host primitives were bounded. Package management and broad library
+expansion are not prerequisites. Arbitrary C remains opaque: optimal sharing applies
+to visible nets, not computations hidden inside FFI calls.
+
+Foreign scheduling must distinguish:
+- Pure, reentrant operations over immutable/disjoint inputs: automatically run ready
+  independent calls concurrently, subject to capacity and declared affinity.
+- Mutable-resource operations: use authenticated ownership and alias/conflict domains,
+  including foreign global state, not merely unequal handle values. Overlap only if
+  the established effect contract permits it; disjoint buffers alone do not prove this.
+- Ordered observable I/O: preserve invocation/observable commit order. Parallel
+  preparation is valid only when it has no early observable effects and the adapter
+  genuinely supports an ordered commit boundary; result buffering alone is insufficient.
+- Nonreentrant or thread-affine libraries: serialize the relevant conflict domain or
+  dispatch on the required thread, without serializing unrelated eligible foreign work.
+
+Binding metadata is an explicit trust contract, not a proof about arbitrary C. Do not
+infer purity or thread safety from a symbol name, C signature, or Vulkan association.
+Validate supported calling conventions, layouts/lengths, result contracts, and resource
+access before invocation; ordinary in-process FFI is not a native-code sandbox.
+Do not retain ABI 2.0 borrowed views across return or asynchronous submission. Retained
+buffers, callbacks, handler contexts, and library code need explicit lifetime ownership
+until work and permitted callbacks have retired. Define cancellation honestly: dropping
+a continuation does not stop an in-flight native call, undo an external effect, or allow
+its buffers/library to be freed. Reuse authenticated completion identity and exactly-once
+retirement; never implicitly replay a call after failure or cancellation.
 
 Before each change, name its milestone, invariants, dependencies, and acceptance
 witnesses. Compare implementation claims with source, not historical checkmarks.

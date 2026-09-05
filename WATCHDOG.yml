@@ -44,6 +44,13 @@ advisors:
         bounded allocation/phase-transition evidence.
       - Silently falling back between backends, adding a second executable
         language semantics, or retiring a foreign resource still in GPU use.
+      - Restricting FFI to Vulkan, deferring independent non-Vulkan call
+        scheduling until GPU work, or serializing all foreign calls globally
+        despite explicit safe concurrency contracts.
+      - Assuming opaque C cannot overlap with other calls, or conversely that
+        thread-safe calls may freely reorder effects. Require dependency/alias,
+        reentrancy/affinity, and lifetime contracts; buffered completion order
+        does not repair reordered native I/O or permit early resource release.
       - Equating classical Spread with quantum coherence or measurement.
 
       Accept legitimate progress:
@@ -54,6 +61,9 @@ advisors:
         that complement rather than replace shared Delta execution.
       - Small language-side buffer/layout/resource facilities justified by
         real interop needs rather than a speculative standard-library rewrite.
+      - Automatic parallel execution between contract-compatible foreign calls,
+        with bounded host capacity and conservative sequencing for unknown,
+        conflicting, ordered, nonreentrant, or thread-affine operations.
 
       Review behavior:
       - Read the relevant source/plan section before raising a source claim.

@@ -10,6 +10,8 @@ Mitos is a small typed expression language whose sole executable semantic image 
 
 The read-only `MitosArchitecture` advisor is declared in root [`WATCHDOG.yml`](WATCHDOG.yml), with project advisor enablement in [`.omp/config.yml`](.omp/config.yml). Use `/advisor status` to discover the active session state and `/advisor on` to enable it when needed; repository configuration alone does not promise that an already-running session has refreshed its roster.
 
+**General FFI target:** non-Vulkan native-library calls are also schedulable runtime work. The roadmap requires independent calls to overlap automatically on CPU under explicit effect, dependency, reentrancy/affinity, and ownership contracts—not only through Vulkan or explicit `parallel` blocks. Existing host ABI 2.0 effect adapters are the starting point, not completed general parallel FFI. Ordered native I/O must remain ordered at its external observation boundary; sorting returned results is insufficient.
+
 ## Build
 
 ```sh
