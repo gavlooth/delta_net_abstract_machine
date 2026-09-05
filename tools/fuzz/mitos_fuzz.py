@@ -936,6 +936,9 @@ def _make_state_machine(
             self.mutate_and_execute("flip", 0, 1)
             self.recreate_aot()
             self.execute_aot()
+            self.mutate_and_execute("obsolete-major", 0, 0)
+            self.recreate_aot()
+            self.execute_aot()
 
 
         @initialize(case=cases)
@@ -1032,7 +1035,7 @@ def _make_state_machine(
 
         @precondition(lambda self: self.has_artifact)
         @rule(
-            kind=st.sampled_from(("flip", "truncate", "append", "zero")),
+            kind=st.sampled_from(("flip", "truncate", "append", "zero", "obsolete-major")),
             index=st.integers(min_value=0, max_value=ARTIFACT_BYTES - 1),
             value=st.integers(min_value=0, max_value=255),
         )
@@ -1052,7 +1055,9 @@ def _make_state_machine(
             assert self.reference is not None
             expected_output = self.reference[1]
             data = bytearray(raw)
-            if kind == "append" or not data:
+            if kind == "obsolete-major":
+                data[8:12] = (4).to_bytes(4, "little")
+            elif kind == "append" or not data:
                 data.extend(bytes((value,)) * (index % 8 + 1))
             elif kind == "truncate":
                 del data[-(index % min(len(data), 32) + 1) :]
@@ -1070,6 +1075,8 @@ def _make_state_machine(
                 str(self.artifact_path),
                 valid=False,
             )
+            if kind == "obsolete-major" and result.returncode == 0:
+                self.fail("AOT artifact with obsolete container major 4 was accepted")
             if result.returncode == 0 and _normalized_output(result) != expected_output:
                 self.fail(f"AOT mutation {kind} was accepted with changed output")
 

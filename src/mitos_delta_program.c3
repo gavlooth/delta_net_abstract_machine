@@ -3,12 +3,12 @@ module delta_net_abstract_machine::mitos;
 import std::collections::list;
 import std::core::mem;
 
-/** Schema 4.1 and helper ABI 2.1 extend the capability-negotiated v4 container. */
-const uint DELTA_PROGRAM_SCHEMA_MAJOR = 4;
-const uint DELTA_PROGRAM_SCHEMA_MINOR = 1;
+/** Schema 5.0 uses the capability-negotiated AOT 5.0 container and helper ABI 2.1. */
+const uint DELTA_PROGRAM_SCHEMA_MAJOR = 5;
+const uint DELTA_PROGRAM_SCHEMA_MINOR = 0;
 const uint DELTA_HELPER_ABI_MAJOR = 2;
 const uint DELTA_HELPER_ABI_MINOR = 1;
-const uint DELTA_AOT_CONTAINER_MAJOR = 4;
+const uint DELTA_AOT_CONTAINER_MAJOR = 5;
 const uint DELTA_AOT_CONTAINER_MINOR = 0;
 
 typedef DeltaFeatureBits = ulong;
@@ -47,7 +47,7 @@ const DeltaFeatureBits DELTA_FEATURE_ALL_KNOWN =
 	| DELTA_FEATURE_ITERATION_HANDLERS;
 
 const uint DELTA_EFFECT_AGENT_TAG = 32;
-const DeltaFeatureBits DELTA_V4_CORE_REQUIRED_FEATURES =
+const DeltaFeatureBits DELTA_CORE_REQUIRED_FEATURES =
 	DELTA_FEATURE_IDENTITY_KEYS
 	| DELTA_FEATURE_EFFECT_ROWS
 	| DELTA_FEATURE_LAYOUTS
@@ -76,7 +76,7 @@ fn DeltaFeatureManifest delta_feature_manifest(
 	return { .required = required, .optional = optional };
 }
 
-fn DeltaSchemaVersion delta_schema_v4()
+fn DeltaSchemaVersion delta_schema_current()
 {
 	return {
 		.major = DELTA_PROGRAM_SCHEMA_MAJOR,
@@ -103,11 +103,10 @@ const DeltaRecordTag DELTA_RECORD_ROOTS = (DeltaRecordTag)9;
 const DeltaRecordTag DELTA_RECORD_SPANS = (DeltaRecordTag)10;
 const DeltaRecordTag DELTA_RECORD_EFFECTS = (DeltaRecordTag)11;
 const DeltaRecordTag DELTA_RECORD_HELPER_ABI = (DeltaRecordTag)12;
-const DeltaRecordTag DELTA_RECORD_LAST_CORE = DELTA_RECORD_HELPER_ABI;
 const DeltaRecordTag DELTA_RECORD_SOURCE_MODULES = (DeltaRecordTag)13;
 const DeltaRecordTag DELTA_RECORD_LAST_KNOWN = DELTA_RECORD_SOURCE_MODULES;
 
-/** Fixed-width envelope for bounded, length-delimited schema-4 records. */
+/** Fixed-width envelope for bounded, length-delimited schema records. */
 struct DeltaTaggedRecordHeader
 {
 	DeltaRecordTag tag;
@@ -138,7 +137,7 @@ fn bool delta_feature_manifest_is_supported(
 }
 
 /**
- * Schema-4 minor releases are additive and feature negotiated. A higher minor
+ * Minor schema releases are additive and feature negotiated. A higher minor
  * is compatible when every required feature is understood.
  */
 fn bool delta_schema_is_supported(
@@ -329,9 +328,6 @@ struct DeltaEffectDescriptor
 	SymbolKey key;
 	EffectId id;
 	String name;
-	// Kept as a fixed false compatibility field in the in-memory/AOT shape;
-	// multiplicity is defined by each operation descriptor.
-	bool multi;
 	String[] parameters;
 	OperationId[] operations;
 	uint span;
@@ -436,7 +432,7 @@ fn bool delta_helper_abi_is_supported(
 		&& abi.abort_tag == DELTA_ABORT_AGENT_TAG;
 }
 
-fn DeltaHelperAbi delta_helper_abi_v2(DeltaFeatureManifest features)
+fn DeltaHelperAbi delta_helper_abi_current(DeltaFeatureManifest features)
 {
 	return {
 		.major = DELTA_HELPER_ABI_MAJOR,
@@ -2513,7 +2509,7 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 {
 	if (!program) return (DeltaFeatureBits)0;
 	DeltaFeatureBits required =
-		DELTA_V4_CORE_REQUIRED_FEATURES | DELTA_FEATURE_TYPED;
+		DELTA_CORE_REQUIRED_FEATURES | DELTA_FEATURE_TYPED;
 	if (program.source_names.len || program.source_modules.len)
 	{
 		required |= DELTA_FEATURE_SOURCE_MODULES;
@@ -2574,8 +2570,8 @@ fn bool delta_program_feature_coherence(DeltaProgram* program)
 	if (!program
 		|| !delta_feature_manifest_is_valid(program.feature_manifest)
 		|| !delta_feature_manifest_is_valid(program.helper_abi.features)
-		|| (program.feature_manifest.required & DELTA_V4_CORE_REQUIRED_FEATURES)
-			!= DELTA_V4_CORE_REQUIRED_FEATURES
+		|| (program.feature_manifest.required & DELTA_CORE_REQUIRED_FEATURES)
+			!= DELTA_CORE_REQUIRED_FEATURES
 		|| program.feature_manifest.required != program.helper_abi.features.required
 		|| program.feature_manifest.optional != program.helper_abi.features.optional)
 	{

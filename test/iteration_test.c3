@@ -1,4 +1,4 @@
-module delta_net_abstract_machine::core_lock_test;
+module delta_net_abstract_machine::runtime_contract_test;
 
 import delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;

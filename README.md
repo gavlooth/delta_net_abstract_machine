@@ -1,6 +1,6 @@
 # Mitos
 
-Mitos is a small typed expression language whose sole executable semantic image is an owned `DeltaProgram`. The project is implemented in C3 and vendors MIR as its only native JIT backend; there is no legacy Core execution path.
+Mitos is a small typed expression language whose sole executable semantic image is an owned `DeltaProgram`. The project is implemented in C3 and vendors MIR as its only native JIT backend.
 
 ## Runtime direction and architecture advisor
 
@@ -18,7 +18,7 @@ The read-only `MitosArchitecture` advisor is declared in root [`WATCHDOG.yml`](W
 c3c build
 ```
 
-The executable is `build/mitos`. MIR is vendored under `lib/mir`; no alternate JIT backend, surface evaluator, legacy Core normalizer, or interpreter fallback is compiled into the language path.
+The executable is `build/mitos`. MIR is vendored under `lib/mir`; both generic execution and native specialization consume the owned Delta image.
 
 ## Modules and ordered iteration
 
@@ -67,9 +67,9 @@ build/mitos aot-run ARTIFACT
 - `check` parses, validates, and lowers a program without executing it.
 - `eval` wraps one source expression in `main()` and runs the resulting Delta image.
 - `repl` retains single-line nominal declarations such as `abstract Number` and `type I64 is Number`, annotated bindings such as `x of I64 := 20`, strings, effects, and methods. Effect rows use `effect`, and operation multiplicity is written on each declaration as `multi operation(...)`; stateful handlers use `resumeWithState(value, next_state)`. Every successful entry reparses the retained source and lowers the current program into a fresh `DeltaProgram`; any MIR execution specializes that program image. A same-name, same-arity, same-parameter-signature method replaces its prior declaration in place and advances that generic's epoch, which participates in semantic method dispatch so the next call observes the replacement.
-- `aot FILE OUTPUT` atomically writes portable AOT **v4.0** over Delta schema **4.1** and helper ABI **2.1**. A fixed little-endian header carries container major/minor, header length, and checked artifact length. A required manifest is first; following records are tagged, REQUIRED or OPTIONAL, length-delimited, and emitted once in ascending tag order.
-- The image persists canonical program/symbol identities and owners, generic/method coherence, effect rows, typed layouts/copy policies, constructors, primitives, graph/effect/spread metadata, and required/optional capabilities. Source-aware images also retain a bounded source-name/module-owner table and span source IDs; source contents are not embedded. Runtime registries, handles, pointers, callbacks, refcounts, views, live resources, contexts, and suspension/resumption tokens are never serialized.
-- `aot-run ARTIFACT` negotiates major/minor capabilities through the manifest. A higher minor loads when every required feature and record is supported; unknown OPTIONAL records are skipped by their checked length, while unknown REQUIRED records and missing, duplicate, misflagged, out-of-order, or feature-incoherent records fail closed. After validation, `aot-run` uses the same required-feature predicate as `jit`: an image requiring a capability MIR does not advertise deliberately selects generic Delta; an image whose required bits are all MIR-supported uses MIR specialization. This selection happens before native emission and is not recovery from native failure. AOT v1, v2, and v3 are deliberately rejected rather than guessed or migrated at load time.
+- `aot FILE OUTPUT` atomically writes portable AOT **5.0** over Delta schema **5.0** and helper ABI **2.1**. The external host-call ABI is separately **2.0**. A fixed little-endian header carries container major/minor, header length, and checked artifact length. A required manifest is first; all 13 current records are required ascending singletons with checked payload lengths.
+- The image persists canonical program/symbol identities and owners, generic/method coherence, effect rows, typed layouts/copy policies, constructors, primitives, graph/effect/spread metadata, and required/optional capabilities. Every span encodes `source_id`, and every artifact includes the bounded source-name/module-owner record, even for an empty table; the `SOURCE_MODULES` capability is required when the table is nonempty. Source contents are not embedded. Multiplicity belongs to operation descriptors only. Runtime registries, handles, pointers, callbacks, refcounts, views, live resources, contexts, and suspension/resumption tokens are never serialized.
+- `aot-run ARTIFACT` requires container **5.0** and helper ABI **2.1**. Within Delta schema major **5**, higher schema minors load when every required feature and record is supported; unknown OPTIONAL records are skipped by their checked length, while unknown REQUIRED records and missing, duplicate, misflagged, out-of-order, or feature-incoherent records fail closed. After validation, `aot-run` uses the same required-feature predicate as `jit`: an image requiring a capability MIR does not advertise deliberately selects generic Delta; an image whose required bits are all MIR-supported uses MIR specialization. This selection happens before native emission and is not recovery from native failure. Other container or helper ABI versions and other schema majors are rejected; there is no compatibility decoder or upgrader.
 
 `run` accepts simultaneous `parallel` bindings and uses `--threads N` to bound parallel work while preserving source-order joins and deterministic error precedence. Thread counts must be from 1 through 256. Source input is limited to 16 MiB; decoded string literals are limited to 1 MiB; and AOT artifacts are limited to 64 MiB. Before allocating decoded collections, the AOT reader proves structural bounds using checked lengths, count ceilings, bounded record readers, and one cumulative allocation budget. After reconstruction it validates all semantic identities, owners, rows, layouts, local-ID mappings, and graph references before execution.
 
@@ -77,17 +77,15 @@ External `Console` and `IO` operations are host effects. Execution requires a co
 
 `handle COMPUTATION with state := INITIAL:` provides lexical logical state without mutable language bindings. Stateful operation clauses resume with `resumeWithState(value, next_state)`, committing that explicit next state; stateless clauses use `resume(value)`. Every multi-shot path receives its explicit immutable snapshot, abort commits nothing, and nested handlers select the nearest boundary. [`examples/state.mitos`](examples/state.mitos) returns both result and final state as a nominal value. `run`, REPL, and `aot-run` use generic Delta for `HANDLER_STATE`; direct `jit` reports the unsupported capability.
 
-`Cell of T` is the opaque affine value type. `Cells of T` is its privileged effect adapter, and only that adapter can create live cells. Each live cell owns a runtime-local authenticated generation-bearing `COPY_AFFINE` storage lease. Checked `create`, `read`, `write`, and consuming `freeze` operations never expose a raw address or serialize live state. Implicit constructor/array embedding, inclusion in spreads, multi-shot capture, external ABI crossing, practical reification, final-result escape, and sharing one cell across simultaneous parallel roots are rejected deterministically. Independently created branch-local cells may be frozen before returning. `:=` remains immutable definition syntax; this phase adds no reassignment, mutable fields, `SharedCell`, locks, transactions, or mutation operator.
+`Cell of T` is the opaque affine value type. `Cells of T` is its privileged effect adapter, and only that adapter can create live cells. Each live cell owns a runtime-local authenticated generation-bearing `COPY_AFFINE` storage lease. Checked `create`, `read`, `write`, and consuming `freeze` operations never expose a raw address or serialize live state. Implicit constructor/array embedding, inclusion in spreads, multi-shot capture, external ABI crossing, practical reification, final-result escape, and sharing one cell across simultaneous parallel roots are rejected deterministically. Independently created branch-local cells may be frozen before returning. `:=` remains immutable definition syntax; there is no reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator.
 
 A spread carries alternatives through shared computation: references to the same spread stay aligned, while independent spreads combine. `spread(a, b, ...)` is nonempty and eager. Its recursively flattened alternatives must share one concrete runtime `TypeId`, and it produces `Spread of T`. Operations, constructors, generic calls, lambdas/applications, and matches lift over compatible alternatives. Repeated uses of the same source origin correlate their branch indexes; distinct origins form a lexicographic Cartesian product ordered by origin encounter and branch position. Effect operations remain explicit branch boundaries: use `spread(Effect.op(a), Effect.op(b))` rather than passing a spread as one scalar effect argument. Ungathered values format as `spread(a, b)`. `gather(value)` strictly requires a spread and preserves its ordered individual results in an `Array of T`, formatted `[a, b]`.
 
-The physical boundary is an observable, origin-marked core `REPLICATOR`: its principal port is `PARENT` and its auxiliaries are `CHILD`. Spreads introduce no separate core agent; practical spread/gather and array operations expose and read back the marked replicator without introducing a second sharing calculus.
-
-**Migration:** Replace `superpose` with `spread`, `collapse` with `gather`, and `Superposition of T` with `Spread of T`; no compatibility aliases exist. Sharing, correlation, eager evaluation, and ordering are unchanged. Regenerate pre-rename artifacts because the canonical built-in identity changed. Modules/iteration subsequently extend schema 4.1/helper ABI 2.1 through capability negotiation; previous opcode and feature identities, `TypeId` 10, and the AOT v4.0 container remain stable. The external host-call ABI remains 2.0.
+The physical boundary is an observable, origin-marked core `REPLICATOR`: its principal port is `PARENT` and its auxiliaries are `CHILD`. Spreads introduce no separate core agent; practical spread/gather and array operations expose and read back the marked replicator without introducing a second sharing calculus. See [Delta nets](docs/DELTA_NETS.md) for the calculus and runtime boundary.
 
 Diagnostics go to stderr. Method errors print the concrete argument tuple and ambiguity candidates; type assertions print the actual and required types with their source span. Reflected values use canonical nominal syntax—`typeOf(42)` prints `Type of I64`. Successful `run`, `jit`, `eval`, and `aot-run` invocations print the resulting value; `Console` effects may emit additional output during execution.
 
-The AOT output is a portable source-free Delta artifact, **not a native executable, object file, or linkable library**. Native code generation occurs after validation and reconstruction. Imported source files are not needed to run it. No source text, surface AST, legacy Core program, fallback evaluator, or runtime-only state is embedded. Package/network resolution, cross-artifact linking, and general FFI syntax remain deferred.
+The AOT output is a portable source-free Delta artifact, **not a native executable, object file, or linkable library**. Native code generation occurs after validation and reconstruction. Imported source files are not needed to run it. No source text, surface AST, or runtime-only state is embedded. Package/network resolution and cross-artifact linking are not supported; general native-library bindings and automatic foreign-call scheduling are planned in the runtime roadmap.
 
 ```sh
 ./build/mitos check examples/typed_dispatch.mitos
@@ -233,5 +231,11 @@ main():
   end
 end
 ```
+
+This unannotated example runs with `run`. MIR currently rejects its match results
+as operands of integer arithmetic because they are not known as concrete `I64`s;
+`jit` and MIR-selected `aot-run` report that limitation rather than falling back.
+Declaring both variant payloads `value of I64` and `unwrap(choice of Choice) of I64`
+provides the concrete contracts for this example's native path.
 
 See [`mitos_syntax.md`](mitos_syntax.md) for the complete grammar and semantics.

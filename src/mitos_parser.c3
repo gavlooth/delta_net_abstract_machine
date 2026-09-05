@@ -465,28 +465,7 @@ fn TypeExpr* mitos_parse_type_expr(MitosSourceParser* parser) @private
 	Token* name = parser.cursor.peek();
 	if (!name || !name.is("IDENTIFIER"))
 	{
-		String message = "expected a type name";
-		if (name && name.is("DOUBLE_COLON"))
-		{
-			message = "'::' type qualification is forbidden; use nominal names and 'of'";
-		}
-		else if (name && (name.is("LBRACKET") || name.is("RBRACKET")))
-		{
-			message = "square-bracket generic syntax is forbidden; use 'of'";
-		}
-		else if (name && (name.is("LESS") || name.is("GREATER") || name.is("SUBTYPE")))
-		{
-			message = "angle-bracket and '<:' type syntax is forbidden; use 'of' and type-header 'is'";
-		}
-		else if (name && name.is("WHERE"))
-		{
-			message = "'where' clauses are forbidden; use implicit single-uppercase method variables";
-		}
-		else if (name && name.is("PIPE"))
-		{
-			message = "union types are not supported";
-		}
-		mitos_add_error(parser, message, name ? mitos_span(name.span) : mitos_current_span(parser));
+		mitos_add_error(parser, "expected a type name", name ? mitos_span(name.span) : mitos_current_span(parser));
 		return null;
 	}
 	parser.cursor.advance();
@@ -559,38 +538,6 @@ fn TypeExpr* mitos_parse_type_expr(MitosSourceParser* parser) @private
 	expression.span.end = mitos_position(end);
 	arguments.free();
 	return expression;
-}
-
-fn bool mitos_reject_forbidden_type_suffix(MitosSourceParser* parser) @private
-{
-	Token* token = parser.cursor.peek();
-	if (!token) return false;
-	if (token.is("DOUBLE_COLON"))
-	{
-		mitos_add_error(parser, "'::' type qualification is forbidden; use nominal names and 'of'", mitos_span(token.span));
-		return true;
-	}
-	if (token.is("LBRACKET") || token.is("RBRACKET"))
-	{
-		mitos_add_error(parser, "square-bracket generic syntax is forbidden; use 'of'", mitos_span(token.span));
-		return true;
-	}
-	if (token.is("LESS") || token.is("SUBTYPE"))
-	{
-		mitos_add_error(parser, "angle-bracket and '<:' type syntax is forbidden; use 'of' and type-header 'is'", mitos_span(token.span));
-		return true;
-	}
-	if (token.is("WHERE"))
-	{
-		mitos_add_error(parser, "'where' clauses are forbidden", mitos_span(token.span));
-		return true;
-	}
-	if (token.is("PIPE"))
-	{
-		mitos_add_error(parser, "union types are not supported", mitos_span(token.span));
-		return true;
-	}
-	return false;
 }
 
 fn bool mitos_parse_optional_annotation(MitosSourceParser* parser, TypeAnnotation* annotation) @private
@@ -698,16 +645,6 @@ fn bool mitos_at_stop(MitosSourceParser* parser, MitosParseStop stop) @private
 fn bool mitos_parse_effect_row(MitosSourceParser* parser, EffectRow** row) @private
 {
 	*row = null;
-	if (parser.cursor.match("DOES"))
-	{
-		Token* old = parser.cursor.peek(-1);
-		mitos_add_error(
-			parser,
-			"effect rows use 'effect'; 'does' is no longer supported",
-			mitos_span(old.span)
-		);
-		return false;
-	}
 	if (!parser.cursor.match("EFFECT")) return true;
 	Token* start = parser.cursor.peek(-1);
 	List{TypeExpr*} effects;
@@ -1430,10 +1367,13 @@ fn SurfaceExpr* mitos_parse_resume(MitosSourceParser* parser) @private
 	SurfaceExpr* value = mitos_parse_expression(parser);
 	if (!value) return null;
 	SurfaceExpr* next_state = null;
-	Token* comma = null;
-	if (parser.cursor.match("COMMA"))
+	if (stateful)
 	{
-		comma = parser.cursor.peek(-1);
+		if (!mitos_expect(parser, "COMMA", "expected ',' before the next continuation state"))
+		{
+			mitos_free_expression(parser.allocator, value);
+			return null;
+		}
 		next_state = mitos_parse_expression(parser);
 		if (!next_state)
 		{
@@ -1441,30 +1381,9 @@ fn SurfaceExpr* mitos_parse_resume(MitosSourceParser* parser) @private
 			return null;
 		}
 	}
-	else if (stateful)
-	{
-		mitos_add_error(
-			parser,
-			"stateful continuation requires 'resumeWithState(value, next_state)'",
-			mitos_current_span(parser)
-		);
-		mitos_free_expression(parser.allocator, value);
-		return null;
-	}
 	Token* close = mitos_expect(parser, "RPAREN", "expected ')' after the resumed value");
 	if (!close)
 	{
-		mitos_free_expression(parser.allocator, value);
-		mitos_free_expression(parser.allocator, next_state);
-		return null;
-	}
-	if (!stateful && next_state)
-	{
-		mitos_add_error(
-			parser,
-			"stateful continuation syntax is 'resumeWithState(value, next_state)'",
-			mitos_span(comma.span)
-		);
 		mitos_free_expression(parser.allocator, value);
 		mitos_free_expression(parser.allocator, next_state);
 		return null;
@@ -1692,12 +1611,6 @@ fn SurfaceExpr* mitos_parse_atom(MitosSourceParser* parser) @private
 	if (token.is("RETURN"))
 	{
 		mitos_add_error(parser, "'return' is reserved for handler return clauses", mitos_span(token.span));
-		return null;
-	}
-	if (token.is("WHERE") || token.is("DOUBLE_COLON") || token.is("LBRACKET")
-		|| token.is("RBRACKET") || token.is("SUBTYPE") || token.is("PIPE"))
-	{
-		mitos_add_error(parser, "forbidden compatibility type syntax; use nominal 'of' annotations", mitos_span(token.span));
 		return null;
 	}
 	mitos_add_error(parser, "expected an expression", mitos_span(token.span));
@@ -2060,7 +1973,6 @@ fn bool mitos_parse_enum(MitosSourceParser* parser, EnumDecl* declaration) @priv
 	Token* start = mitos_expect(parser, "ENUM", "expected 'enum'");
 	Token* name = mitos_expect(parser, "IDENTIFIER", "expected an enum name");
 	if (!start || !name) return false;
-	if (mitos_reject_forbidden_type_suffix(parser)) return false;
 	List{TypeParameterDecl} type_parameters;
 	type_parameters.init(parser.allocator);
 	SourcePos header_end = name.span.end;
@@ -2169,7 +2081,6 @@ fn bool mitos_parse_type_declaration(MitosSourceParser* parser, TypeDecl* declar
 	bool abstract = start.is("ABSTRACT");
 	Token* name = mitos_expect(parser, "IDENTIFIER", "expected a nominal type name");
 	if (!name) return false;
-	if (mitos_reject_forbidden_type_suffix(parser)) return false;
 	List{TypeParameterDecl} parameters;
 	parameters.init(parser.allocator);
 	SourcePos end_position = name.span.end;
@@ -2285,7 +2196,6 @@ fn bool mitos_parse_effect(MitosSourceParser* parser, EffectDecl* declaration) @
 	if (!start) return false;
 	Token* name = mitos_expect(parser, "IDENTIFIER", "expected an effect name");
 	if (!name) return false;
-	if (mitos_reject_forbidden_type_suffix(parser)) return false;
 	List{TypeParameterDecl} parameters;
 	parameters.init(parser.allocator);
 	SourcePos header_end = name.span.end;
@@ -2395,8 +2305,10 @@ fn bool mitos_parse_function(MitosSourceParser* parser, FunctionDecl* declaratio
 	if (!name) return false;
 	String function_name = mitos_qualified_name(parser, name);
 	defer alloc::free(parser.allocator, function_name);
-	if (mitos_reject_forbidden_type_suffix(parser)
-		|| !mitos_expect(parser, "LPAREN", "expected '(' after the function name")) return false;
+	if (!mitos_expect(parser, "LPAREN", "expected '(' after the function name"))
+	{
+		return false;
+	}
 	List{String} parameters;
 	List{TypeAnnotation} annotations;
 	parameters.init(parser.allocator);
@@ -2421,15 +2333,6 @@ fn bool mitos_parse_function(MitosSourceParser* parser, FunctionDecl* declaratio
 		mitos_free_names(parser.allocator, &parameters);
 		mitos_free_annotations(parser.allocator, &annotations);
 		result.deinit(parser.allocator);
-		return false;
-	}
-	if (parser.cursor.check("WHERE"))
-	{
-		mitos_add_error(parser, "'where' clauses are forbidden; use implicit single-uppercase method variables", mitos_current_span(parser));
-		mitos_free_names(parser.allocator, &parameters);
-		mitos_free_annotations(parser.allocator, &annotations);
-		result.deinit(parser.allocator);
-		if (effect_row) { effect_row.deinit(parser.allocator); alloc::free(parser.allocator, effect_row); }
 		return false;
 	}
 	if (!mitos_expect(parser, "COLON", "expected ':' before the function body"))
@@ -2857,16 +2760,6 @@ fn bool mitos_parse_top_level(
 				effects.push(declaration);
 			}
 		}
-		else if (parser.cursor.check("MULTI"))
-		{
-			Token* old = parser.cursor.advance();
-			mitos_add_error(
-				parser,
-				"'multi effect' is no longer supported; mark individual operations with 'multi'",
-				mitos_span(old.span)
-			);
-			failed = true;
-		}
 		else if (parser.cursor.check("IDENTIFIER"))
 		{
 			FunctionDecl declaration;
@@ -2882,22 +2775,10 @@ fn bool mitos_parse_top_level(
 		}
 		else
 		{
-			Token* forbidden = parser.cursor.peek();
-			if (forbidden && forbidden.is("DOUBLE_COLON"))
+			Token* token = parser.cursor.peek();
+			if (token && token.is("IS"))
 			{
-				mitos_add_error(parser, "'::' type qualification is forbidden; use nominal names and 'of'", mitos_span(forbidden.span));
-			}
-			else if (forbidden && (forbidden.is("LBRACKET") || forbidden.is("RBRACKET")))
-			{
-				mitos_add_error(parser, "square-bracket generic syntax is forbidden; use 'of'", mitos_span(forbidden.span));
-			}
-			else if (forbidden && forbidden.is("WHERE"))
-			{
-				mitos_add_error(parser, "'where' clauses are forbidden", mitos_span(forbidden.span));
-			}
-			else if (forbidden && forbidden.is("IS"))
-			{
-				mitos_add_error(parser, "'is' is valid only in abstract/type headers", mitos_span(forbidden.span));
+				mitos_add_error(parser, "'is' is valid only in abstract/type headers", mitos_span(token.span));
 			}
 			else
 			{
@@ -2929,7 +2810,7 @@ fn bool mitos_parse_top_level(
 		.module_name = module_name.copy(parser.allocator),
 		.imports = imports.to_array(parser.allocator),
 		.feature_manifest = delta_feature_manifest(
-			DELTA_V4_CORE_REQUIRED_FEATURES, (DeltaFeatureBits)0
+			DELTA_CORE_REQUIRED_FEATURES, (DeltaFeatureBits)0
 		),
 		.enums = enums.to_array(parser.allocator),
 		.types = types.to_array(parser.allocator),
@@ -2961,7 +2842,7 @@ fn MitosParseResult parse_module_source(
 			.allocator = allocator,
 			.module_key = clone_module_key(effective_module, allocator),
 			.feature_manifest = delta_feature_manifest(
-				DELTA_V4_CORE_REQUIRED_FEATURES, (DeltaFeatureBits)0
+				DELTA_CORE_REQUIRED_FEATURES, (DeltaFeatureBits)0
 			),
 		},
 	};
@@ -2970,7 +2851,7 @@ fn MitosParseResult parse_module_source(
 
 	ParserArena arena;
 	arena.init(allocator);
-	LexerRule[49] rules = {
+	LexerRule[42] rules = {
 		mpc::regex_token("TRIVIA", `[ \t\f\v\r]+`, ignored: true),
 		mpc::regex_token("COMMENT", `//[^\r\n]*`, ignored: true),
 		mpc::regex_token("NEWLINE", `\n+`),
@@ -2989,18 +2870,14 @@ fn MitosParseResult parse_module_source(
 		mpc::keyword_token("TYPE", "type"),
 		mpc::keyword_token("EFFECT", "effect"),
 		mpc::keyword_token("MULTI", "multi"),
-		mpc::keyword_token("DOES", "does"),
 		mpc::keyword_token("HANDLE", "handle"),
 		mpc::keyword_token("WITH", "with"),
 		mpc::keyword_token("RESUME_WITH_STATE", "resumeWithState"),
 		mpc::keyword_token("RESUME", "resume"),
 		mpc::keyword_token("RETURN", "return"),
-		mpc::keyword_token("WHERE", "where"),
 		mpc::literal_token("LESS_EQUAL", "<="),
 		mpc::literal_token("GREATER_EQUAL", ">="),
 		mpc::literal_token("DEFINE", ":="),
-		mpc::literal_token("DOUBLE_COLON", "::"),
-		mpc::literal_token("SUBTYPE", "<:"),
 		mpc::literal_token("PLUS", "+"),
 		mpc::literal_token("MINUS", "-"),
 		mpc::literal_token("STAR", "*"),
@@ -3014,9 +2891,6 @@ fn MitosParseResult parse_module_source(
 		mpc::literal_token("LPAREN", "("),
 		mpc::literal_token("RPAREN", ")"),
 		mpc::literal_token("DOT", "."),
-		mpc::literal_token("LBRACKET", "["),
-		mpc::literal_token("RBRACKET", "]"),
-		mpc::literal_token("PIPE", "|"),
 		mpc::regex_token("STRING", `"([^"\\\r\n]|\\[^\r\n])*"`),
 		mpc::regex_token("INTEGER", `[0-9]+`),
 		mpc::regex_token("IDENTIFIER", `[A-Za-z_][A-Za-z0-9_]*`),

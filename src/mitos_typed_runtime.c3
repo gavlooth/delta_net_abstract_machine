@@ -1029,7 +1029,6 @@ fn void typed_delta_clone_effects(
    .key = mitos::clone_symbol_key(&effect.key, allocator),
    .id = effect.id,
    .name = effect.name.copy(allocator),
-   .multi = effect.multi,
    .parameters = typed_delta_clone_strings(effect.parameters, allocator),
    .operations = alloc::clone_slice(allocator, effect.operations),
    .span = effect.span,
@@ -1855,7 +1854,7 @@ fn bool typed_delta_cells_operation(
  mitos::DeltaEffectDescriptor* effect =
   &context.program.effects.effects[(usz)instance.constructor - 1];
  if (effect.id != instance.constructor || effect.key.name != "Cells"
-  || effect.multi || effect.parameters.len != 1
+  || effect.parameters.len != 1
   || effect.operations.len != 4
   || !mitos::symbol_key_is_canonical(&effect.key)
   || effect.key.kind != mitos::SymbolKind.SYMBOL_EFFECT

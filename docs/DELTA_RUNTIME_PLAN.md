@@ -1,20 +1,22 @@
 # Mitos executable Delta runtime roadmap
 
-Status: approved direction; LS-00/LS-01 language-surface work is implemented and
-verified below, with explicit backend capability exclusions. Runtime milestones
-remain unaccepted; **DR-00** remains the next executable-net runtime milestone.
+Status: approved direction. Source modules, immutable collections, and ordered
+iteration are current language features with explicit backend capability exclusions.
+**DR-00 through DR-08 are planned and unaccepted; DR-00 is the next runtime milestone.**
 
 ## Authority and scope
 
 1. Current explicit user direction outranks recorded architectural decisions.
 2. This file is the canonical current Mitos runtime roadmap and anti-drift decision record.
 3. Source and reproducible observations establish what exists; a roadmap cannot prove it.
-4. `mitos_syntax.md` records the language contract; reconcile conflicts explicitly with
-   this plan and user direction before changing behavior, rather than choosing silently.
-5. `tasks/prd-mitos-typed-delta.md`, the Delta guides, and `.agents/SESSION_REPORT.md`
-   provide design/theory/history, not automatic acceptance of these new milestones.
-   Preserve their historical evidence; distinguish superseded plans from completed work.
-6. `.agents/PLAN.md` concerns a separate Neovim/Jujutsu plugin, not the Mitos roadmap.
+4. The [syntax reference](../mitos_syntax.md) records current language behavior;
+   reconcile conflicts with this plan and user direction before changing semantics.
+5. The [requirements contract](../tasks/prd-mitos-typed-delta.md) records current
+   architecture and safety obligations; [Delta nets](DELTA_NETS.md) records the calculus.
+   Neither document automatically accepts runtime milestones.
+6. [`.agents/SESSION_REPORT.md`](../.agents/SESSION_REPORT.md) retains chronological
+   evidence. [`.agents/PLAN.md`](../.agents/PLAN.md) concerns a separate Neovim/Jujutsu
+   plugin, not the Mitos roadmap.
 
 ## Approved destination and rejected substitutions
 
@@ -78,100 +80,57 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   are an interoperability starting point, not proof of general C bindings or
   automatic concurrent foreign-call scheduling. ABI 2.0 entries do not currently
   describe purity, resource conflicts, reentrancy, or thread affinity.
-- Existing assurance infrastructure is described in `README.md` and lives under
-  `tools/fuzz/` and `scripts/`. The previously reported 137 tests and bounded
-  campaigns covered earlier vocabulary work, not this new runtime destination.
+- Existing assurance infrastructure is described in [README](../README.md#assurance)
+  and lives under `tools/fuzz/` and `scripts/`. Bounded assurance results do not
+  establish executable-net semantics, automatic CPU scaling, or Vulkan benefit.
 - Neither an automatic CPU net scheduler nor a Vulkan net backend is accepted here.
   No runtime execution, benchmark, or new test result is claimed by this document.
 
-## Approved library-facing language work
+## Current language and persistence boundary
 
-The user reopened the library-facing surface to implement modules and a `forEach`
-loop. The old core-lock phase's module/import deferral no longer blocks this work.
-This is not permission for speculative syntax or a claim of language/backend
-completion. Imports/exports and collection construction/access are supporting
-mechanisms; a large standard library, mutation syntax, macros, traits, break/continue,
-and package/network resolution are not part of these two milestones.
+Local source modules, explicit public exports, immutable arrays, and ordered iteration
+are part of the current [syntax contract](../mitos_syntax.md), not runtime milestones.
+Modules/imports are compile-time dependencies with bounded canonical path resolution,
+diamond deduplication, cycle rejection, alias-independent nominal identity, lexical
+visibility, and generic ownership/coherence. Source diagnostics retain imported
+origins, and source-free artifacts execute without their original files.
 
-### LS-00 — source modules and public library boundaries
-Status: implemented; public-route, source-free artifact, and rejection checks passed.
-Contract: an optional `module Name` header identifies a source module; imported
-library files declare their module. `import "relative.mitos" as alias` loads a local
-dependency. Declarations are private unless marked `export`; imported public names
-are accessed through `alias.name`, including types, constructors, functions, and
-effects. Exporting a type/enum exposes its public construction/pattern surface.
-Imports are compile-time dependencies, not runtime effects or textual inclusion.
+`arrayOf(Type, values...)`, including typed empty arrays, `length`, and bounds-checked
+zero-based I64 `at` support `forEach item in collection: BODY end` and the unary
+callable form `forEach(collection, action)`. Collection/action are evaluated once;
+fresh immutable element bindings are visited in order, body results are discarded,
+and the loop returns Unit. Empty arrays invoke no body. Use `gather` explicitly for
+Spread values. The loop can be a result or precede further block work; there is no
+assignment, implicit accumulation, early-break syntax, or automatic Spread iteration.
+Concrete element types, copy policies, lexical capture, State, effects, abort/resume,
+and suspension retain their ordinary contracts. Completed prefixes are not replayed
+on resumption, and remaining iterations are not lost. Pure loops use neither a
+recursive call frame per element nor a whole-input copy per iteration.
 
-Canonicalize source paths, load a diamond dependency once, reject dependency cycles,
-duplicate aliases/module identities, missing/private names, and unsupported paths with
-bounded source bytes/module counts/depth. Preserve lexical capture and nominal
-ModuleKey/SymbolKey ownership independently of aliases; never merge every declaration
-into the entry module's identity. Preserve generic method ownership/coherence rather
-than using imports to bypass orphan/overlap checks. Imported source diagnostics must
-identify their origin. Plain single-file source remains valid.
+Loops capturing enclosing lexical effect handlers require `ITERATION_HANDLERS`.
+Generic Delta preserves abort, one-/multi-shot resumption, State, and suspended host
+execution; direct `jit` rejects this capability, and `aot-run` selects generic
+execution before native emission. Pure loops and eligible external Console loops
+remain native. MIR also excludes `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`,
+`HANDLER_STATE`, and `AFFINE_CELLS`. Ordered iteration observations do not authorize
+a permanent ban on scheduling independent pure work in the target net backend.
 
-Gate: actual libraries with private helpers and exported functions/types/effects work
-through `check`, `run`, `jit`, and `aot`/`aot-run` within the existing backend capability
-contract. Same-module values imported through different aliases retain identity;
-different modules' same-spelled nominal types remain distinct. Diamond imports,
-private access, duplicate identities, cycles, lexical shadowing, and generic coherence
-have executable witnesses. AOT runs after original sources are removed.
+The current image is **AOT container 5.0 / Delta schema 5.0 / helper ABI 2.1**;
+the separate external host-call ABI is **2.0**. All 13 current records are required
+ascending singletons. Every span encodes `source_id`; every artifact includes the
+bounded source-name/module-owner record, even for an empty table. `SOURCE_MODULES`
+is required when that table is nonempty. Multiplicity belongs only to operation
+descriptors, not effects. Container 5.0 and helper ABI 2.1 are required exactly;
+other schema majors are rejected without a decoder/upgrader.
+Higher schema minors within major 5 negotiate required/optional capabilities and records;
+malformed or unsupported required data fails closed before execution. See the
+[artifact contract](../mitos_syntax.md#aot-artifacts) for bounds and ownership rules.
 
-### LS-01 — ordered iteration and minimal immutable collections
-Status: implemented; ordered generic/native iteration and negotiated generic-only handlers verified.
-Contract: `forEach item in collection: BODY end` binds each array element immutably
-in a fresh lexical iteration scope. It is also callable as `forEach(collection, action)`
-with a unary function. Evaluate collection/action once, visit elements in array order,
-discard body results, and return Unit; an empty array performs zero iterations. The
-construct may be a block result or precede further block work. There is no assignment,
-implicit accumulation, early-break syntax, or implicit iteration over Spread.
-
-Support `arrayOf(Type, values...)`, including a typed empty array; `length(array)`;
-and `at(array, index)` with zero-based I64 indices and checked negative/upper bounds.
-Array elements obey concrete type/result and existing copy/affinity contracts.
-Use `gather` explicitly to turn alternatives into an ordered collection. Loop bodies
-retain ordinary closures, effects, State, handlers, and abort/resume semantics; no
-replayed prefix after suspension or lost remaining iterations after resumption.
-Ordered observations do not authorize a permanent ban on scheduling independent
-pure work in the future net backend.
-
-Gate: public generic/MIR/AOT routes agree on typed empty/nonempty arrays, iteration
-order/count, nested captures, first errors, and supported effect traces; invalid
-types/arity/indices and affine misuse fail deterministically. Exercise abort, resumed
-continuations, and existing unsupported MIR effect capabilities honestly. Long pure
-loops must not consume a recursive call frame per element or copy their entire input
-per iteration. New persistent operations carry explicit capability/version negotiation;
-old opcode identities remain stable and malformed images fail closed.
-
-Implementation boundary: loops capturing enclosing lexical effect handlers require
-`ITERATION_HANDLERS`. Generic Delta preserves abort, one-/multi-shot resumption,
-State, and suspended host execution; direct MIR rejects this bit, and AOT selects
-generic execution before emission. Pure loops and eligible external Console loops
-remain native. Existing State/Cell/suspension/dynamic-closure restrictions remain.
-Schema 4.1/helper ABI 2.1 add explicit iteration/source-module features without
-renumbering old operations or changing the AOT v4.0 container or external host ABI 2.0.
-
-Verification checkpoint (2026-09-05):
-- `c3c build mitos` and all 156 C3 regressions passed; the ASan launcher also passed
-  its full 156-test suite and runtime/JIT/AOT smoke gate.
-- A byte-exact 65-check public-route matrix passed on both normal and ASan builds:
-  empty/nested/captured/shadowed loops, typed/gathered arrays, abort/multi-shot
-  behavior, bounds/type/arity rejection, imported methods/effects/Console, and
-  AOT execution after removing source files.
-- Twenty ASan route checks preserved native diagnostic origins across imported
-  calls, callbacks, frame restoration, parallel workers, type assertions, and bounds.
-  Four corrupted source-map/owner artifacts were rejected without sanitizer errors.
-- Bounded differential/stateful campaigns passed: 10 examples each, workers 1/2,
-  seeds 79/83, and 12 stateful steps with mandatory family coverage.
-- A live REPL retained an array, executed callable iteration, and returned 42.
-  Examples: `examples/modules/main.mitos` and `examples/iteration.mitos`.
-
-These are bounded correctness results, not a net-runtime performance claim or
-exhaustive validation of every feature combination.
-
-LS-00/LS-01 acceptance does not accept DR-00 through DR-08 or complete general parallel
-FFI. The minimal foreign binding/data/ownership surface and real native-library
-concurrency remain explicitly required by INV-FFI and the corresponding runtime gates.
+These language interfaces do not complete any DR milestone or general parallel FFI.
+The minimal foreign binding/data/ownership surface and real native-library concurrency
+remain required by INV-FFI and the corresponding runtime gates. A large standard
+library, package/network resolution, mutation syntax, macros, traits, and
+break/continue are not prerequisites for the runtime roadmap.
 
 ## Invariants: mandatory at every milestone
 
@@ -385,7 +344,7 @@ Build on the versioned host ABI for general native-library bindings/adapters, im
 buffers, Console/IO, and explicit resource lifecycle/completion operations; preserve
 existing capability negotiation rather than inventing a competing library system.
 Long-running/blocking native operations are supported scheduling targets, not excluded
-because early host primitives were bounded. Package management and broad library
+because current host primitives are bounded. Package management and broad library
 expansion are not prerequisites. Arbitrary C remains opaque: optimal sharing applies
 to visible nets, not computations hidden inside FFI calls.
 
@@ -413,9 +372,9 @@ its buffers/library to be freed. Reuse authenticated completion identity and exa
 retirement; never implicitly replay a call after failure or cancellation.
 
 Before each change, name its milestone, invariants, dependencies, and acceptance
-witnesses. Compare implementation claims with source, not historical checkmarks.
-A changed user decision must update this plan and affected contract/evidence together;
-record the superseded decision and reason, never silently reinterpret the destination.
+witnesses. Compare implementation claims with source and reproducible observations.
+A changed user decision must update this plan and affected contracts directly;
+record the decision and reason in the session report, not as competing current rules.
 New discoveries update current-state evidence and gates without fabricating acceptance.
 The native read-only `MitosArchitecture` advisor in root `WATCHDOG.yml`, enabled by
 project `.omp/config.yml`, checks proposals against these IDs; it is not a test oracle.

@@ -15,16 +15,16 @@ advisors:
         plan update rather than insisting that an old decision is immutable.
       - docs/DELTA_RUNTIME_PLAN.md is the single current runtime roadmap.
         Language contracts also live in mitos_syntax.md and the active PRD.
-      - Historical session reports and old Delta guides are evidence, not
-        competing roadmaps. .agents/PLAN.md belongs to an unrelated Neovim
-        plugin and must not guide or be overwritten by Mitos work.
+      - .agents/SESSION_REPORT.md records chronological evidence, not a competing
+        roadmap. docs/DELTA_NETS.md is the calculus reference. .agents/PLAN.md
+        belongs to an unrelated Neovim plugin and must not guide or be overwritten
+        by Mitos work.
       - Distinguish implemented behavior from planned work. The recursive
         practical evaluator and coordinator-serialized core interactions are
         current gaps; do not present future CPU/Vulkan reduction as available.
-      - LS-00/LS-01 authorize source modules and ordered forEach plus minimal
-        immutable Array operations. Do not use the earlier core-lock library
-        deferral to reject this explicit scope. Language-surface completion is
-        not acceptance of DR-00 through DR-08 or general parallel FFI.
+      - Source modules and ordered forEach with minimal immutable Array operations
+        are implemented language features. Their availability is not acceptance
+        of DR-00 through DR-08 or general parallel FFI.
       - ITERATION_HANDLERS is a declared generic-only capability for callbacks
         capturing enclosing lexical handlers. Require correct pre-emission
         negotiation, not a hidden native failure fallback or rejection of all loops.

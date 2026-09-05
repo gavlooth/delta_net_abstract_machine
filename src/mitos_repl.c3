@@ -262,7 +262,7 @@ fn String repl_effect_fingerprint(mitos::DeltaProgram* program, Allocator alloca
 		repl_append_symbol_key(&output, &effect.key);
 		char[64] effect_metadata;
 		output.append_string((String)io::bprintf(
-			&effect_metadata, "%d/%d;", (long)effect.id, effect.multi ? 1L : 0L
+			&effect_metadata, "%d;", (long)effect.id
 		)!!);
 		foreach (operation_id : effect.operations)
 			output.append_string((String)io::bprintf(
@@ -492,9 +492,8 @@ fn ReplFrameToken repl_frame_identifier_token(String identifier)
 	if (identifier == "multi") return REPL_FRAME_MULTI;
 	if (identifier == "handle") return REPL_FRAME_HANDLE;
 	if (identifier == "of" || identifier == "is" || identifier == "abstract"
-		|| identifier == "does" || identifier == "resume"
-		|| identifier == "resumeWithState" || identifier == "return"
-		|| identifier == "where") return REPL_FRAME_KEYWORD;
+		|| identifier == "resume" || identifier == "resumeWithState"
+		|| identifier == "return") return REPL_FRAME_KEYWORD;
 	return REPL_FRAME_IDENTIFIER;
 }
 

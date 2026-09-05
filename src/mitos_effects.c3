@@ -208,7 +208,6 @@ struct EffectDescriptor
 	SymbolKey key;
 	EffectId id;
 	String name;
-	bool multi;
 	String[] parameters;
 	EffectOperationDescriptor[] operations;
 	MitosSpan span;
@@ -1002,7 +1001,6 @@ fn EffectRegistryBuildResult build_effect_registry(
 			.key = clone_symbol_key(&declaration.key, allocator),
 			.id = (EffectId)((usz)result.registry.effects.len() + 1),
 			.name = declaration.name.copy(allocator),
-			.multi = false,
 			.span = declaration.span,
 		};
 		descriptor.parameters = alloc::new_array(allocator, String, declaration.parameters.len);

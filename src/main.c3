@@ -198,7 +198,7 @@ fn int write_aot_program(String source_name, DeltaProgram* program, String outpu
 	defer artifact.free();
 	if (artifact.status != NATIVE)
 	{
-		String message = artifact.diagnostic.len ? artifact.diagnostic : "DeltaProgram AOT v4 serialization failed without a diagnostic";
+		String message = artifact.diagnostic.len ? artifact.diagnostic : "DeltaProgram AOT serialization failed without a diagnostic";
 		print_diagnostic(source_name, message, artifact.diagnostic_span, program.source_names);
 		return 1;
 	}

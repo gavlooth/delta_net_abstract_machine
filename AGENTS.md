@@ -4,9 +4,8 @@
 
 - The user's current explicit instructions take precedence over recorded project decisions. Do not silently reinterpret or weaken an approved goal; record an explicitly approved change in the canonical plan.
 - `docs/DELTA_RUNTIME_PLAN.md` is the canonical Mitos execution roadmap. Before runtime, compiler, scheduling, Vulkan, or FFI work, read its current-state section, invariants, and relevant milestone. Identify the milestone and acceptance evidence in the work plan.
-- `mitos_syntax.md` defines the current language surface. `tasks/prd-mitos-typed-delta.md` records existing language/IR contracts; historical checked stories do not prove completion of the new backend roadmap.
-- `.agents/SESSION_REPORT.md` is chronological evidence and decision history, not a competing roadmap. Later explicit corrections supersede earlier proposals. `.agents/PLAN.md` is an unrelated Neovim/Jujutsu plan: preserve it and do not use it to direct Mitos work.
-- Older Delta guides explain the calculus but are not current implementation-status or milestone authorities.
+- `mitos_syntax.md` defines the current language surface. `tasks/prd-mitos-typed-delta.md` defines current language/IR requirements; `docs/DELTA_NETS.md` explains the underlying calculus without defining runtime milestones.
+- `.agents/SESSION_REPORT.md` is chronological evidence and decision history, not a competing roadmap. `.agents/PLAN.md` is an unrelated Neovim/Jujutsu plan: preserve it and do not use it to direct Mitos work.
 
 ## Architecture that must not drift
 

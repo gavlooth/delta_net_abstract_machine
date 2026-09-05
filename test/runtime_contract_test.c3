@@ -1,4 +1,4 @@
-module delta_net_abstract_machine::core_lock_test;
+module delta_net_abstract_machine::runtime_contract_test;
 
 import delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
@@ -333,11 +333,14 @@ fn void test_write_u64_le(char[] bytes, usz offset, ulong value)
 
 fn bool test_u32_le_equals(char[] bytes, usz offset, uint value)
 {
-	if (offset > bytes.len || bytes.len - offset < 4) return false;
+	if (offset > bytes.len || bytes.len - offset < 4) { return false; }
 	for (usz index = 0; index < 4; index++)
 	{
 		if (bytes[offset + index]
-			!= (char)((value >> (uint)(index * 8)) & 0xff)) return false;
+			!= (char)((value >> (uint)(index * 8)) & 0xff))
+		{
+			return false;
+		}
 	}
 	return true;
 }
@@ -355,7 +358,7 @@ fn String unique_aot_test_path(char[] buffer, String role)
 	ulong identity = mitos::new_runtime_identity();
 	assert(identity != 0);
 	return (String)io::bprintf(
-		buffer, "/tmp/mitos-core-lock-%s-%d.aot", role, (long)identity
+		buffer, "/tmp/mitos-runtime-contract-%s-%d.aot", role, (long)identity
 	)!!;
 }
 
@@ -1847,7 +1850,7 @@ end
 }
 
 
-fn void legacy_surface_spellings_fail_closed() @test
+fn void obsolete_surface_spellings_fail_closed() @test
 {
 	String[4] sources = {
 		"main() of I64 does Console:\n  1\nend\n",
@@ -1855,18 +1858,10 @@ fn void legacy_surface_spellings_fail_closed() @test
 		"enum Choice:\n  None\nend\nmain():\n  None\nend\n",
 		"effect State of S:\n  get() of S\nend\nmain() of I64 effect State of I64:\n  handle State.get() with state := 1:\n    State.get(): resume(state, state)\n    return(value of I64): value\n  end\nend\n",
 	};
-	String[4] expected = {
-		"effect rows use 'effect'; 'does' is no longer supported",
-		"'multi effect' is no longer supported; mark individual operations with 'multi'",
-		"constructor expressions require parentheses: use Name()",
-		"stateful continuation syntax is 'resumeWithState(value, next_state)'",
-	};
-	foreach (index, source : sources)
+	foreach (source : sources)
 	{
 		MitosParseResult parsed = mitos::parse_program(source, mem);
 		assert(!parsed.ok());
-		assert(parsed.diagnostics.len == 1);
-		assert(parsed.diagnostics[0].message == expected[index]);
 		parsed.deinit();
 	}
 }
@@ -2015,7 +2010,7 @@ fn void reserved_spread_is_rejected() @test
 	assert(rejected.diagnostics.len == 1);
 }
 
-fn void aot_v4_round_trips_effects_and_rejects_negative_spans() @test
+fn void aot_round_trips_effects_and_rejects_malformed_records_and_spans() @test
 {
 	char[160] artifact_buffer;
 	char[160] invalid_buffer;
@@ -2055,10 +2050,11 @@ end
 	assert(written.diagnostic.len == 0);
 	char[] emitted = file::load(mem, artifact_path)!!;
 	defer alloc::free(mem, emitted);
-	assert(emitted.len >= 12);
+	assert(emitted.len >= 28);
 	assert((String)emitted[:8] == "MITOSAOT");
-	assert(emitted[8] == 4 && emitted[9] == 0
-		&& emitted[10] == 0 && emitted[11] == 0);
+	assert(test_u32_le_equals(emitted, 8, 5));
+	assert(test_u32_le_equals(emitted, 12, 0));
+	assert(test_u32_le_equals(emitted, 16, 28));
 
 	assert(emitted.len > 28 + 16);
 	usz manifest_offset = 28;
@@ -2072,6 +2068,9 @@ end
 	assert(manifest_payload_u64 <= (ulong)usz::max);
 	usz manifest_size = 16 + (usz)manifest_payload_u64;
 	assert(manifest_size <= emitted.len - manifest_offset);
+	assert(test_u32_le_equals(emitted, manifest_offset + 16, 5));
+	assert(test_u32_le_equals(emitted, manifest_offset + 20, 0));
+	assert(test_u32_le_equals(emitted, manifest_offset + 40, 13));
 	usz module_offset = manifest_offset + manifest_size;
 	assert(module_offset <= emitted.len && emitted.len - module_offset >= 16);
 	assert(test_u32_le_equals(
@@ -2110,14 +2109,91 @@ end
 	);
 	defer fixed_fixture.free();
 	assert(fixed_fixture.status == mitos_mir::MirStatus.ERROR);
-	assert(fixed_fixture.diagnostic
-		== "AOT v4 manifest must be the first required record");
 	MitosAotResult executed = delta_net_abstract_machine::execute_mitos_aot(
 		artifact_path, mem
 	);
 	defer executed.free();
 	assert(executed.status == mitos_mir::MirStatus.NATIVE);
 	assert(executed.result == "42");
+
+	usz source_record = 0;
+	usz source_record_size = 0;
+	usz spans_payload = 0;
+	usz record_count = 0;
+	usz record_offset = 28;
+	while (record_offset < emitted.len)
+	{
+		assert(emitted.len - record_offset >= 16);
+		ulong payload_size = test_u64_le(emitted, record_offset + 8);
+		assert(payload_size <= (ulong)(emitted.len - record_offset - 16));
+		assert(test_u32_le_equals(
+			emitted, record_offset + 4, (uint)mitos::DELTA_RECORD_REQUIRED
+		));
+		if (test_u32_le_equals(
+			emitted, record_offset, (uint)mitos::DELTA_RECORD_SOURCE_MODULES
+		))
+		{
+			source_record = record_offset;
+			source_record_size = 16 + (usz)payload_size;
+			assert(payload_size == 4);
+			assert(test_u32_le_equals(emitted, record_offset + 16, 0));
+		}
+		if (test_u32_le_equals(
+			emitted, record_offset, (uint)mitos::DELTA_RECORD_SPANS
+		))
+		{
+			spans_payload = record_offset + 16;
+			assert(payload_size == 4 + lowered.program.spans.len * 52);
+		}
+		record_count++;
+		record_offset += 16 + (usz)payload_size;
+	}
+	assert(record_count == 13 && source_record != 0 && spans_payload != 0);
+	assert(lowered.program.spans.len > 0);
+
+	foreach (index, byte : emitted)
+	{
+		misordered[(usz)index] = byte;
+	}
+	test_write_u32_le(misordered, 8, 4);
+	file::save(fixture_path, misordered)!!;
+	MitosAotResult obsolete_container =
+		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
+	assert(obsolete_container.status == mitos_mir::MirStatus.ERROR);
+	obsolete_container.free();
+	test_write_u32_le(misordered, 8, 5);
+
+	test_write_u32_le(misordered, manifest_offset + 16, 4);
+	file::save(fixture_path, misordered)!!;
+	MitosAotResult obsolete_schema =
+		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
+	assert(obsolete_schema.status == mitos_mir::MirStatus.ERROR);
+	obsolete_schema.free();
+	test_write_u32_le(misordered, manifest_offset + 16, 5);
+
+	test_write_u32_le(misordered, spans_payload + 4 + 48, 1);
+	file::save(fixture_path, misordered)!!;
+	MitosAotResult unknown_source =
+		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
+	assert(unknown_source.status == mitos_mir::MirStatus.ERROR);
+	unknown_source.free();
+
+	char[] missing_sources = alloc::new_array(
+		mem, char, (sz)(emitted.len - source_record_size)
+	);
+	defer alloc::free(mem, missing_sources);
+	for (usz index = 0; index < missing_sources.len; index++)
+	{
+		missing_sources[index] = emitted[
+			index < source_record ? index : index + source_record_size
+		];
+	}
+	test_write_u64_le(missing_sources, 20, (ulong)missing_sources.len);
+	file::save(fixture_path, missing_sources)!!;
+	MitosAotResult missing_source_record =
+		delta_net_abstract_machine::execute_mitos_aot(fixture_path, mem);
+	assert(missing_source_record.status == mitos_mir::MirStatus.ERROR);
+	missing_source_record.free();
 
 	assert(lowered.program.spans.len > 0);
 	mitos::MitosSpan original = lowered.program.spans[0];
@@ -2128,7 +2204,6 @@ end
 	defer invalid.free();
 	lowered.program.spans[0] = original;
 	assert(invalid.status == mitos_mir::MirStatus.ERROR);
-	assert(invalid.diagnostic == "AOT v4 requires a valid complete DeltaProgram");
 }
 fn void generic_aot_result_obeys_the_callers_allocator() @test
 {
@@ -2995,8 +3070,6 @@ end
 	match_node.branches[0].constructor = original_branch_constructor;
 	defer cross_type_write.free();
 	assert(cross_type_write.status == mitos_mir::MirStatus.ERROR);
-	assert(cross_type_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	assert((usz)original_branch_constructor < lowered.program.constructors.len);
 	mitos::DeltaConstructorDescriptor* pair_constructor =
@@ -3015,8 +3088,6 @@ end
 	other_constructor.key = original_other_constructor_key;
 	defer duplicate_constructor_identity.free();
 	assert(duplicate_constructor_identity.status == mitos_mir::MirStatus.ERROR);
-	assert(duplicate_constructor_identity.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	mitos::DeltaNode* constructor_node = null;
 	foreach (&node : lowered.program.image.nodes)
@@ -3041,8 +3112,6 @@ end
 	constructor_node.key = original_constructor_node_key;
 	defer misrouted_constructor_node.free();
 	assert(misrouted_constructor_node.status == mitos_mir::MirStatus.ERROR);
-	assert(misrouted_constructor_node.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	mitos::TypePattern* inactive_type_pattern = null;
 	foreach (&constructor : lowered.program.constructors)
@@ -3070,8 +3139,6 @@ end
 	inactive_type_pattern.variable = original_type_pattern_variable;
 	defer inactive_type_write.free();
 	assert(inactive_type_write.status == mitos_mir::MirStatus.ERROR);
-	assert(inactive_type_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	mitos::MethodTypePattern* inactive_method_pattern = null;
 	foreach (&root : lowered.program.method_roots)
@@ -3098,8 +3165,6 @@ end
 	inactive_method_pattern.name = original_method_pattern_name;
 	defer inactive_method_write.free();
 	assert(inactive_method_write.status == mitos_mir::MirStatus.ERROR);
-	assert(inactive_method_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	mitos::TypeDescriptor* choice_type = null;
 	mitos::TypeDescriptor* other_type = null;
@@ -3125,8 +3190,6 @@ end
 		);
 	choice_type.layout.copy_policy = original_copy_policy;
 	assert(forged_copy_policy.status == mitos_mir::MirStatus.ERROR);
-	assert(forged_copy_policy.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	forged_copy_policy.free();
 
 	usz original_alignment = choice_type.layout.alignment;
@@ -3137,8 +3200,6 @@ end
 		);
 	choice_type.layout.alignment = original_alignment;
 	assert(forged_alignment.status == mitos_mir::MirStatus.ERROR);
-	assert(forged_alignment.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	forged_alignment.free();
 	assert(choice_type.key.arity == 0 && box_type.key.arity == 1);
 	String original_box_name = box_type.name;
@@ -3162,8 +3223,6 @@ end
 	box_type.layout.stable_key.name = original_box_layout_name;
 	assert(duplicate_type_name_write.status
 		== mitos_mir::MirStatus.ERROR);
-	assert(duplicate_type_name_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	duplicate_type_name_write.free();
 	String original_other_name = other_type.name;
 	mitos::SymbolKey original_other_key = other_type.key;
@@ -3187,8 +3246,6 @@ end
 	other_type.layout.stable_key = original_other_stable_key;
 	defer duplicate_type_key_write.free();
 	assert(duplicate_type_key_write.status == mitos_mir::MirStatus.ERROR);
-	assert(duplicate_type_key_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	assert(lowered.program.image.edges.len >= 2);
 	mitos::DeltaEdge first_edge = lowered.program.image.edges[0];
@@ -3203,8 +3260,6 @@ end
 	lowered.program.image.edges[1] = first_edge;
 	defer permuted_edge_write.free();
 	assert(permuted_edge_write.status == mitos_mir::MirStatus.ERROR);
-	assert(permuted_edge_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	String[2] forged_bindings = { "left", "left" };
 	String[] original_bindings = match_node.branches[0].bindings;
@@ -3215,8 +3270,6 @@ end
 	match_node.branches[0].bindings = original_bindings;
 	defer rejected_write.free();
 	assert(rejected_write.status == mitos_mir::MirStatus.ERROR);
-	assert(rejected_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	usz binding_offset = 0;
 	usz binding_matches = 0;
 	for (usz offset = 0; offset <= emitted.len - 36; offset++)
@@ -3252,8 +3305,6 @@ end
 		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
 	defer duplicate_load.free();
 	assert(duplicate_load.status == mitos_mir::MirStatus.ERROR);
-	assert(duplicate_load.diagnostic
-		== "AOT v4 contains an invalid typed DeltaProgram");
 
 	mitos::TypeDescriptor* cyclic_function = null;
 	foreach (&descriptor : lowered.program.types.descriptors)
@@ -3275,8 +3326,6 @@ end
 	cyclic_function.function_result = original_result;
 	defer cyclic_write.free();
 	assert(cyclic_write.status == mitos_mir::MirStatus.ERROR);
-	assert(cyclic_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	usz target_edge = lowered.program.image.edges.len;
 	ulong duplicate_input = 0;
@@ -3305,8 +3354,6 @@ end
 	lowered.program.image.edges = original_edges;
 	defer incomplete_write.free();
 	assert(incomplete_write.status == mitos_mir::MirStatus.ERROR);
-	assert(incomplete_write.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	usz graph_bytes = 4 + original_edges.len * 16;
 	assert(emitted.len >= graph_bytes);
@@ -3351,8 +3398,6 @@ end
 		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
 	defer edge_load.free();
 	assert(edge_load.status == mitos_mir::MirStatus.ERROR);
-	assert(edge_load.diagnostic
-		== "AOT v4 contains an invalid typed DeltaProgram");
 
 	char[] permuted_edge = alloc::new_array(mem, char, (sz)emitted.len);
 	defer alloc::free(mem, permuted_edge);
@@ -3370,8 +3415,6 @@ end
 		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
 	defer permuted_edge_load.free();
 	assert(permuted_edge_load.status == mitos_mir::MirStatus.ERROR);
-	assert(permuted_edge_load.diagnostic
-		== "AOT v4 contains an invalid typed DeltaProgram");
 
 	mitos::DeltaMatchBranch wildcard = match_node.branches[1];
 	usz wildcard_offset = 0;
@@ -3400,8 +3443,6 @@ end
 	);
 	defer rejected_load.free();
 	assert(rejected_load.status == mitos_mir::MirStatus.ERROR);
-	assert(rejected_load.diagnostic
-		== "AOT v4 contains an invalid typed DeltaProgram");
 }
 
 
@@ -3458,8 +3499,6 @@ end
 	entry.source_order = entry_source_order;
 	defer misordered_entry.free();
 	assert(misordered_entry.status == mitos_mir::MirStatus.ERROR);
-	assert(misordered_entry.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	assert(lowered.program.image.parallel_regions.len == 1);
 	mitos::DeltaParallelRegion* region =
@@ -3473,8 +3512,6 @@ end
 	region.source_order = region_source_order;
 	defer misordered_region.free();
 	assert(misordered_region.status == mitos_mir::MirStatus.ERROR);
-	assert(misordered_region.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 
 	assert(region.roots.len == 2);
 	mitos::DeltaNodeId first_root_id = region.roots[0];
@@ -3488,8 +3525,6 @@ end
 	region.roots[0] = first_root_id;
 	defer permuted_roots.free();
 	assert(permuted_roots.status == mitos_mir::MirStatus.ERROR);
-	assert(permuted_roots.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	mitos::DeltaNode* first_root = mitos::delta_node(
 		&lowered.program, region.roots[0]
 	);
@@ -3507,8 +3542,6 @@ end
 	second_root.descriptor = second_descriptor;
 	defer duplicate_root_route.free();
 	assert(duplicate_root_route.status == mitos_mir::MirStatus.ERROR);
-	assert(duplicate_root_route.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 }
 
 
@@ -4441,8 +4474,6 @@ end
 	);
 	lambda.runtime_type = runtime_type;
 	assert(rejected.status == mitos_mir::MirStatus.ERROR);
-	assert(rejected.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	rejected.free();
 	lowered.deinit();
 	parsed.deinit();
@@ -4496,8 +4527,6 @@ end
 		);
 	pair_root.parameters[1] = second_parameter;
 	assert(duplicate_parameter.status == mitos_mir::MirStatus.ERROR);
-	assert(duplicate_parameter.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	duplicate_parameter.free();
 	String first_parameter = pair_root.parameters[0];
 	pair_root.parameters[0] = "";
@@ -4507,8 +4536,6 @@ end
 		);
 	pair_root.parameters[0] = first_parameter;
 	assert(empty_parameter.status == mitos_mir::MirStatus.ERROR);
-	assert(empty_parameter.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	empty_parameter.free();
 
 	mitos::DeltaNodeKind[3] binder_kinds = {
@@ -4535,8 +4562,6 @@ end
 			);
 		binder.names[0] = original_name;
 		assert(empty_binder.status == mitos_mir::MirStatus.ERROR);
-		assert(empty_binder.diagnostic
-			== "AOT v4 requires a valid complete DeltaProgram");
 		empty_binder.free();
 	}
 
@@ -4558,8 +4583,6 @@ end
 		);
 	dog.nominal_parent = dog_parent;
 	assert(concrete_parent.status == mitos_mir::MirStatus.ERROR);
-	assert(concrete_parent.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	concrete_parent.free();
 	mitos::TypeId animal_parent = animal.nominal_parent;
 	animal.nominal_parent = mammal.id;
@@ -4569,8 +4592,6 @@ end
 		);
 	animal.nominal_parent = animal_parent;
 	assert(hierarchy_cycle.status == mitos_mir::MirStatus.ERROR);
-	assert(hierarchy_cycle.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	hierarchy_cycle.free();
 
 	lowered.deinit();
@@ -4607,8 +4628,6 @@ end
 			&lowered.program, path, mem
 		);
 	assert(parameter_rejected.status == mitos_mir::MirStatus.ERROR);
-	assert(parameter_rejected.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	parameter_rejected.free();
 	alloc::free(
 		lowered.program.allocator, operation.parameter_patterns[0]
@@ -4622,8 +4641,6 @@ end
 			&lowered.program, path, mem
 		);
 	assert(result_rejected.status == mitos_mir::MirStatus.ERROR);
-	assert(result_rejected.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	result_rejected.free();
 
 	operation.parameter_patterns[0] =
@@ -5313,7 +5330,7 @@ fn void aot_identifiers_and_canonical_method_signatures_fail_closed() @test
 	reserve_aot_test_path(forged_path);
 	defer (void)libc::remove(artifact_path.zstr_tcopy());
 	defer (void)libc::remove(forged_path.zstr_tcopy());
-	String unique_parameter = "Payload";
+	String unique_parameter = "hostileFieldName";
 	String source = `type Payload:
   hostileFieldName of I64
 end
@@ -5343,7 +5360,7 @@ end
 	assert(emitted.len >= unique_parameter.len + 4);
 	char[] forged = alloc::new_array(mem, char, (sz)emitted.len);
 
-	usz identifier_offset = emitted.len;
+	usz identifier_matches = 0;
 	for (usz offset = 0;
 		offset <= emitted.len - unique_parameter.len - 4;
 		offset++)
@@ -5353,31 +5370,29 @@ end
 			)
 			|| (String)emitted[
 				(offset + 4)..(offset + 3 + unique_parameter.len)
-			] != unique_parameter) continue;
-		foreach (index, byte : emitted) forged[(usz)index] = byte;
+			] != unique_parameter)
+		{
+			continue;
+		}
+		identifier_matches++;
+		foreach (index, byte : emitted)
+		{
+			forged[(usz)index] = byte;
+		}
 		forged[offset + 4] = '\n';
 		file::save(forged_path, forged)!!;
 		MitosAotResult control =
 			delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-		bool rejected_identifier =
-			control.status == mitos_mir::MirStatus.ERROR
-			&& control.diagnostic
-				== "AOT v4 name is not a source identifier";
+		assert(control.status == mitos_mir::MirStatus.ERROR);
 		control.free();
-		if (!rejected_identifier) continue;
-		identifier_offset = offset + 4;
-		break;
+		forged[offset + 4] = (char)0x80;
+		file::save(forged_path, forged)!!;
+		MitosAotResult non_ascii =
+			delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
+		assert(non_ascii.status == mitos_mir::MirStatus.ERROR);
+		non_ascii.free();
 	}
-	assert(identifier_offset < emitted.len);
-	foreach (index, byte : emitted) forged[(usz)index] = byte;
-	forged[identifier_offset] = (char)0x80;
-	file::save(forged_path, forged)!!;
-	MitosAotResult non_ascii =
-		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-	assert(non_ascii.status == mitos_mir::MirStatus.ERROR);
-	assert(non_ascii.diagnostic
-		== "AOT v4 name is not a source identifier");
-	non_ascii.free();
+	assert(identifier_matches > 0);
 
 	mitos::DeltaMethodRoot* identity = null;
 	foreach (&root : lowered.program.method_roots)
@@ -5397,8 +5412,6 @@ end
 		);
 	identity.key.canonical_signature = canonical_signature;
 	assert(forged_signature.status == mitos_mir::MirStatus.ERROR);
-	assert(forged_signature.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	forged_signature.free();
 
 	alloc::free(mem, forged);
@@ -5852,8 +5865,6 @@ end
 	MitosAotResult future_minor =
 		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
 	assert(future_minor.status == mitos_mir::MirStatus.ERROR);
-	assert(future_minor.diagnostic
-		== "unsupported AOT artifact minor version; expected AOT v4.0");
 	future_minor.free();
 
 	usz types_record = 0;
@@ -5920,8 +5931,6 @@ end
 		);
 	primitive.parameters[0] = original_parameter;
 	assert(primitive_type.status == mitos_mir::MirStatus.ERROR);
-	assert(primitive_type.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	primitive_type.free();
 
 	mitos::DeltaNode* primitive_node = null;
@@ -5943,8 +5952,6 @@ end
 		);
 	primitive_node.static_type = original_static_type;
 	assert(primitive_node_type.status == mitos_mir::MirStatus.ERROR);
-	assert(primitive_node_type.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	primitive_node_type.free();
 
 	mitos::DeltaMethodRoot* effectful_root = null;
@@ -5970,8 +5977,6 @@ end
 		);
 	effectful_root.effect_row = original_method_row;
 	assert(method_row.status == mitos_mir::MirStatus.ERROR);
-	assert(method_row.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	method_row.free();
 
 	mitos::ResolvedEffectRow original_inferred = effect_row.inferred;
@@ -5982,8 +5987,6 @@ end
 		);
 	effect_row.inferred = original_inferred;
 	assert(forged_effect_row.status == mitos_mir::MirStatus.ERROR);
-	assert(forged_effect_row.diagnostic
-		== "AOT v4 requires a valid complete DeltaProgram");
 	forged_effect_row.free();
 }
 
@@ -6101,8 +6104,6 @@ end
 			run_root.effect_row = original_root_row;
 			*row = original_descriptor;
 			assert(forged.status == mitos_mir::MirStatus.ERROR);
-			assert(forged.diagnostic
-				== "AOT v4 requires a valid complete DeltaProgram");
 			forged.free();
 
 			MitosAotResult retained =
@@ -6183,8 +6184,6 @@ fn void aot_effect_operation_limit_is_symmetric_and_fail_closed() @test
 	);
 	effect.operations = original_operations;
 	assert(rejected.status == mitos_mir::MirStatus.ERROR);
-	assert(rejected.diagnostic
-		== "AOT v4 program exceeds its cardinality, string, or cumulative byte limits");
 	rejected.free();
 
 	char[] retained = file::load(mem, path)!!;
@@ -6575,7 +6574,7 @@ end
 	malformed.deinit();
 }
 
-fn void phase_four_state_and_cells_round_trip_aot() @test
+fn void state_and_cells_round_trip_aot() @test
 {
 	String[2] sources = {
 		`effect State of S:

@@ -99,20 +99,17 @@ struct AotWriter
 	usz* decode_budget;
 	bool sizing;
 	bool failed;
-	bool source_modules;
 }
 
 fn void AotWriter.init(
 	&self,
 	Allocator allocator,
 	usz* decode_budget = null,
-	bool sizing = false,
-	bool source_modules = false
+	bool sizing = false
 )
 {
 	self.decode_budget = decode_budget;
 	self.sizing = sizing;
-	self.source_modules = source_modules;
 	if (!sizing) self.bytes.init(allocator);
 }
 
@@ -236,7 +233,6 @@ struct AotReader
 	bool failed;
 	String diagnostic;
 	usz* decode_budget;
-	bool source_modules;
 }
 
 fn void AotReader.fail(&self, String message)
@@ -251,7 +247,7 @@ fn bool AotReader.claim_bytes(&self, usz bytes)
 	if (self.failed || !self.decode_budget) return false;
 	if (bytes > *self.decode_budget)
 	{
-		self.fail("AOT v4 cumulative decode budget exceeds 64 MiB");
+		self.fail("AOT cumulative decode budget exceeds 64 MiB");
 		return false;
 	}
 	*self.decode_budget -= bytes;
@@ -273,7 +269,7 @@ fn bool AotReader.count(
 		|| (minimum_encoded_bytes && count > remaining / minimum_encoded_bytes)
 		|| (allocation_item_size && count > usz::max / allocation_item_size))
 	{
-		self.fail("AOT v4 count exceeds production or record limits");
+		self.fail("AOT count exceeds production or record limits");
 		return false;
 	}
 	return self.claim_bytes(count * allocation_item_size);
@@ -281,7 +277,7 @@ fn bool AotReader.count(
 
 fn char AotReader.u8(&self)
 {
-	if (self.cursor >= self.bytes.len) { self.fail("truncated AOT v4 payload"); return 0; }
+	if (self.cursor >= self.bytes.len) { self.fail("truncated AOT payload"); return 0; }
 	return self.bytes[self.cursor++];
 }
 
@@ -312,7 +308,7 @@ fn usz AotReader.usize(&self)
 	ulong value = self.u64();
 	if (value > (ulong)usz::max)
 	{
-		self.fail("AOT v4 integer cannot be represented by this runtime");
+		self.fail("AOT integer cannot be represented by this runtime");
 		return 0;
 	}
 	return (usz)value;
@@ -323,7 +319,7 @@ fn sz AotReader.ssize(&self)
 	ulong value = self.u64();
 	if (value > (ulong)sz::max)
 	{
-		self.fail("AOT v4 source position overflows this runtime");
+		self.fail("AOT source position overflows this runtime");
 		return 0;
 	}
 	return (sz)value;
@@ -334,7 +330,7 @@ fn bool AotReader.boolean(&self)
 	uint value = self.u32();
 	if (value > 1)
 	{
-		self.fail("AOT v4 boolean domain is invalid");
+		self.fail("AOT boolean domain is invalid");
 		return false;
 	}
 	return value != 0;
@@ -344,13 +340,13 @@ fn bool AotReader.bounded_length(&self, ulong encoded, usz* length)
 {
 	if (self.failed || encoded > (ulong)usz::max)
 	{
-		self.fail("AOT v4 record length overflows this runtime");
+		self.fail("AOT record length overflows this runtime");
 		return false;
 	}
 	usz converted = (usz)encoded;
 	if (self.cursor > self.bytes.len || converted > self.bytes.len - self.cursor)
 	{
-		self.fail("AOT v4 record extends beyond the artifact");
+		self.fail("AOT record extends beyond the artifact");
 		return false;
 	}
 	*length = converted;
@@ -362,12 +358,12 @@ fn String AotReader.string(&self, usz maximum = (usz)uint::max)
 	uint length = self.u32();
 	if (self.failed || (usz)length > self.bytes.len - self.cursor)
 	{
-		self.fail("AOT v4 string extends beyond its bounded record");
+		self.fail("AOT string extends beyond its bounded record");
 		return { };
 	}
 	if ((usz)length > maximum)
 	{
-		self.fail("AOT v4 string exceeds its production limit");
+		self.fail("AOT string exceeds its production limit");
 		return { };
 	}
 	if (!length) return { };
@@ -382,7 +378,7 @@ fn String AotReader.bounded_string(&self, usz maximum, String diagnostic)
 	uint length = self.u32();
 	if (self.failed || (usz)length > self.bytes.len - self.cursor)
 	{
-		self.fail("AOT v4 string extends beyond its bounded record");
+		self.fail("AOT string extends beyond its bounded record");
 		return { };
 	}
 	if ((usz)length > maximum)
@@ -402,7 +398,7 @@ fn String AotReader.identifier(&self, bool allow_empty = false, bool allow_gener
 	uint length = self.u32();
 	if (self.failed || (usz)length > self.bytes.len - self.cursor)
 	{
-		self.fail("AOT v4 identifier extends beyond its bounded record");
+		self.fail("AOT identifier extends beyond its bounded record");
 		return { };
 	}
 	String value = (String)self.bytes[self.cursor:length];
@@ -410,7 +406,7 @@ fn String AotReader.identifier(&self, bool allow_empty = false, bool allow_gener
 		|| (value.len && !mitos::source_identifier_is_valid(value)
 			&& !(allow_generated && value == "$forEachIgnored")))
 	{
-		self.fail("AOT v4 name is not a source identifier");
+		self.fail("AOT name is not a source identifier");
 		return { };
 	}
 	if (!length) return { };
@@ -430,7 +426,7 @@ fn String AotReader.linkage_identifier(&self, bool allow_empty = false)
 	String value = (String)self.bytes[self.cursor:length];
 	if ((!value.len && !allow_empty)
 		|| (value.len && !mitos::source_identifier_is_valid(value)
-			&& !(self.source_modules && mitos::source_linkage_owner(value).len
+			&& !(mitos::source_linkage_owner(value).len
 				&& mitos::source_identifier_is_valid(mitos::source_symbol_name(value)))))
 	{
 		self.fail("AOT name is neither a source identifier nor canonical module linkage");
@@ -452,7 +448,7 @@ fn mitos::MitosSpan aot_read_span(AotReader* reader)
 			.offset = reader.ssize(), .row = reader.ssize(), .column = reader.ssize(),
 		},
 	};
-	if (reader.source_modules) span.source_id = reader.u32();
+	span.source_id = reader.u32();
 	return span;
 }
 
@@ -460,7 +456,7 @@ fn void aot_write_span(AotWriter* writer, mitos::MitosSpan span)
 {
 	writer.u64((ulong)span.start.offset); writer.u64((ulong)span.start.row); writer.u64((ulong)span.start.column);
 	writer.u64((ulong)span.end.offset); writer.u64((ulong)span.end.row); writer.u64((ulong)span.end.column);
-	if (writer.source_modules) writer.u32(span.source_id);
+	writer.u32(span.source_id);
 }
 
 fn void aot_write_type_ids(AotWriter* writer, mitos::TypeId[] values)
@@ -490,7 +486,7 @@ fn mitos::TypeId[] aot_read_node_type_ids(
 			|| kind == mitos::DeltaNodeKind.DELTA_GATHER)
 		&& count != 1)
 	{
-		reader.fail("AOT v4 spread node has invalid type arity");
+		reader.fail("AOT spread node has invalid type arity");
 		return { };
 	}
 	if (!reader.count(count, mitos::MITOS_DEFAULT_MAX_TYPES, 4, mitos::TypeId::size)) return { };
@@ -549,7 +545,7 @@ fn mitos::SymbolKey aot_read_symbol_key(AotReader* reader)
 	mitos::ModuleKey owner = aot_read_module_key(reader);
 	uint kind = reader.enum_u32(
 		(uint)mitos::SymbolKind.SYMBOL_METHOD,
-		"AOT v4 symbol kind is invalid"
+		"AOT symbol kind is invalid"
 	);
 	return {
 		.owner = owner,
@@ -558,7 +554,7 @@ fn mitos::SymbolKey aot_read_symbol_key(AotReader* reader)
 		.arity = reader.u32(),
 		.canonical_signature = reader.bounded_string(
 			mitos::MITOS_MAX_TYPE_FORMAT_BYTES,
-			"AOT v4 canonical signature exceeds its rendering limit"
+			"AOT canonical signature exceeds its rendering limit"
 		),
 	};
 }
@@ -579,11 +575,11 @@ fn mitos::LayoutDescriptor aot_read_layout(AotReader* reader)
 {
 	uint kind = reader.enum_u32(
 		(uint)mitos::LayoutKind.LAYOUT_CALLABLE,
-		"AOT v4 layout kind is invalid"
+		"AOT layout kind is invalid"
 	);
 	uint copy_policy = reader.enum_u32(
 		(uint)mitos::CopyPolicy.COPY_BORROWED,
-		"AOT v4 copy policy is invalid"
+		"AOT copy policy is invalid"
 	);
 	return {
 		.kind = (mitos::LayoutKind)kind,
@@ -634,18 +630,18 @@ fn mitos::MethodTypePattern aot_read_pattern(AotReader* reader, uint depth = 0)
 	mitos::MethodTypePattern pattern = { };
 	if (depth >= mitos::MITOS_MAX_TYPE_FORMAT_DEPTH)
 	{
-		reader.fail("AOT v4 method pattern nesting is too deep");
+		reader.fail("AOT method pattern nesting is too deep");
 		return pattern;
 	}
 	pattern.kind = (mitos::MethodTypePatternKind)reader.enum_u32(
 		(uint)mitos::MethodTypePatternKind.METHOD_PATTERN_APPLICATION,
-		"AOT v4 method pattern kind is invalid"
+		"AOT method pattern kind is invalid"
 	);
 	pattern.name = reader.linkage_identifier(true);
 	pattern.type_id = (mitos::TypeId)reader.u32();
 	pattern.span = aot_read_span(reader);
 	uint count = reader.u32();
-	if (!reader.count(count, mitos::MITOS_MAX_METHOD_VARIABLES, 64, mitos::MethodTypePattern::size))
+	if (!reader.count(count, mitos::MITOS_MAX_METHOD_VARIABLES, 68, mitos::MethodTypePattern::size))
 	{
 		return pattern;
 	}
@@ -682,18 +678,18 @@ fn mitos::TypePattern aot_read_type_pattern(AotReader* reader, uint depth = 0)
 	mitos::TypePattern pattern = { };
 	if (depth >= mitos::MITOS_MAX_TYPE_FORMAT_DEPTH)
 	{
-		reader.fail("AOT v4 type pattern nesting is too deep");
+		reader.fail("AOT type pattern nesting is too deep");
 		return pattern;
 	}
 	pattern.kind = (mitos::TypePatternKind)reader.enum_u32(
 		(uint)mitos::TypePatternKind.TYPE_PATTERN_APPLICATION,
-		"AOT v4 type pattern kind is invalid"
+		"AOT type pattern kind is invalid"
 	);
 	pattern.variable = reader.identifier(true);
 	pattern.constructor = (mitos::TypeId)reader.u32();
 	pattern.span = aot_read_span(reader);
 	uint count = reader.u32();
-	if (!reader.count(count, mitos::MITOS_MAX_METHOD_VARIABLES, 64, mitos::TypePattern::size))
+	if (!reader.count(count, mitos::MITOS_MAX_METHOD_VARIABLES, 68, mitos::TypePattern::size))
 	{
 		return pattern;
 	}
@@ -754,7 +750,7 @@ fn void aot_read_types(AotReader* reader, mitos::DeltaProgram* program)
 	uint count = reader.u32();
 	if (!count || !reader.count(count, mitos::MITOS_DEFAULT_MAX_TYPES, 84, mitos::TypeDescriptor::size))
 	{
-		reader.fail("AOT v4 type registry count is invalid");
+		reader.fail("AOT type registry count is invalid");
 		return;
 	}
 	for (uint index = 0; index < count; index++)
@@ -768,7 +764,7 @@ fn void aot_read_types(AotReader* reader, mitos::DeltaProgram* program)
 		defer if (descriptor_owned) descriptor.deinit(reader.allocator);
 		uint descriptor_kind = reader.enum_u32(
 			(uint)mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE,
-			"AOT v4 type descriptor kind is invalid"
+			"AOT type descriptor kind is invalid"
 		);
 		descriptor.kind = (mitos::TypeDescriptorKind)descriptor_kind;
 		descriptor.name = reader.linkage_identifier();
@@ -896,7 +892,7 @@ fn void aot_read_methods(AotReader* reader, mitos::DeltaProgram* program)
 			if (!reader.count(
 				parameter_count,
 				mitos::MITOS_MAX_METHOD_VARIABLES,
-				64,
+				68,
 				mitos::MethodTypePattern::size
 			)) return;
 			method.parameters = alloc::new_array(reader.allocator, mitos::MethodTypePattern, parameter_count);
@@ -961,7 +957,7 @@ fn void aot_read_constructors(AotReader* reader, mitos::DeltaProgram* program)
 		if (!reader.count(
 			pattern_count,
 			mitos::MITOS_MAX_TYPE_FIELDS,
-			64,
+			68,
 			mitos::TypePattern::size
 		)) return;
 		constructor.field_patterns = alloc::new_array(
@@ -1008,7 +1004,7 @@ fn void aot_read_primitives(AotReader* reader, mitos::DeltaProgram* program)
 		primitive.id = reader.u32();
 		primitive.operation = (mitos::DeltaPrimitiveOp)reader.enum_u32(
 			(uint)mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_GREATER_EQUAL,
-			"AOT v4 primitive operation is invalid"
+			"AOT primitive operation is invalid"
 		);
 		primitive.name = reader.identifier(); primitive.arity = reader.usize();
 		primitive.parameters = aot_read_type_ids(reader); primitive.result = (mitos::TypeId)reader.u32();
@@ -1060,7 +1056,7 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 	uint count = reader.u32();
 	if (!count || !reader.count(count, MITOS_AOT_MAX_NODES, 52, mitos::DeltaNode::size))
 	{
-		reader.fail("AOT v4 node count exceeds runtime limits");
+		reader.fail("AOT node count exceeds runtime limits");
 		return;
 	}
 	program.image.nodes = alloc::new_array(reader.allocator, mitos::DeltaNode, count);
@@ -1072,7 +1068,7 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 		uint node_kind = reader.u32();
 		if (node_kind > (uint)mitos::DeltaNodeKind.DELTA_FOR_EACH)
 		{
-			reader.fail("AOT v4 node kind is invalid");
+			reader.fail("AOT node kind is invalid");
 			return;
 		}
 		node.kind = (mitos::DeltaNodeKind)node_kind;
@@ -1087,7 +1083,7 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 			|| node.kind == mitos::DeltaNodeKind.DELTA_GATHER;
 		if (spread_node && (!node.descriptor || node.descriptor > program.image.nodes.len))
 		{
-			reader.fail("AOT v4 spread node origin is invalid");
+			reader.fail("AOT spread node origin is invalid");
 			return;
 		}
 		node.names = aot_read_identifiers(reader, node.kind == mitos::DeltaNodeKind.DELTA_LET);
@@ -1107,7 +1103,7 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 					node.result_type
 				)))
 		{
-			reader.fail("AOT v4 spread node type metadata is invalid");
+			reader.fail("AOT spread node type metadata is invalid");
 			return;
 		}
 		node.effect_row = aot_read_effect_row(reader);
@@ -1116,7 +1112,7 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 			&& ((node.kind == mitos::DeltaNodeKind.DELTA_SPREAD && !input_count)
 				|| (node.kind == mitos::DeltaNodeKind.DELTA_GATHER && input_count != 1)))
 		{
-			reader.fail("AOT v4 spread node input arity is invalid");
+			reader.fail("AOT spread node input arity is invalid");
 			return;
 		}
 		if (!reader.count(input_count, MITOS_AOT_MAX_EDGES, 4, mitos::DeltaNodeId::size)) return;
@@ -1125,7 +1121,7 @@ fn void aot_read_nodes(AotReader* reader, mitos::DeltaProgram* program)
 		uint branch_count = reader.u32();
 		if (spread_node && branch_count)
 		{
-			reader.fail("AOT v4 spread node cannot contain match branches");
+			reader.fail("AOT spread node cannot contain match branches");
 			return;
 		}
 		if (!reader.count(branch_count, mitos::MITOS_MAX_MATCH_ARMS, 20, mitos::DeltaMatchBranch::size))
@@ -1197,7 +1193,7 @@ fn void aot_read_graph(AotReader* reader, mitos::DeltaProgram* program)
 		boundary.key = aot_read_symbol_key(reader);
 		boundary.kind = (mitos::DeltaInterfaceKind)reader.enum_u32(
 			(uint)mitos::DeltaInterfaceKind.DELTA_INTERFACE_METHOD,
-			"AOT v4 interface kind is invalid"
+			"AOT interface kind is invalid"
 		);
 		boundary.name = reader.linkage_identifier();
 		boundary.root = (mitos::DeltaNodeId)reader.u32(); boundary.source_order = reader.usize();
@@ -1269,7 +1265,7 @@ fn void aot_read_roots(AotReader* reader, mitos::DeltaProgram* program)
 		if (!reader.count(
 			pattern_count,
 			mitos::MITOS_MAX_METHOD_VARIABLES,
-			64,
+			68,
 			mitos::MethodTypePattern::size
 		)) return;
 		root.parameter_patterns = alloc::new_array(
@@ -1299,7 +1295,7 @@ fn void aot_write_spans(AotWriter* writer, mitos::DeltaProgram* program)
 fn void aot_read_spans(AotReader* reader, mitos::DeltaProgram* program)
 {
 	uint count = reader.u32();
-	if (!reader.count(count, MITOS_AOT_MAX_SPANS, 48, mitos::MitosSpan::size)) return;
+	if (!reader.count(count, MITOS_AOT_MAX_SPANS, 52, mitos::MitosSpan::size)) return;
 	program.spans = alloc::new_array(reader.allocator, mitos::MitosSpan, count);
 	foreach (&span : program.spans) *span = aot_read_span(reader);
 }
@@ -1335,7 +1331,7 @@ fn void aot_write_effects(AotWriter* writer, mitos::DeltaProgram* program)
 	foreach (&effect : program.effects.effects)
 	{
 		aot_write_symbol_key(writer, &effect.key);
-		writer.u32((uint)effect.id); writer.string(effect.name); writer.u32(effect.multi ? 1 : 0);
+		writer.u32((uint)effect.id); writer.string(effect.name);
 		aot_write_strings(writer, effect.parameters);
 		if (!writer.count(
 			effect.operations.len,
@@ -1431,7 +1427,7 @@ fn void aot_read_effects(AotReader* reader, mitos::DeltaProgram* program)
 	foreach (&effect : program.effects.effects)
 	{
 		effect.key = aot_read_symbol_key(reader);
-		effect.id = (mitos::EffectId)reader.u32(); effect.name = reader.linkage_identifier(); effect.multi = reader.boolean();
+		effect.id = (mitos::EffectId)reader.u32(); effect.name = reader.linkage_identifier();
 		effect.parameters = aot_read_identifiers(reader);
 		uint operation_count = reader.u32();
 		if (!reader.count(
@@ -1462,7 +1458,7 @@ fn void aot_read_effects(AotReader* reader, mitos::DeltaProgram* program)
 		if (!reader.count(
 			pattern_count,
 			mitos::MITOS_MAX_EFFECT_OPERATIONS,
-			64,
+			68,
 			mitos::TypePattern::size
 		)) return;
 		operation.parameter_types = alloc::new_array(
@@ -1477,7 +1473,7 @@ fn void aot_read_effects(AotReader* reader, mitos::DeltaProgram* program)
 		operation.span = reader.u32();
 		operation.host_kind = (mitos::DeltaEffectHostKind)reader.enum_u32(
 			(uint)mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL,
-			"AOT v4 effect host kind is invalid"
+			"AOT effect host kind is invalid"
 		);
 		operation.ordered = reader.boolean();
 		operation.multi = reader.boolean();
@@ -1573,6 +1569,11 @@ fn void aot_read_helper_abi(AotReader* reader, mitos::DeltaProgram* program)
 
 fn void aot_write_source_modules(AotWriter* writer, mitos::DeltaProgram* program)
 {
+	if (program.source_names.len != program.source_modules.len)
+	{
+		writer.failed = true;
+		return;
+	}
 	if (!writer.count(program.source_names.len, mitos::MITOS_MAX_SOURCE_MODULES,
 		String::size + mitos::ModuleKey::size)) return;
 	foreach (index, name : program.source_names)
@@ -1585,10 +1586,10 @@ fn void aot_write_source_modules(AotWriter* writer, mitos::DeltaProgram* program
 fn void aot_read_source_modules(AotReader* reader, mitos::DeltaProgram* program)
 {
 	uint count = reader.u32();
-	if (!count || !reader.count(count, mitos::MITOS_MAX_SOURCE_MODULES, 8,
+	if (!reader.count(count, mitos::MITOS_MAX_SOURCE_MODULES, 8,
 		String::size + mitos::ModuleKey::size))
 	{
-		reader.fail("AOT source module table is empty or exceeds its bound");
+		reader.fail("AOT source module table exceeds its bound");
 		return;
 	}
 	program.source_names = alloc::new_array(reader.allocator, String, count);
@@ -1618,8 +1619,7 @@ fn void aot_write_manifest(AotWriter* writer, mitos::DeltaProgram* program)
 	writer.u32(program.schema.minor);
 	writer.u64((ulong)program.feature_manifest.required);
 	writer.u64((ulong)program.feature_manifest.optional);
-	uint last = program.feature_manifest.required & mitos::DELTA_FEATURE_SOURCE_MODULES
-		? (uint)AOT_SOURCE_MODULES : (uint)mitos::DELTA_RECORD_LAST_CORE;
+	uint last = (uint)mitos::DELTA_RECORD_LAST_KNOWN;
 	if (!writer.count(
 		(usz)last,
 		MITOS_AOT_MAX_RECORDS,
@@ -1644,7 +1644,7 @@ fn uint[] aot_read_manifest_tags(AotReader* reader)
 		*tag = reader.u32();
 		if (!*tag || *tag <= previous)
 		{
-			reader.fail("AOT v4 manifest record tags are not canonical");
+			reader.fail("AOT manifest record tags are not canonical");
 			return tags;
 		}
 		previous = *tag;
@@ -1717,7 +1717,7 @@ fn mitos::DeltaFeatureBits aot_record_prerequisites(uint tag)
 			return mitos::DELTA_FEATURE_IDENTITY_KEYS;
 		case (uint)AOT_SPANS: return (mitos::DeltaFeatureBits)0;
 		case (uint)AOT_HELPER_ABI: return mitos::DELTA_FEATURE_TAGGED_RECORDS;
-		case (uint)AOT_SOURCE_MODULES: return mitos::DELTA_FEATURE_SOURCE_MODULES;
+		case (uint)AOT_SOURCE_MODULES: return (mitos::DeltaFeatureBits)0;
 		default: return (mitos::DeltaFeatureBits)0;
 	}
 }
@@ -1726,11 +1726,9 @@ fn bool aot_manifest_is_supported(AotManifest* manifest)
 {
 	if (!manifest
 		|| !mitos::delta_schema_is_supported(manifest.schema, manifest.features)
-		|| (manifest.features.required & mitos::DELTA_V4_CORE_REQUIRED_FEATURES)
-			!= mitos::DELTA_V4_CORE_REQUIRED_FEATURES
-		|| manifest.required_records.len != (usz)(
-			manifest.features.required & mitos::DELTA_FEATURE_SOURCE_MODULES
-				? AOT_SOURCE_MODULES : mitos::DELTA_RECORD_LAST_CORE))
+		|| (manifest.features.required & mitos::DELTA_CORE_REQUIRED_FEATURES)
+			!= mitos::DELTA_CORE_REQUIRED_FEATURES
+		|| manifest.required_records.len != (usz)mitos::DELTA_RECORD_LAST_KNOWN)
 	{
 		return false;
 	}
@@ -1767,75 +1765,71 @@ fn void aot_serialize_program(
 	artifact.u32(MITOS_AOT_HEADER_LENGTH);
 	artifact.u64(0);
 
-	bool has_sources = (bool)(program.feature_manifest.required & mitos::DELTA_FEATURE_SOURCE_MODULES);
 	AotWriter record;
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	defer record.deinit();
 	aot_write_manifest(&record, program);
 	artifact.record(AOT_MANIFEST, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_module(&record, program);
 	artifact.record(AOT_MODULE, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_types(&record, program);
 	artifact.record(AOT_TYPES, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_methods(&record, program);
 	artifact.record(AOT_METHODS, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_constructors(&record, program);
 	artifact.record(AOT_CONSTRUCTORS, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_primitives(&record, program);
 	artifact.record(AOT_PRIMITIVES, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_nodes(&record, program);
 	artifact.record(AOT_NODES, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_graph(&record, program);
 	artifact.record(AOT_GRAPH, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_roots(&record, program);
 	artifact.record(AOT_ROOTS, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_spans(&record, program);
 	artifact.record(AOT_SPANS, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_effects(&record, program);
 	artifact.record(AOT_EFFECTS, mitos::DELTA_RECORD_REQUIRED, &record);
 	if (artifact.failed) return;
 	record.deinit();
-	record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
 	aot_write_helper_abi(&record, program);
 	artifact.record(AOT_HELPER_ABI, mitos::DELTA_RECORD_REQUIRED, &record);
-	if (has_sources)
-	{
-		if (artifact.failed) return;
-		record.deinit();
-		record.init(allocator, artifact.decode_budget, artifact.sizing, has_sources);
-		aot_write_source_modules(&record, program);
-		artifact.record(AOT_SOURCE_MODULES, mitos::DELTA_RECORD_REQUIRED, &record);
-	}
+	if (artifact.failed) return;
+	record.deinit();
+	record.init(allocator, artifact.decode_budget, artifact.sizing);
+	aot_write_source_modules(&record, program);
+	artifact.record(AOT_SOURCE_MODULES, mitos::DELTA_RECORD_REQUIRED, &record);
 	artifact.patch_u64(20, (ulong)artifact.encoded_bytes);
 }
 
@@ -1847,7 +1841,7 @@ fn MitosAotResult write_mitos_aot(
 {
 	if (!program || !program.entry)
 	{
-		return aot_error(allocator, "AOT v4 requires a valid complete DeltaProgram");
+		return aot_error(allocator, "AOT requires a valid complete DeltaProgram");
 	}
 
 	usz preflight_budget = MITOS_AOT_MAX_DECODE_BYTES;
@@ -1861,12 +1855,12 @@ fn MitosAotResult write_mitos_aot(
 	{
 		return aot_error(
 			allocator,
-			"AOT v4 program exceeds its cardinality, string, or cumulative byte limits"
+			"AOT program exceeds its cardinality, string, or cumulative byte limits"
 		);
 	}
 	if (!validate_aot_delta_program(program))
 	{
-		return aot_error(allocator, "AOT v4 requires a valid complete DeltaProgram");
+		return aot_error(allocator, "AOT requires a valid complete DeltaProgram");
 	}
 
 	usz decode_budget = MITOS_AOT_MAX_DECODE_BYTES;
@@ -1878,7 +1872,7 @@ fn MitosAotResult write_mitos_aot(
 		|| decode_budget != preflight_budget
 		|| artifact.bytes.size != (sz)artifact.encoded_bytes)
 	{
-		return aot_error(allocator, "AOT v4 writer length accounting failed");
+		return aot_error(allocator, "AOT writer length accounting failed");
 	}
 
 	DString temporary; temporary.init(allocator); defer temporary.free();
@@ -1889,7 +1883,7 @@ fn MitosAotResult write_mitos_aot(
 	int descriptor = mitos_aot_mkstemp(temporary_path);
 	if (descriptor < 0)
 	{
-		return aot_error(allocator, "unable to create temporary AOT v4 artifact");
+		return aot_error(allocator, "unable to create temporary AOT artifact");
 	}
 	bool temporary_exists = true;
 	defer if (temporary_exists) (void)libc::remove(temporary_path);
@@ -1897,7 +1891,7 @@ fn MitosAotResult write_mitos_aot(
 	if (!stream)
 	{
 		(void)libc::close(descriptor);
-		return aot_error(allocator, "unable to open temporary AOT v4 artifact");
+		return aot_error(allocator, "unable to open temporary AOT artifact");
 	}
 	char[] bytes = artifact.bytes.array_view();
 	usz written = 0;
@@ -1907,17 +1901,17 @@ fn MitosAotResult write_mitos_aot(
 		if (!count)
 		{
 			(void)libc::fclose(stream);
-			return aot_error(allocator, "unable to write temporary AOT v4 artifact");
+			return aot_error(allocator, "unable to write temporary AOT artifact");
 		}
 		written += count;
 	}
 	if (libc::fclose(stream) != 0)
 	{
-		return aot_error(allocator, "unable to finish temporary AOT v4 artifact");
+		return aot_error(allocator, "unable to finish temporary AOT artifact");
 	}
 	if (libc::rename(temporary_path, output.zstr_tcopy()) != 0)
 	{
-		return aot_error(allocator, "unable to atomically replace AOT v4 artifact");
+		return aot_error(allocator, "unable to atomically replace AOT artifact");
 	}
 	temporary_exists = false;
 	return { .status = NATIVE, .allocator = allocator };
@@ -6040,19 +6034,15 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		.decode_budget = &decode_budget,
 	};
 	uint container_major = header.u32();
-	if (container_major >= 1 && container_major <= 3)
-	{
-		return aot_error(allocator, "AOT v1-v3 artifacts are unsupported; rebuild as AOT v4");
-	}
 	if (container_major != mitos::DELTA_AOT_CONTAINER_MAJOR)
 	{
-		return aot_error(allocator, "unsupported AOT artifact major version; expected AOT v4");
+		return aot_error(allocator, "unsupported AOT artifact major version");
 	}
 	uint container_minor = header.u32();
 	if (container_minor != mitos::DELTA_AOT_CONTAINER_MINOR)
 	{
 		return aot_error(
-			allocator, "unsupported AOT artifact minor version; expected AOT v4.0"
+			allocator, "unsupported AOT artifact minor version"
 		);
 	}
 	uint header_length = header.u32();
@@ -6061,7 +6051,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		|| artifact_length != (ulong)bytes.len
 		|| header.cursor != (usz)header_length)
 	{
-		return aot_error(allocator, "AOT v4 header is invalid");
+		return aot_error(allocator, "AOT header is invalid");
 	}
 
 	mitos::DeltaTaggedRecordHeader manifest_header = {
@@ -6075,7 +6065,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		|| manifest_header.flags != mitos::DELTA_RECORD_REQUIRED
 		|| !header.bounded_length(manifest_header.byte_length, &manifest_length))
 	{
-		return aot_error(allocator, "AOT v4 manifest must be the first required record");
+		return aot_error(allocator, "AOT manifest must be the first required record");
 	}
 	AotReader manifest_reader = {
 		.allocator = allocator,
@@ -6092,7 +6082,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 			allocator,
 			manifest_reader.failed
 				? manifest_reader.diagnostic
-				: "AOT v4 manifest is unsupported or noncanonical"
+				: "AOT manifest is unsupported or noncanonical"
 		);
 	}
 
@@ -6118,13 +6108,13 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		{
 			return aot_error(
 				allocator,
-				"AOT v4 record order, flags, manifest entry, or length is invalid"
+				"AOT record order, flags, manifest entry, or length is invalid"
 			);
 		}
 		if (!aot_known_record((uint)record_header.tag)
 			&& record_header.flags == mitos::DELTA_RECORD_REQUIRED)
 		{
-			return aot_error(allocator, "AOT v4 contains an unknown required record");
+			return aot_error(allocator, "AOT contains an unknown required record");
 		}
 		if (aot_known_record((uint)record_header.tag))
 		{
@@ -6134,7 +6124,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 				& ~(manifest.features.required | manifest.features.optional))
 			{
 				return aot_error(
-					allocator, "AOT v4 record feature prerequisite is absent"
+					allocator, "AOT record feature prerequisite is absent"
 				);
 			}
 		}
@@ -6143,7 +6133,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		record_count++;
 		if (record_count > MITOS_AOT_MAX_RECORDS)
 		{
-			return aot_error(allocator, "AOT v4 record count exceeds its limit");
+			return aot_error(allocator, "AOT record count exceeds its limit");
 		}
 	}
 	if (scan.failed || scan.cursor != scan.bytes.len
@@ -6151,7 +6141,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 			!= manifest.required_records.len + manifest.optional_records.len)
 	{
 		return aot_error(
-			allocator, "AOT v4 has missing, duplicate, truncated, or trailing records"
+			allocator, "AOT has missing, duplicate, truncated, or trailing records"
 		);
 	}
 
@@ -6177,7 +6167,6 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 			.allocator = allocator,
 			.bytes = bytes[header.cursor:record_length],
 			.decode_budget = &decode_budget,
-			.source_modules = (bool)(manifest.features.required & mitos::DELTA_FEATURE_SOURCE_MODULES),
 		};
 		header.cursor += record_length;
 		switch ((uint)tag)
@@ -6203,7 +6192,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 				allocator,
 				record.failed
 					? record.diagnostic
-					: "AOT v4 known record has trailing bytes"
+					: "AOT known record has trailing bytes"
 			);
 		}
 	}
@@ -6214,7 +6203,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 			allocator,
 			header.failed
 				? header.diagnostic
-				: "AOT v4 contains an invalid typed DeltaProgram"
+				: "AOT contains an invalid typed DeltaProgram"
 		);
 	}
 	if (!mitos_jit::mir_supports_required_features(&program))
@@ -6225,7 +6214,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		{
 			(void)runtime.free();
 			return aot_error(
-				allocator, "AOT v4 generic Delta execution could not register host helpers"
+				allocator, "AOT generic Delta execution could not register host helpers"
 			);
 		}
 		TypedDeltaExecutionResult execution = runtime.run(&program);
@@ -6247,7 +6236,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 			cancelled.deinit();
 			generic = aot_error_at(
 				allocator,
-				"AOT v4 generic execution suspended without an embedding scheduler",
+				"AOT generic execution suspended without an embedding scheduler",
 				span
 			);
 		}
@@ -6255,7 +6244,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		{
 			String message = execution.diagnostics.len
 				? execution.diagnostics[0].message
-				: "AOT v4 generic Delta execution failed without a diagnostic";
+				: "AOT generic Delta execution failed without a diagnostic";
 			mitos::MitosSpan span = execution.diagnostics.len
 				? execution.diagnostics[0].span : (mitos::MitosSpan){ };
 			generic = aot_error_at(allocator, message, span);
@@ -6264,7 +6253,7 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 		if (!runtime.free() && generic.status == NATIVE)
 		{
 			generic.free();
-			return aot_error(allocator, "AOT v4 generic Delta runtime did not quiesce");
+			return aot_error(allocator, "AOT generic Delta runtime did not quiesce");
 		}
 		if (generic.diagnostic_span.source_id
 			&& generic.diagnostic_span.source_id <= program.source_names.len)

@@ -1,8 +1,14 @@
 # Mitos syntax
 
-Mitos source files use the `.mitos` extension. An executable source graph must provide a zero-argument `main()` in its entry module; imported libraries need no entry point. Parsing and validation produce an owned typed `DeltaProgram`; the Delta runtime, MIR JIT, REPL, and AOT v4 consume that same semantic image.
+Mitos source files use the `.mitos` extension. An executable source graph must provide a zero-argument `main()` in its entry module; imported libraries need no entry point. Parsing and validation produce an owned typed `DeltaProgram`; the Delta runtime, MIR JIT, REPL, and AOT consume that same semantic image.
 
-There is no legacy Core execution path. Surface syntax is parsed only to establish declarations and ownership, then lowered to the typed Delta image that defines execution. The ordinary runtime and the MIR backend consume that image; MIR preserves Delta-first semantics and performs runtime `TypeId` dispatch whenever a call tuple is not statically concrete rather than compiling an abstract tuple as a concrete dispatch choice.
+Surface syntax is parsed to establish declarations and ownership, then lowered to the typed Delta image that defines execution. The ordinary runtime and the MIR backend consume that image; MIR preserves Delta-first semantics and performs runtime `TypeId` dispatch whenever a call tuple is not statically concrete rather than compiling an abstract tuple as a concrete dispatch choice.
+
+MIR's dynamic dispatch does not make every dynamic value usable by every native
+primitive. For example, unannotated enum payloads returned through a match can
+remain nonconcrete at an integer operation: generic `run` evaluates the program,
+but `jit` and MIR-selected `aot-run` reject it. Concrete payload and result
+annotations enable that path. Backend selection never retries a native failure.
 
 **Runtime scope:** this reference describes current language behavior. An owned image does not imply completed net-native execution: the practical evaluator still recursively evaluates `DeltaNode`s and reifies values. The [canonical runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) targets sharing-preserving executable Delta nets with serial reference, automatic parallel CPU, and Vulkan-compute evaluation—not FFI-only GPU acceleration—without changing the eager spread/gather or deterministic effects/error contracts below.
 
@@ -64,7 +70,7 @@ enum Option of T:
 end
 ```
 
-`abstract Name` declares an abstract nominal type. `type Name` declares a concrete type; it may open a field block. `is Parent` declares the nominal parent. A generic declaration uses `of T` or `of (T, U)`, and an applied type is written `Option of I64`.
+`abstract Name` declares an abstract nominal type that cannot be instantiated. `type Name` declares a concrete final type; it may open a field block. `is Parent` declares the single nominal parent in a type header; the hierarchy must be acyclic. A generic declaration uses `of T` or `of (T, U)`, and an applied type is written `Option of I64`. Applications are canonical interned identities. `of` is right-associative: `Array of Option of I64` means `Array of (Option of I64)`; multiple arguments require a tuple such as `Map of (String, I64)`.
 The built-in `Spread` type constructor has reserved `TypeId` 10. Its public applied form is `Spread of T`, produced by `spread`; source declarations cannot redefine the built-in.
 The built-in `Cell` type constructor has reserved `TypeId` 11. `Cell of T` is the value type and is opaque: source cannot redeclare or construct it directly. `Cells of T` is its privileged effect adapter, and only that adapter can create a live value.
 
@@ -76,7 +82,7 @@ identity(value of T) of T:
 end
 ```
 
-A single uppercase identifier in a method signature is an implicit method type variable. `where` clauses are intentionally absent.
+A single uppercase identifier in a method signature is an implicit method type variable; repeated occurrences must bind consistently. Unannotated parameters and results mean `Any`. Annotations assert runtime contracts without implicit conversion.
 
 An explicit result annotation such as `of I64` is a result contract. The [planned validation improvement](docs/DELTA_RUNTIME_PLAN.md) will reject known contradictions before execution and retain runtime enforcement for unknown results; early rejection is not claimed implemented, and this does not introduce a general static type checker.
 
@@ -332,13 +338,13 @@ select(x)
 
 ## AOT artifacts
 
-AOT v4.0 is a canonical little-endian, manifest-first tagged-record image of Delta schema 4.1/helper ABI 2.1. It stores canonical identities/owners, generic coherence, effect rows, typed layouts/copy policies, executable nodes and metadata, and required/optional capabilities. Source-aware images additionally store bounded source filenames/module owners and span source IDs, never source contents. Artifacts run without their original files.
+AOT container **5.0** is a canonical little-endian, manifest-first tagged-record image of Delta schema **5.0** with runtime helper ABI **2.1**. It stores canonical identities/owners, generic coherence, effect rows, typed layouts/copy policies, executable nodes and metadata, and required/optional capabilities. Every span encodes `source_id`. The bounded source-name/module-owner record is always present, including an empty table when appropriate; source contents are never embedded. Artifacts run without their original files. Operation descriptors retain multiplicity; there is no effect-level multiplicity field.
 
-Records are length-delimited ascending singletons. Schema-4.0 images without the new capabilities retain their original span encoding and remain readable. Higher minors use required-capability negotiation; unknown optional records skip by bounded length, while unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or incoherent records fail closed. AOT v1-v3 are rejected. Runtime registries, handles, pointers, callbacks, refcounts, live resources, contexts, and resumption tokens are never serialized.
+All 13 current records are required, length-delimited ascending singletons. Container 5.0 and helper ABI 2.1 are required exactly. Higher schema minors within major 5 use required-capability negotiation; unknown optional records skip by bounded length, while unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or incoherent records fail closed. Unsupported versions are rejected without a compatibility decoder or upgrader. Before allocating decoded collections, the reader checks structural lengths/counts and a cumulative allocation budget; after reconstruction it validates semantic identities, owners, types, rows, layouts, source IDs, local mappings, graph references, and ABI requirements before execution. Runtime registries, handles, pointers, callbacks, refcounts, live resources, contexts, and resumption tokens are never serialized.
 
-`ARRAY_ITERATION`, `SOURCE_MODULES`, and `ITERATION_HANDLERS` are explicit new required feature bits where applicable. After validation, `aot-run` uses MIR only when all required features are supported. MIR excludes `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`, `AFFINE_CELLS`, and `ITERATION_HANDLERS`. The external host ABI remains 2.0; the in-process MIR bridge separately negotiates its source-aware diagnostic ABI.
+`ARRAY_ITERATION` and `ITERATION_HANDLERS` are required capabilities where applicable; `SOURCE_MODULES` is required when the source table is nonempty, not merely because its record exists. After validation, `aot-run` uses MIR only when all required features are supported. MIR excludes `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`, `AFFINE_CELLS`, and `ITERATION_HANDLERS`. The external host ABI is **2.0**; the in-process MIR bridge separately negotiates its source-aware diagnostic ABI. The current built-in TypeIds, feature positions, and operation/agent identities are stable.
 
-The spread/gather vocabulary is a clean source cutover without aliases for previous built-ins. Regenerate pre-rename artifacts because the canonical built-in identity is `Spread`. Modules/iteration do not change reserved `TypeId` 10, previous feature positions or opcode/agent ordinals, or the AOT v4.0 container.
+Source files are bounded to 16 MiB each, decoded string literals to 1 MiB, and AOT artifacts to 64 MiB. Source-graph limits are listed under [Source modules](#source-modules). Runtime worker counts are 1–256.
 
 ## Comments
 

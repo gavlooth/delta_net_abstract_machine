@@ -1,6 +1,6 @@
 flowchart TB
   subgraph Abstraction[Abstraction: λx.M]
-    R[PARENT: abstraction result] --- P[PARENT: principal port]
+    R[CHILD: surrounding context] --- P[PARENT: abstraction principal]
     P --- F[Fan]
     F --- B[LEFT / auxiliary 1: CHILD body M]
     F --- V[RIGHT / auxiliary 2: PARENT variable x]

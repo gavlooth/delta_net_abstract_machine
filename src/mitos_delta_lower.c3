@@ -1525,7 +1525,6 @@ fn void delta_copy_effect_section(
 			.key = clone_symbol_key(&effect.key, lowerer.allocator),
 			.id = effect.id,
 			.name = effect.name.copy(lowerer.allocator),
-			.multi = effect.multi,
 			.parameters = parameters,
 			.operations = operations,
 			.span = delta_record_span(lowerer, effect.span),
@@ -1586,9 +1585,9 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 	result.program = {
 		.allocator = allocator,
 		.runtime_identity = new_runtime_identity(),
-		.schema = delta_schema_v4(),
+		.schema = delta_schema_current(),
 		.feature_manifest = delta_feature_manifest(
-			DELTA_V4_CORE_REQUIRED_FEATURES,
+			DELTA_CORE_REQUIRED_FEATURES,
 			DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS | DELTA_FEATURE_PARALLEL
 				| DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD | DELTA_FEATURE_SUSPENSION
 		),
@@ -1596,8 +1595,8 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 			.next_effect_id = (EffectId)1,
 			.next_operation_id = (OperationId)1,
 		},
-		.helper_abi = delta_helper_abi_v2(delta_feature_manifest(
-			DELTA_V4_CORE_REQUIRED_FEATURES,
+		.helper_abi = delta_helper_abi_current(delta_feature_manifest(
+			DELTA_CORE_REQUIRED_FEATURES,
 			DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS | DELTA_FEATURE_PARALLEL
 				| DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD | DELTA_FEATURE_SUSPENSION
 		)),
@@ -1616,7 +1615,7 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 	foreach (index, &owner : source.source_modules)
 		result.program.source_modules[index] = clone_module_key(owner, allocator);
 	result.program.feature_manifest = source.feature_manifest;
-	result.program.feature_manifest.required |= DELTA_V4_CORE_REQUIRED_FEATURES;
+	result.program.feature_manifest.required |= DELTA_CORE_REQUIRED_FEATURES;
 	result.program.feature_manifest.optional |= DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS
 		| DELTA_FEATURE_PARALLEL | DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD
 		| DELTA_FEATURE_SUSPENSION;
