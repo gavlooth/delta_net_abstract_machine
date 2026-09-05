@@ -456,7 +456,7 @@ fn bool build_method_descriptor(
 		function.name, function.parameters.len, ""
 	) || !symbol_key_is_canonical(&function.key)
 		|| function.key.kind != SYMBOL_METHOD
-		|| function.key.name != function.name
+		|| function.key.name != source_symbol_name(function.name)
 		|| function.key.arity != (uint)function.parameters.len)
 	{
 		dispatch_add_diagnostic(
@@ -515,7 +515,7 @@ fn bool build_method_descriptor(
 	);
 	if (!symbol_key_matches_declaration(
 		&function.key, &function.key.owner, SYMBOL_METHOD,
-		function.name, function.parameters.len, signature
+		function.key.name, function.parameters.len, signature
 	))
 	{
 		dispatch_add_diagnostic(
@@ -552,7 +552,7 @@ fn bool method_has_nominal_head_owned_by(
 	MethodDescriptor* method,
 	TypeRegistry* registry,
 	ModuleKey* owner
-) @private
+)
 {
 	foreach (&parameter : method.parameters)
 	{
@@ -780,7 +780,7 @@ fn bool method_tuples_overlap(
 	TypeRegistry* registry,
 	MethodDescriptor* left,
 	MethodDescriptor* right
-) @private
+)
 {
 	if (left.parameters.len != right.parameters.len) return false;
 	PatternUnificationBinding[MITOS_MAX_METHOD_VARIABLES * 2] bindings;
@@ -1321,7 +1321,7 @@ fn bool method_more_specific(
 	TypeRegistry* registry,
 	MethodDescriptor* candidate,
 	MethodDescriptor* other
-) @private
+)
 {
 	if (candidate.parameters.len != other.parameters.len) return false;
 	bool strict = false;

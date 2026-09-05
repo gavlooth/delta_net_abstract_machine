@@ -77,6 +77,10 @@ fn AgentType delta_practical_agent_type(mitos::DeltaNodeKind kind)
 		case DELTA_RESUME: return RESUME_AGENT;
 		case DELTA_ABORT: return ABORT_AGENT;
 		case DELTA_GATHER: return GATHER_AGENT;
+		case DELTA_ARRAY_OF: return ARRAY_OF_AGENT;
+		case DELTA_ARRAY_LENGTH: return ARRAY_LENGTH_AGENT;
+		case DELTA_ARRAY_AT: return ARRAY_AT_AGENT;
+		case DELTA_FOR_EACH: return FOR_EACH_AGENT;
 		default: return ABORT_AGENT;
 	}
 }

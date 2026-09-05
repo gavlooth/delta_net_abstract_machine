@@ -44,7 +44,11 @@ typedef enum MitosMirOpcode {
     MITOS_MIR_LIFT_CONSTRUCTOR,
     MITOS_MIR_LIFT_CALL,
     MITOS_MIR_LIFT_MATCH,
-    MITOS_MIR_LIFT_MAKE_FUNCTION
+    MITOS_MIR_LIFT_MAKE_FUNCTION,
+    MITOS_MIR_ARRAY_OF,
+    MITOS_MIR_ARRAY_LENGTH,
+    MITOS_MIR_ARRAY_AT,
+    MITOS_MIR_FOR_EACH
 } MitosMirOpcode;
 
 typedef enum MitosMirStatus {
@@ -60,7 +64,9 @@ enum {
 };
 
 typedef enum MitosMirCapability {
-    MITOS_MIR_CAP_HOST_ABI_2 = 1u << 0
+    MITOS_MIR_CAP_HOST_ABI_2 = 1u << 0,
+    MITOS_MIR_CAP_ARRAY_ITERATION = 1u << 1,
+    MITOS_MIR_CAP_SOURCE_SPANS = 1u << 2
 } MitosMirCapability;
 
 typedef enum MitosMirEffectOperationFlag {
@@ -84,6 +90,8 @@ typedef struct MitosMirInstruction {
     uint32_t operand_start;
     uint32_t operand_count;
     int64_t immediate;
+    /* One-based spans index; zero denotes unavailable source metadata. */
+    uint32_t source_span;
 } MitosMirInstruction;
 
 typedef struct MitosMirConstructor {
@@ -103,6 +111,8 @@ typedef struct MitosMirType {
     const char *name;
     size_t name_length;
     uint32_t constructor;
+    /* Array capability: nominal arity (kind 0/1), application TypeId (2),
+       or unary Function parameter TypeId (3; zero means unavailable). */
     uint32_t argument;
 } MitosMirType;
 
@@ -146,6 +156,7 @@ typedef struct MitosMirSpan {
     uint64_t end_offset;
     uint64_t end_row;
     uint64_t end_column;
+    uint32_t source_id;
 } MitosMirSpan;
 
 

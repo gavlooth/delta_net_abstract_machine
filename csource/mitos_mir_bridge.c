@@ -101,20 +101,20 @@ static void mitos_cnd_destroy(pthread_cond_t *condition) {
 #define MITOS_MAX_SPANS 1000000u
 #define MITOS_MAX_SOURCE_ORDER 1000000u
 #define MITOS_MAX_ASSIGNMENTS 1024u
-#define MITOS_HELPER_COUNT 33u
+#define MITOS_HELPER_COUNT 38u
 _Static_assert(sizeof(MitosMirHostDisposition) == 4,
                "MitosMirHostDisposition ABI drift");
 _Static_assert(sizeof(MitosMirFunction) == 16, "MitosMirFunction ABI drift");
-_Static_assert(sizeof(MitosMirInstruction) == 32, "MitosMirInstruction ABI drift");
+_Static_assert(sizeof(MitosMirInstruction) == 40, "MitosMirInstruction ABI drift");
 _Static_assert(sizeof(MitosMirConstructor) == 32, "MitosMirConstructor ABI drift");
 _Static_assert(sizeof(MitosMirType) == 40, "MitosMirType ABI drift");
 _Static_assert(sizeof(MitosMirString) == 24, "MitosMirString ABI drift");
 _Static_assert(sizeof(MitosMirLayout) == 48, "MitosMirLayout ABI drift");
 _Static_assert(sizeof(MitosMirEffectOperation) == 32, "MitosMirEffectOperation ABI drift");
 _Static_assert(sizeof(MitosMirMatchArm) == 8, "MitosMirMatchArm ABI drift");
-_Static_assert(sizeof(MitosMirSpan) == 48, "MitosMirSpan ABI drift");
+_Static_assert(sizeof(MitosMirSpan) == 56, "MitosMirSpan ABI drift");
 _Static_assert(sizeof(MitosMirProgram) == 192, "MitosMirProgram ABI drift");
-_Static_assert(sizeof(MitosMirOutcome) == 72, "MitosMirOutcome ABI drift");
+_Static_assert(sizeof(MitosMirOutcome) == 80, "MitosMirOutcome ABI drift");
 
 
 typedef enum ValueKind {
@@ -208,6 +208,7 @@ typedef struct Runtime {
     size_t allocation_bytes;
     size_t nullary_allocation_bytes;
     uint32_t call_depth;
+    uint32_t current_span;
     void **function_wrappers;
     uint32_t *constructor_index;
     size_t constructor_index_capacity;
@@ -535,7 +536,8 @@ uint32_t mitos_mir_runtime_capabilities(MitosMirRuntime *runtime) {
     uint32_t capabilities = 0;
     if (!registry_enter(runtime)) return 0;
     if (registry_lock(runtime)) {
-        if (!runtime->shutting_down) capabilities = MITOS_MIR_CAP_HOST_ABI_2;
+        if (!runtime->shutting_down)
+            capabilities = MITOS_MIR_CAP_HOST_ABI_2 | MITOS_MIR_CAP_ARRAY_ITERATION | MITOS_MIR_CAP_SOURCE_SPANS;
         mtx_unlock(&runtime->mutex);
     }
     registry_leave(runtime);
@@ -552,7 +554,7 @@ uint32_t mitos_mir_runtime_snapshot(
         if (!runtime->shutting_down) {
             snapshot->generation = runtime->generation;
             snapshot->helper_count = (uint32_t) runtime->host_helper_count;
-            snapshot->capabilities = MITOS_MIR_CAP_HOST_ABI_2;
+            snapshot->capabilities = MITOS_MIR_CAP_HOST_ABI_2 | MITOS_MIR_CAP_ARRAY_ITERATION | MITOS_MIR_CAP_SOURCE_SPANS;
             ok = 1;
         }
         mtx_unlock(&runtime->mutex);
@@ -699,6 +701,10 @@ void mitos_mir_outcome_free(MitosMirOutcome *outcome) {
 static void fail(Runtime *runtime, const char *format, ...) {
     va_list arguments;
     if (runtime == NULL || runtime->diagnostic[0] != '\0') return;
+    if (runtime->program != NULL && runtime->current_span != 0
+        && runtime->current_span <= runtime->program->span_count)
+        runtime->diagnostic_span =
+            runtime->program->spans[runtime->current_span - 1u];
     va_start(arguments, format);
     vsnprintf(runtime->diagnostic, sizeof(runtime->diagnostic), format, arguments);
     va_end(arguments);
@@ -1221,12 +1227,22 @@ static Value *new_array(Runtime *runtime, Value **elements, uint32_t count,
     Value *value;
     Value **owned = NULL;
     uint32_t index;
+    if (element_type == 0 || element_type > runtime->program->type_count
+        || element_type == 10u
+        || runtime->program->types[element_type - 1u].kind == 0u
+        || (runtime->program->types[element_type - 1u].kind == 1u
+            && runtime->program->types[element_type - 1u].argument != 0)
+        || runtime->program->types[element_type - 1u].constructor == 10u) {
+        fail(runtime, "Array requires a concrete, fully applied non-Spread element TypeId");
+        return NULL;
+    }
     if (count > MITOS_MAX_ALTERNATIVES) {
         fail(runtime, "Array element count exceeds the alternative limit");
         return NULL;
     }
     for (index = 0; index < count; ++index) {
         if (elements == NULL || elements[index] == NULL
+            || elements[index]->kind == VALUE_SPREAD
             || elements[index]->type_id != element_type) {
             fail(runtime, "Array elements must have one concrete runtime TypeId");
             return NULL;
@@ -1328,6 +1344,17 @@ static int valid_value(Runtime *runtime, Value *value) {
     }
     if (value->kind == VALUE_CONSTRUCTOR && value->initialized != value->arity) {
         fail(runtime, "native operation received an incompletely initialized constructor");
+        return 0;
+    }
+    if (value->kind == VALUE_ARRAY
+        && (value->represented_type == 0
+            || value->represented_type > runtime->program->type_count
+            || runtime->program->types[value->type_id - 1u].kind != 2u
+            || runtime->program->types[value->type_id - 1u].constructor != 8u
+            || runtime->program->types[value->type_id - 1u].argument
+                != value->represented_type
+            || runtime->program->types[value->represented_type - 1u].constructor == 10u)) {
+        fail(runtime, "native Array has malformed element metadata");
         return 0;
     }
     if ((value->kind == VALUE_SPREAD || value->kind == VALUE_ARRAY)
@@ -1951,19 +1978,16 @@ static int64_t rt_type_of(int64_t raw, int64_t u1, int64_t u2, int64_t u3) {
 
 typedef struct TypeAssertContext {
     uint32_t expected;
-    uint32_t source_span;
 } TypeAssertContext;
 
 static Value *type_assert_concrete(Runtime *runtime, Value *value,
-                                   uint32_t expected, uint32_t source_span) {
+                                   uint32_t expected) {
     if (!valid_value(runtime, value)) return NULL;
     if (!runtime_subtype(runtime, value->type_id, expected)) {
         const MitosMirType *actual_type = type_by_id(runtime, value->type_id);
         const MitosMirType *expected_type = type_by_id(runtime, expected);
         char actual_name[224];
         char expected_name[224];
-        if (source_span != 0 && source_span <= runtime->program->span_count)
-            runtime->diagnostic_span = runtime->program->spans[source_span - 1u];
         if (expected_type == NULL)
             memcpy(expected_name, "<invalid>", sizeof("<invalid>"));
         else
@@ -1990,30 +2014,24 @@ static Value *type_assert_lift_callback(Runtime *runtime, Value **arguments,
         fail(runtime, "lifted type assertion has invalid arity");
         return NULL;
     }
-    return type_assert_concrete(
-        runtime, arguments[0], context->expected, context->source_span);
+    return type_assert_concrete(runtime, arguments[0], context->expected);
 }
 
 static int64_t rt_type_assert(int64_t raw, int64_t expected_raw,
-                              int64_t result_type_raw, int64_t source_span_raw) {
+                              int64_t result_type_raw, int64_t unused) {
     Value *arguments[1] = {as_value(raw)};
     TypeAssertContext context;
     uint32_t result_type;
+    (void) unused;
     if (expected_raw <= 0
         || (uint64_t) expected_raw > active_runtime->program->type_count) {
         fail(active_runtime, "TypeError: assertion references an invalid TypeId");
         return 0;
     }
-    if (source_span_raw < 0
-        || (uint64_t) source_span_raw > active_runtime->program->span_count) {
-        fail(active_runtime, "TypeError: assertion references an invalid source span");
-        return 0;
-    }
     context.expected = (uint32_t) expected_raw;
-    context.source_span = (uint32_t) source_span_raw;
     if (result_type_raw == 0)
         return from_value(type_assert_concrete(
-            active_runtime, arguments[0], context.expected, context.source_span));
+            active_runtime, arguments[0], context.expected));
     result_type = result_type_raw > 0 && (uint64_t) result_type_raw <= UINT32_MAX
         ? (uint32_t) result_type_raw : 0;
     return from_value(lift_values(active_runtime, arguments, 1, result_type,
@@ -2042,6 +2060,69 @@ static int64_t rt_args_new(int64_t count, int64_t u1, int64_t u2, int64_t u3) {
     return (int64_t) (intptr_t) runtime_allocate(
         active_runtime, (size_t) count * sizeof(Value *));
 }
+static int64_t rt_array_args_new(int64_t count, int64_t u1, int64_t u2, int64_t u3) {
+    (void) u1; (void) u2; (void) u3;
+    if (count < 0 || (uint64_t) count > MITOS_MAX_ALTERNATIVES) {
+        fail(active_runtime, "Array element count exceeds the resource limit");
+        return 0;
+    }
+    return (int64_t) (intptr_t) runtime_allocate(
+        active_runtime, (size_t) count * sizeof(Value *));
+}
+
+static int64_t rt_array_of(int64_t raw_type, int64_t raw_elements,
+                           int64_t count, int64_t runtime_type) {
+    Value *type = as_value(raw_type);
+    if (!valid_value(active_runtime, type)) return 0;
+    if (type->kind != VALUE_TYPE || count < 0
+        || (uint64_t) count > MITOS_MAX_ALTERNATIVES
+        || runtime_type <= 0 || (uint64_t) runtime_type > UINT32_MAX) {
+        fail(active_runtime, "arrayOf requires a Type value and valid Array metadata");
+        return 0;
+    }
+    return from_value(new_array(active_runtime, (Value **) (intptr_t) raw_elements,
+                                (uint32_t) count, (uint32_t) runtime_type,
+                                type->represented_type));
+}
+
+static int require_array(Runtime *runtime, Value *array) {
+    if (!valid_value(runtime, array)) return 0;
+    if (array->kind != VALUE_ARRAY) {
+        fail(runtime, "Array operation requires an Array; gather Spread first");
+        return 0;
+    }
+    return 1;
+}
+
+static int64_t rt_array_length(int64_t raw_array, int64_t u1, int64_t u2, int64_t u3) {
+    Value *array = as_value(raw_array);
+    (void) u1; (void) u2; (void) u3;
+    if (!require_array(active_runtime, array)) return 0;
+    return from_value(new_integer(active_runtime, (int64_t) array->arity));
+}
+
+static int64_t rt_array_at(int64_t raw_array, int64_t raw_index, int64_t u2, int64_t u3) {
+    Value *array = as_value(raw_array), *index = as_value(raw_index), *element;
+    (void) u2; (void) u3;
+    if (!require_array(active_runtime, array) || !valid_value(active_runtime, index))
+        return 0;
+    if (index->kind != VALUE_INTEGER || index->type_id != active_runtime->program->i64_type) {
+        fail(active_runtime, "at requires an I64 index");
+        return 0;
+    }
+    if (index->integer < 0 || (uint64_t) index->integer >= array->arity) {
+        fail(active_runtime, "Array index is out of bounds");
+        return 0;
+    }
+    element = array->fields[(uint32_t) index->integer];
+    if (!valid_value(active_runtime, element) || element->kind == VALUE_SPREAD
+        || element->type_id != array->represented_type) {
+        fail(active_runtime, "Array element violates its homogeneous runtime TypeId");
+        return 0;
+    }
+    return from_value(element);
+}
+
 
 static int64_t rt_args_set(int64_t raw_arguments, int64_t index,
                            int64_t raw_value, int64_t count) {
@@ -2193,6 +2274,7 @@ static void initialize_parallel_snapshot(Runtime *snapshot, const Runtime *sourc
         source->effect_instance_index_capacity;
     snapshot->execution = source->execution;
     snapshot->nullary_values = source->nullary_values;
+    snapshot->current_span = source->current_span;
 }
 
 static Value *clone_parallel_value(
@@ -2359,6 +2441,7 @@ struct ParallelJob {
     int detached;
     int join_failed;
     uint32_t entry_call_depth;
+    uint32_t entry_span;
     int budget_reserved;
     int child_released;
     int replay_prune;
@@ -2696,6 +2779,7 @@ static void parallel_job_reset_child(ParallelJob *job) {
     child->deterministic_parallel = 1;
     child->nullary_values = nullary_values;
     child->call_depth = job->entry_call_depth;
+    child->current_span = job->entry_span;
     job->thread_result = 0;
     job->child_released = 0;
 }
@@ -2918,6 +3002,8 @@ static int64_t rt_parallel_call(int64_t function_index, int64_t raw_arguments,
     job->child.nullary_values = active_runtime->nullary_values;
     job->child.call_depth = active_runtime->call_depth;
     job->entry_call_depth = active_runtime->call_depth;
+    job->entry_span = active_runtime->current_span;
+    job->child.current_span = job->entry_span;
     job->wrapper = (NativeWrapper) active_runtime->function_wrappers[function_index];
     job->argument_count = (uint32_t) count;
     job->parent = active_runtime->parallel_job;
@@ -3012,10 +3098,12 @@ static int64_t rt_parallel_join(int64_t raw_future, int64_t u1,
         if (failed->child.budget_exhausted
             || failed->result_snapshot.budget_exhausted)
             active_runtime->budget_exhausted = 1;
-        if (active_runtime->diagnostic[0] == '\0')
-            active_runtime->diagnostic_span = failed->child.diagnostic_span;
-        fail(active_runtime, "%s", failed->child.diagnostic[0] != '\0'
-             ? failed->child.diagnostic : "parallel MIR worker failed");
+        if (active_runtime->diagnostic[0] == '\0') {
+            fail(active_runtime, "%s", failed->child.diagnostic[0] != '\0'
+                 ? failed->child.diagnostic : "parallel MIR worker failed");
+            if (failed->child.diagnostic[0] != '\0')
+                active_runtime->diagnostic_span = failed->child.diagnostic_span;
+        }
         return 0;
     }
     if (mtx_lock(&job->control->mutex) != thrd_success) {
@@ -3122,11 +3210,9 @@ static int64_t rt_lift_make_function(int64_t function_index, int64_t raw_capture
                                   result_type, closure_lift_callback, &context));
 }
 
-static Value *apply_function_concrete(Runtime *runtime, Value *function,
-                                      Value **arguments, uint32_t argument_count) {
+static NativeClosure *checked_closure(Runtime *runtime, Value *function,
+                                      uint32_t argument_count) {
     NativeClosure *closure;
-    Value **combined;
-    uint32_t index;
     if (!valid_value(runtime, function) || function->kind != VALUE_FUNCTION
         || function->function == NULL) {
         fail(runtime, "function application requires a concrete Function value");
@@ -3134,11 +3220,31 @@ static Value *apply_function_concrete(Runtime *runtime, Value *function,
     }
     closure = (NativeClosure *) function->function;
     if (argument_count != closure->parameter_count
+        || closure->function_index >= runtime->program->function_count
+        || closure->parameter_count > MITOS_MAX_ARITY
+        || closure->capture_count > MITOS_MAX_ARITY - closure->parameter_count
+        || (closure->capture_count != 0 && closure->captures == NULL)
+        || runtime->program->functions[closure->function_index].parameter_count
+            != closure->parameter_count + closure->capture_count
         || runtime->function_wrappers == NULL
         || runtime->function_wrappers[closure->function_index] == NULL) {
         fail(runtime, "Function application arity or native target is invalid");
         return NULL;
     }
+    return closure;
+}
+
+static Value *invoke_closure(Runtime *runtime, NativeClosure *closure, Value **combined) {
+    return as_value(((NativeWrapper) runtime->function_wrappers[closure->function_index])(
+        (int64_t *) combined, closure->parameter_count + closure->capture_count));
+}
+
+static Value *apply_function_concrete(Runtime *runtime, Value *function,
+                                      Value **arguments, uint32_t argument_count) {
+    NativeClosure *closure = checked_closure(runtime, function, argument_count);
+    Value **combined;
+    uint32_t index;
+    if (closure == NULL) return NULL;
     combined = (Value **) runtime_allocate(
         runtime, (size_t) (closure->parameter_count + closure->capture_count)
             * sizeof(*combined));
@@ -3147,8 +3253,58 @@ static Value *apply_function_concrete(Runtime *runtime, Value *function,
         combined[index] = arguments[index];
     for (index = 0; index < closure->capture_count; ++index)
         combined[closure->parameter_count + index] = closure->captures[index];
-    return as_value(((NativeWrapper) runtime->function_wrappers[closure->function_index])(
-        (int64_t *) combined, closure->parameter_count + closure->capture_count));
+    return invoke_closure(runtime, closure, combined);
+}
+
+static int64_t rt_for_each(int64_t raw_array, int64_t raw_callback,
+                           int64_t unit_index, int64_t unused) {
+    Runtime *runtime = active_runtime;
+    Value *array = as_value(raw_array);
+    NativeClosure *closure;
+    Value **combined = NULL;
+    uint32_t index;
+    const MitosMirConstructor *unit;
+    (void) unused;
+    if (!require_array(runtime, array)) return 0;
+    closure = checked_closure(runtime, as_value(raw_callback), 1u);
+    if (closure == NULL) return 0;
+    if (unit_index < 0 || (uint64_t) unit_index >= runtime->program->constructor_count) {
+        fail(runtime, "forEach has invalid Unit metadata");
+        return 0;
+    }
+    unit = &runtime->program->constructors[unit_index];
+    {
+        Value *callback = as_value(raw_callback);
+        const MitosMirType *signature = &runtime->program->types[callback->type_id - 1u];
+        uint32_t parameter = signature->kind == 3u ? signature->argument : 0;
+        if (parameter != 0 && !runtime_subtype(runtime, array->represented_type, parameter)) {
+            fail(runtime, "forEach Array element TypeId violates its callback parameter type");
+            return 0;
+        }
+    }
+    if (unit->runtime_type != 6u || unit->arity != 0) {
+        fail(runtime, "forEach requires the nullary Unit constructor");
+        return 0;
+    }
+    if (array->arity != 0) {
+        combined = (Value **) runtime_allocate(
+            runtime, (size_t) (1u + closure->capture_count) * sizeof(*combined));
+        if (combined == NULL) return 0;
+        for (index = 0; index < closure->capture_count; ++index)
+            combined[index + 1u] = closure->captures[index];
+    }
+    for (index = 0; index < array->arity; ++index) {
+        Value *element = array->fields[index];
+        if (!valid_value(runtime, element) || element->kind == VALUE_SPREAD
+            || element->type_id != array->represented_type) {
+            fail(runtime, "forEach Array element violates its homogeneous runtime TypeId");
+            return 0;
+        }
+        combined[0] = element;
+        if (!valid_value(runtime, invoke_closure(runtime, closure, combined))
+            || runtime->diagnostic[0] != '\0') return 0;
+    }
+    return from_value(new_constructor(runtime, unit->tag, 0, unit->runtime_type));
 }
 
 static Value *apply_lift_callback(Runtime *runtime, Value **inputs,
@@ -3710,7 +3866,8 @@ static int64_t rt_enter(int64_t u0, int64_t u1, int64_t u2, int64_t u3) {
     }
     active_runtime->call_fuel_count++;
     active_runtime->call_depth++;
-    return 1;
+    /* The generated frame writes just this index, never a full source span. */
+    return (int64_t) (intptr_t) &active_runtime->current_span;
 }
 
 static int64_t rt_leave(int64_t u0, int64_t u1, int64_t u2, int64_t u3) {
@@ -3735,7 +3892,9 @@ static const char *helper_names[MITOS_HELPER_COUNT] = {
     "mitos_rt_make_function", "mitos_rt_apply_function",
     "mitos_rt_spread", "mitos_rt_gather", "mitos_rt_lift_constructor",
     "mitos_rt_lift_call", "mitos_rt_lift_match", "mitos_rt_lift_make_function",
-    "mitos_rt_set_source_order"
+    "mitos_rt_set_source_order",
+    "mitos_rt_array_of", "mitos_rt_array_length", "mitos_rt_array_at",
+    "mitos_rt_for_each", "mitos_rt_array_args_new"
 };
 
 static void *helper_addresses[MITOS_HELPER_COUNT] = {
@@ -3750,7 +3909,9 @@ static void *helper_addresses[MITOS_HELPER_COUNT] = {
     (void *) rt_make_function, (void *) rt_apply_function,
     (void *) rt_spread, (void *) rt_gather, (void *) rt_lift_constructor,
     (void *) rt_lift_call, (void *) rt_lift_match, (void *) rt_lift_make_function,
-    (void *) rt_set_source_order
+    (void *) rt_set_source_order,
+    (void *) rt_array_of, (void *) rt_array_length, (void *) rt_array_at,
+    (void *) rt_for_each, (void *) rt_array_args_new
 };
 
 static int range_within(uint32_t start, uint32_t count, uint32_t total) {
@@ -3779,6 +3940,7 @@ static void merge_register_state(
 static int validate_program(const MitosMirProgram *program, char *diagnostic, size_t capacity) {
     uint32_t function_index, constructor_index, type_index, effect_index;
     uint32_t expected_instruction_start = 0;
+    int array_iteration = 0;
     uint32_t *validation_labels = NULL;
     uint32_t *validation_label_slots = NULL;
     uint8_t *validation_registers = NULL;
@@ -3890,6 +4052,9 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
          ++type_index) {
         const MitosMirInstruction *instruction = &program->instructions[type_index];
         uint64_t additional = 0;
+        if (instruction->opcode >= MITOS_MIR_ARRAY_OF
+            && instruction->opcode <= MITOS_MIR_FOR_EACH)
+            array_iteration = 1;
         switch (instruction->opcode) {
             case MITOS_MIR_BRANCH_FALSE:
             case MITOS_MIR_RETURN:
@@ -3909,6 +4074,7 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
             case MITOS_MIR_LIFT_CALL:
             case MITOS_MIR_LIFT_MATCH:
             case MITOS_MIR_LIFT_MAKE_FUNCTION:
+            case MITOS_MIR_ARRAY_OF:
                 additional = (uint64_t) instruction->operand_count + 1u;
                 break;
             default:
@@ -3982,8 +4148,11 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                      && type->type_value_runtime <= program->type_count,
                  "native MIR type has an invalid concrete Type-of identity");
         VALIDATE(type->constructor <= program->type_count
-                     && type->argument <= program->type_count,
-                 "native MIR type application metadata is invalid");
+                     && (type->kind <= 1u ? type->argument <= MITOS_MAX_ARITY
+                                         : type->argument <= program->type_count),
+                 "native MIR type application or callable metadata is invalid");
+        VALIDATE(array_iteration || type->kind == 2u || type->argument == 0,
+                 "native MIR extended type metadata requires Array iteration capability");
         if (type->kind == 2u) {
             const MitosMirType *base;
             VALIDATE(type->constructor != 0 && type->argument != 0,
@@ -4154,9 +4323,12 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
         highest_register_plus_one = (index) + 1u; \
 } while (0)
 #define USE(index) REG(index)
-            VALIDATE(instruction->opcode <= MITOS_MIR_LIFT_MAKE_FUNCTION
+            VALIDATE(instruction->opcode <= MITOS_MIR_FOR_EACH
                          && instruction->opcode != MITOS_MIR_RESERVED_31,
                      "function %u instruction %u has an invalid or reserved opcode",
+                     function_index, local_index);
+            VALIDATE(instruction->source_span <= program->span_count,
+                     "function %u instruction %u has an invalid source span",
                      function_index, local_index);
             switch (instruction->opcode) {
                 case MITOS_MIR_CONST:
@@ -4270,9 +4442,9 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                                  || (uint64_t) instruction->immediate <= program->type_count,
                              "function %u lifted assertion result TypeId is invalid",
                              function_index);
-                    VALIDATE(instruction->operand_start <= program->span_count
+                    VALIDATE(instruction->operand_start == 0
                                  && instruction->operand_count == 0,
-                             "function %u assertion has invalid source-span metadata",
+                             "function %u assertion has unexpected operands",
                              function_index);
                     defined_registers[instruction->destination] = 1;
                     break;
@@ -4424,6 +4596,40 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                                  && instruction->immediate > 0
                                  && (uint64_t) instruction->immediate <= program->type_count,
                              "function %u gather metadata is invalid", function_index);
+                    defined_registers[instruction->destination] = 1;
+                    break;
+                case MITOS_MIR_ARRAY_OF:
+                    USE(instruction->a);
+                    REG(instruction->destination);
+                    VALIDATE(instruction->b != 0 && instruction->b <= program->type_count
+                                 && program->types[instruction->b - 1u].kind == 2u
+                                 && program->types[instruction->b - 1u].constructor == 8u
+                                 && instruction->operand_count <= MITOS_MAX_ALTERNATIVES
+                                 && range_within(instruction->operand_start,
+                                                 instruction->operand_count,
+                                                 program->operand_count),
+                             "function %u Array construction metadata is invalid", function_index);
+                    for (operand_index = 0; operand_index < instruction->operand_count;
+                         ++operand_index)
+                        USE(program->operands[instruction->operand_start + operand_index]);
+                    defined_registers[instruction->destination] = 1;
+                    break;
+                case MITOS_MIR_ARRAY_LENGTH:
+                    USE(instruction->a);
+                    REG(instruction->destination);
+                    defined_registers[instruction->destination] = 1;
+                    break;
+                case MITOS_MIR_ARRAY_AT:
+                case MITOS_MIR_FOR_EACH:
+                    USE(instruction->a);
+                    USE(instruction->b);
+                    REG(instruction->destination);
+                    if (instruction->opcode == MITOS_MIR_FOR_EACH)
+                        VALIDATE(instruction->immediate >= 0
+                                     && (uint64_t) instruction->immediate < program->constructor_count
+                                     && program->constructors[instruction->immediate].arity == 0
+                                     && program->constructors[instruction->immediate].runtime_type == 6u,
+                                 "function %u forEach Unit metadata is invalid", function_index);
                     defined_registers[instruction->destination] = 1;
                     break;
                 case MITOS_MIR_LIFT_CONSTRUCTOR:
@@ -4619,6 +4825,7 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                     case MITOS_MIR_TYPE_ASSERT:
                     case MITOS_MIR_PARALLEL_JOIN:
                     case MITOS_MIR_GATHER:
+                    case MITOS_MIR_ARRAY_LENGTH:
                         FLOW_USE(instruction->a);
                         FLOW_DEFINE(instruction->destination);
                         break;
@@ -4632,6 +4839,8 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                     case MITOS_MIR_LESS_EQUAL:
                     case MITOS_MIR_GREATER:
                     case MITOS_MIR_GREATER_EQUAL:
+                    case MITOS_MIR_ARRAY_AT:
+                    case MITOS_MIR_FOR_EACH:
                         FLOW_USE(instruction->a);
                         FLOW_USE(instruction->b);
                         FLOW_DEFINE(instruction->destination);
@@ -4655,6 +4864,7 @@ static int validate_program(const MitosMirProgram *program, char *diagnostic, si
                         break;
                     case MITOS_MIR_APPLY_FUNCTION:
                     case MITOS_MIR_LIFT_MATCH:
+                    case MITOS_MIR_ARRAY_OF:
                         FLOW_USE(instruction->a);
                         FLOW_OPERANDS();
                         FLOW_DEFINE(instruction->destination);
@@ -4797,7 +5007,7 @@ static int build_mir(const MitosMirProgram *program, MirBuild *build) {
         MIR_item_t enter_import = build->enter_import;
         MIR_item_t leave_import = build->leave_import;
         MIR_item_t false_import = build->false_import;
-        MIR_reg_t enter_result, scratch;
+        MIR_reg_t enter_result, scratch, enclosing_span;
         char name[48];
         uint32_t argument, local_index;
         if (source->parameter_count != 0) {
@@ -4839,6 +5049,8 @@ static int build_mir(const MitosMirProgram *program, MirBuild *build) {
         }
         enter_result = MIR_new_func_reg(build->context, function_data, MIR_T_I64, "entered");
         scratch = MIR_new_func_reg(build->context, function_data, MIR_T_I64, "scratch");
+        enclosing_span = MIR_new_func_reg(
+            build->context, function_data, MIR_T_I64, "enclosing_span");
         entry_failure = MIR_new_label(build->context);
         for (local_index = 0; local_index < source->instruction_count; ++local_index) {
             const MitosMirInstruction *instruction =
@@ -4858,6 +5070,11 @@ static int build_mir(const MitosMirProgram *program, MirBuild *build) {
                                          MIR_new_label_op(build->context, entry_failure),
                                          MIR_new_reg_op(build->context, enter_result), zero_op(build)));
         }
+        MIR_append_insn(build->context, function,
+                        MIR_new_insn(build->context, MIR_MOV,
+                            MIR_new_reg_op(build->context, enclosing_span),
+                            MIR_new_mem_op(build->context, MIR_T_U32, 0,
+                                           enter_result, 0, 1)));
         /*
          * MIR virtual registers otherwise carry indeterminate machine bits on
          * paths that bypass a syntactically earlier definition.  Zero makes
@@ -4876,6 +5093,20 @@ static int build_mir(const MitosMirProgram *program, MirBuild *build) {
                 &program->instructions[source->instruction_start + local_index];
             MIR_insn_t emitted = NULL;
             uint32_t helper = 0;
+            /*
+             * This store must execute on every visit, including loop backedges.
+             * Pure register/control operations cannot fail. Calls restore the
+             * caller index on return, including calls made by lifting helpers.
+             */
+            if (instruction->opcode != MITOS_MIR_MOVE
+                && instruction->opcode != MITOS_MIR_LABEL
+                && instruction->opcode != MITOS_MIR_JUMP)
+                MIR_append_insn(build->context, function,
+                                MIR_new_insn(build->context, MIR_MOV,
+                                    MIR_new_mem_op(build->context, MIR_T_U32, 0,
+                                                   enter_result, 0, 1),
+                                    MIR_new_uint_op(build->context,
+                                                    instruction->source_span)));
             switch (instruction->opcode) {
                 case MITOS_MIR_CONST:
                     emitted = helper_call(build, function, registers[instruction->destination], 0,
@@ -4998,8 +5229,7 @@ binary_helper:
                                           MIR_new_uint_op(build->context, instruction->b),
                                           MIR_new_uint_op(build->context,
                                                           (uint64_t) instruction->immediate),
-                                          MIR_new_uint_op(build->context,
-                                                          instruction->operand_start));
+                                          zero_op(build));
                     break;
                 case MITOS_MIR_STRING_CONST:
                     emitted = helper_call(build, function, registers[instruction->destination], 18,
@@ -5139,10 +5369,14 @@ binary_helper:
                 case MITOS_MIR_SPREAD:
                 case MITOS_MIR_LIFT_CONSTRUCTOR:
                 case MITOS_MIR_LIFT_CALL:
+                case MITOS_MIR_ARRAY_OF:
                 case MITOS_MIR_LIFT_MATCH: {
                     uint32_t operand;
+                    MIR_reg_t buffer = instruction->opcode == MITOS_MIR_ARRAY_OF
+                        ? scratch : registers[instruction->destination];
                     emitted = helper_call(build, function,
-                                          registers[instruction->destination], 19,
+                                          buffer,
+                                          instruction->opcode == MITOS_MIR_ARRAY_OF ? 37 : 19,
                                           MIR_new_uint_op(build->context,
                                                           instruction->operand_count),
                                           zero_op(build), zero_op(build), zero_op(build));
@@ -5150,9 +5384,8 @@ binary_helper:
                     emitted = NULL;
                     for (operand = 0; operand < instruction->operand_count; ++operand) {
                         emitted = helper_call(
-                            build, function, registers[instruction->destination], 20,
-                            MIR_new_reg_op(build->context,
-                                           registers[instruction->destination]),
+                            build, function, buffer, 20,
+                            MIR_new_reg_op(build->context, buffer),
                             MIR_new_uint_op(build->context, operand),
                             MIR_new_reg_op(build->context,
                                 registers[program->operands[
@@ -5161,7 +5394,14 @@ binary_helper:
                         MIR_append_insn(build->context, function, emitted);
                         emitted = NULL;
                     }
-                    if (instruction->opcode == MITOS_MIR_SPREAD) {
+                    if (instruction->opcode == MITOS_MIR_ARRAY_OF) {
+                        emitted = helper_call(
+                            build, function, registers[instruction->destination], 33,
+                            MIR_new_reg_op(build->context, registers[instruction->a]),
+                            MIR_new_reg_op(build->context, buffer),
+                            MIR_new_uint_op(build->context, instruction->operand_count),
+                            MIR_new_uint_op(build->context, instruction->b));
+                    } else if (instruction->opcode == MITOS_MIR_SPREAD) {
                         emitted = helper_call(
                             build, function, registers[instruction->destination], 26,
                             MIR_new_reg_op(build->context,
@@ -5211,6 +5451,22 @@ binary_helper:
                                         (uint64_t) instruction->immediate),
                         zero_op(build));
                     break;
+                case MITOS_MIR_ARRAY_LENGTH:
+                    emitted = helper_call(
+                        build, function, registers[instruction->destination], 34,
+                        MIR_new_reg_op(build->context, registers[instruction->a]),
+                        zero_op(build), zero_op(build), zero_op(build));
+                    break;
+                case MITOS_MIR_ARRAY_AT:
+                case MITOS_MIR_FOR_EACH:
+                    emitted = helper_call(
+                        build, function, registers[instruction->destination],
+                        instruction->opcode == MITOS_MIR_ARRAY_AT ? 35 : 36,
+                        MIR_new_reg_op(build->context, registers[instruction->a]),
+                        MIR_new_reg_op(build->context, registers[instruction->b]),
+                        MIR_new_uint_op(build->context, (uint64_t) instruction->immediate),
+                        zero_op(build));
+                    break;
                 case MITOS_MIR_RETURN: {
                     MIR_op_t call_ops[7] = {MIR_new_ref_op(build->context, build->helper_proto),
                                             MIR_new_ref_op(build->context, leave_import),
@@ -5218,6 +5474,11 @@ binary_helper:
                                             zero_op(build), zero_op(build), zero_op(build)};
                     MIR_append_insn(build->context, function,
                                     MIR_new_insn_arr(build->context, MIR_CALL, 7, call_ops));
+                    MIR_append_insn(build->context, function,
+                                    MIR_new_insn(build->context, MIR_MOV,
+                                        MIR_new_mem_op(build->context, MIR_T_U32, 0,
+                                                       enter_result, 0, 1),
+                                        MIR_new_reg_op(build->context, enclosing_span)));
                     emitted = MIR_new_ret_insn(
                         build->context, 1,
                         MIR_new_reg_op(build->context, registers[instruction->a]));
@@ -5481,6 +5742,8 @@ static MitosMirOutcome mitos_mir_execute_inner(
     if (state == NULL) return outcome_error("out of memory while initializing MIR execution");
     state->runtime.host_runtime = host_runtime;
     state->runtime.program = program;
+    state->runtime.current_span = program->instructions[
+        program->functions[program->main_function].instruction_start].source_span;
     state->runtime.program_cookie = program_cookie;
     state->runtime.host_helpers = host_helpers;
     state->runtime.host_helper_count = host_helper_count;
@@ -5586,11 +5849,13 @@ done_mir:
         }
         failed = parallel_first_failed(&state->control);
         if (failed != NULL) {
-            if (state->runtime.diagnostic[0] == '\0')
-                state->runtime.diagnostic_span = failed->child.diagnostic_span;
-            fail(&state->runtime, "%s",
-                 failed->child.diagnostic[0] != '\0'
-                    ? failed->child.diagnostic : "parallel MIR worker failed");
+            if (state->runtime.diagnostic[0] == '\0') {
+                fail(&state->runtime, "%s",
+                     failed->child.diagnostic[0] != '\0'
+                        ? failed->child.diagnostic : "parallel MIR worker failed");
+                if (failed->child.diagnostic[0] != '\0')
+                    state->runtime.diagnostic_span = failed->child.diagnostic_span;
+            }
         }
         active_runtime = previous_runtime;
         if (state->runtime.diagnostic[0] != '\0') {
@@ -5601,6 +5866,7 @@ done_mir:
         } else if (!format_value(&state->builder, result_value, 0)) {
             outcome = outcome_error(state->runtime.diagnostic[0] == '\0'
                 ? "native result formatting failed" : state->runtime.diagnostic);
+            outcome.diagnostic_span = state->runtime.diagnostic_span;
         } else {
             if (state->builder.data == NULL) state->builder.data = copy_text("");
             outcome.status = MITOS_MIR_NATIVE;

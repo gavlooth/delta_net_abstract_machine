@@ -3,11 +3,11 @@ module delta_net_abstract_machine::mitos;
 import std::collections::list;
 import std::core::mem;
 
-/** Clean-cut persistent Delta schema 4.0 and runtime-helper ABI 2.0. */
+/** Schema 4.1 and helper ABI 2.1 extend the capability-negotiated v4 container. */
 const uint DELTA_PROGRAM_SCHEMA_MAJOR = 4;
-const uint DELTA_PROGRAM_SCHEMA_MINOR = 0;
+const uint DELTA_PROGRAM_SCHEMA_MINOR = 1;
 const uint DELTA_HELPER_ABI_MAJOR = 2;
-const uint DELTA_HELPER_ABI_MINOR = 0;
+const uint DELTA_HELPER_ABI_MINOR = 1;
 const uint DELTA_AOT_CONTAINER_MAJOR = 4;
 const uint DELTA_AOT_CONTAINER_MINOR = 0;
 
@@ -25,6 +25,9 @@ const DeltaFeatureBits DELTA_FEATURE_TAGGED_RECORDS = (DeltaFeatureBits)1 << 9;
 const DeltaFeatureBits DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES = (DeltaFeatureBits)1 << 10;
 const DeltaFeatureBits DELTA_FEATURE_HANDLER_STATE = (DeltaFeatureBits)1 << 11;
 const DeltaFeatureBits DELTA_FEATURE_AFFINE_CELLS = (DeltaFeatureBits)1 << 12;
+const DeltaFeatureBits DELTA_FEATURE_ARRAY_ITERATION = (DeltaFeatureBits)1 << 13;
+const DeltaFeatureBits DELTA_FEATURE_SOURCE_MODULES = (DeltaFeatureBits)1 << 14;
+const DeltaFeatureBits DELTA_FEATURE_ITERATION_HANDLERS = (DeltaFeatureBits)1 << 15;
 const DeltaFeatureBits DELTA_FEATURE_ALL_KNOWN =
 	DELTA_FEATURE_TYPED
 	| DELTA_FEATURE_EFFECTS
@@ -38,7 +41,10 @@ const DeltaFeatureBits DELTA_FEATURE_ALL_KNOWN =
 	| DELTA_FEATURE_TAGGED_RECORDS
 	| DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES
 	| DELTA_FEATURE_HANDLER_STATE
-	| DELTA_FEATURE_AFFINE_CELLS;
+	| DELTA_FEATURE_AFFINE_CELLS
+	| DELTA_FEATURE_ARRAY_ITERATION
+	| DELTA_FEATURE_SOURCE_MODULES
+	| DELTA_FEATURE_ITERATION_HANDLERS;
 
 const uint DELTA_EFFECT_AGENT_TAG = 32;
 const DeltaFeatureBits DELTA_V4_CORE_REQUIRED_FEATURES =
@@ -98,6 +104,8 @@ const DeltaRecordTag DELTA_RECORD_SPANS = (DeltaRecordTag)10;
 const DeltaRecordTag DELTA_RECORD_EFFECTS = (DeltaRecordTag)11;
 const DeltaRecordTag DELTA_RECORD_HELPER_ABI = (DeltaRecordTag)12;
 const DeltaRecordTag DELTA_RECORD_LAST_CORE = DELTA_RECORD_HELPER_ABI;
+const DeltaRecordTag DELTA_RECORD_SOURCE_MODULES = (DeltaRecordTag)13;
+const DeltaRecordTag DELTA_RECORD_LAST_KNOWN = DELTA_RECORD_SOURCE_MODULES;
 
 /** Fixed-width envelope for bounded, length-delimited schema-4 records. */
 struct DeltaTaggedRecordHeader
@@ -171,6 +179,10 @@ enum DeltaNodeKind : char
 	DELTA_STRING,
 	DELTA_SPREAD,
 	DELTA_GATHER,
+	DELTA_ARRAY_OF,
+	DELTA_ARRAY_LENGTH,
+	DELTA_ARRAY_AT,
+	DELTA_FOR_EACH,
 }
 
 enum DeltaPrimitiveOp : char
@@ -448,6 +460,8 @@ struct DeltaProgram
 	/** Runtime-only capability domain; deliberately omitted from AOT records. */
 	ulong runtime_identity;
 	ModuleKey module_key;
+	String[] source_names;
+	ModuleKey[] source_modules;
 	DeltaSchemaVersion schema;
 	DeltaFeatureManifest feature_manifest;
 	TypeRegistry types;
@@ -571,6 +585,12 @@ struct DeltaProvenanceSubstitution
 	DeltaValueProvenance value;
 }
 
+struct DeltaIterationCapture
+{
+	DeltaIterationCapture* parent;
+	DeltaRequestCapture* outer_handlers;
+}
+
 struct DeltaProvenanceContext
 {
 	DeltaProgram* program;
@@ -578,12 +598,14 @@ struct DeltaProvenanceContext
 	usz work;
 	usz work_limit;
 	bool dynamic_effectful_closure;
+	bool iteration_handlers;
 	bool failed_closed;
 	List{DeltaClosureBinding[]} binding_sets;
 	List{DeltaProvenanceFrame} active;
 	DeltaRequestCapture* request_capture;
 	DeltaProvenanceResume* resume;
 	DeltaProvenanceSubstitution* substitution;
+	DeltaIterationCapture* iteration;
 	char[] root_active;
 	char[] memo_state;
 	DeltaValueProvenance[] memo_values;
@@ -1937,6 +1959,66 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 			}
 			delta_note_merged_closure_provenance(context, result);
 			return result;
+		case DELTA_FOR_EACH:
+			if (node.inputs.len != 2)
+			{
+				context.failed_closed = true;
+				return result;
+			}
+			DeltaValueProvenance items = delta_analyze_provenance(context, node.inputs[0], bindings);
+			result.suspended_request_path = items.suspended_request_path;
+			if (!items.has_request_free_path) return result;
+			DeltaValueProvenance callback = delta_analyze_provenance(context, node.inputs[1], bindings);
+			delta_note_apply_provenance(context, node_id, callback);
+			delta_note_merged_closure_provenance(context, callback);
+			result.suspended_request_path = result.suspended_request_path || callback.suspended_request_path;
+			if (!callback.has_request_free_path) return result;
+			if (callback.uncertain_effectful_closure) context.dynamic_effectful_closure = true;
+			TypeId element_type = TYPE_ID_ANY;
+			TypeId items_type = delta_provenance_source_type(context, node.inputs[0], bindings, 0);
+			TypeDescriptor* array = type_descriptor(&context.program.types, items_type);
+			if (array && array.constructor == TYPE_ID_ARRAY && array.arguments.len == 1) element_type = array.arguments[0];
+			DeltaClosureOrigin[2] origins = { callback.first_closure, callback.second_closure };
+			foreach (origin : origins)
+			{
+				if (!origin.lambda) continue;
+				DeltaNode* lambda = delta_node(context.program, origin.lambda);
+				if (!lambda || lambda.names.len != 1 || lambda.inputs.len != 1)
+				{
+					context.failed_closed = true;
+					continue;
+				}
+				TypeId[1] parameter_types = { element_type };
+				DeltaClosureBinding* callback_bindings = delta_bind_unknowns(
+					context, origin.environment, lambda.names, parameter_types[..]
+				);
+				DeltaIterationCapture iteration = {
+					.parent = context.iteration,
+					.outer_handlers = context.request_capture,
+				};
+				context.iteration = &iteration;
+				DeltaValueProvenance body = delta_analyze_provenance(
+					context, lambda.inputs[0], callback_bindings, lambda.result_type
+				);
+				context.iteration = iteration.parent;
+				result.suspended_request_path = result.suspended_request_path || body.suspended_request_path;
+			}
+			// The empty path always returns Unit; callback values are discarded.
+			result.has_request_free_path = true;
+			return result;
+		case DELTA_ARRAY_AT:
+			foreach (input : node.inputs)
+			{
+				DeltaValueProvenance value = delta_analyze_provenance(context, input, bindings);
+				result.suspended_request_path = result.suspended_request_path || value.suspended_request_path;
+				if (!value.has_request_free_path) return result;
+			}
+			DeltaValueProvenance projected = delta_unknown_provenance_for_type(
+				context.program, node.result_type
+			);
+			projected.suspended_request_path = projected.suspended_request_path || result.suspended_request_path;
+			delta_note_merged_closure_provenance(context, projected);
+			return projected;
 		case DELTA_LET:
 		case DELTA_PARALLEL_JOIN:
 			if (!node.names.len
@@ -2067,6 +2149,20 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 					request_capture = delta_find_request_capture(
 						context, node_id, node, operation
 					);
+					for (DeltaIterationCapture* iteration = context.iteration;
+						request_capture && iteration; iteration = iteration.parent)
+					{
+						for (DeltaRequestCapture* outer = iteration.outer_handlers;
+							outer; outer = outer.parent)
+						{
+							if (!delta_provenance_charge(context, 1)) break;
+							if (outer == request_capture)
+							{
+								context.iteration_handlers = true;
+								break;
+							}
+						}
+					}
 				}
 			}
 			foreach (argument_index, input : node.inputs)
@@ -2162,6 +2258,8 @@ fn DeltaValueProvenance delta_analyze_provenance_body(
 		case DELTA_TYPE_OF:
 		case DELTA_PRIMITIVE:
 		case DELTA_GATHER:
+		case DELTA_ARRAY_OF:
+		case DELTA_ARRAY_LENGTH:
 			foreach (input : node.inputs)
 			{
 				DeltaValueProvenance input_value =
@@ -2315,11 +2413,11 @@ fn bool delta_program_has_semantic_effects(DeltaProgram* program)
 	return false;
 }
 
-fn bool delta_program_requires_dynamic_effect_closures(
+fn DeltaFeatureBits delta_program_closure_features(
 	DeltaProgram* program
 )
 {
-	if (!program || !program.entry || !program.image.nodes.len) return false;
+	if (!program || !program.entry || !program.image.nodes.len) return (DeltaFeatureBits)0;
 	Allocator allocator = program.allocator ? program.allocator : mem;
 	DeltaProvenanceContext context = {
 		.program = program,
@@ -2345,8 +2443,9 @@ fn bool delta_program_requires_dynamic_effect_closures(
 		&context, program.entry, null
 	);
 	delta_note_merged_closure_provenance(&context, entry);
-	bool required = context.dynamic_effectful_closure
-		|| context.failed_closed;
+	DeltaFeatureBits required = context.dynamic_effectful_closure || context.failed_closed
+		? DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES : (DeltaFeatureBits)0;
+	if (context.iteration_handlers) required |= DELTA_FEATURE_ITERATION_HANDLERS;
 
 	foreach (set : context.binding_sets)
 	{
@@ -2415,6 +2514,10 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 	if (!program) return (DeltaFeatureBits)0;
 	DeltaFeatureBits required =
 		DELTA_V4_CORE_REQUIRED_FEATURES | DELTA_FEATURE_TYPED;
+	if (program.source_names.len || program.source_modules.len)
+	{
+		required |= DELTA_FEATURE_SOURCE_MODULES;
+	}
 	if (delta_program_has_semantic_effects(program))
 	{
 		required |= DELTA_FEATURE_EFFECTS;
@@ -2440,6 +2543,11 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 			case DELTA_SPREAD:
 			case DELTA_GATHER:
 				required |= DELTA_FEATURE_SPREAD;
+			case DELTA_ARRAY_OF:
+			case DELTA_ARRAY_LENGTH:
+			case DELTA_ARRAY_AT:
+			case DELTA_FOR_EACH:
+				required |= DELTA_FEATURE_ARRAY_ITERATION;
 			case DELTA_HANDLER:
 				if (node.name.len || node.types.len)
 				{
@@ -2457,10 +2565,7 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 			break;
 		}
 	}
-	if (delta_program_requires_dynamic_effect_closures(program))
-	{
-		required |= DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES;
-	}
+	required |= delta_program_closure_features(program);
 	return required;
 }
 
@@ -2615,6 +2720,10 @@ fn void DeltaProgram.deinit(&self)
 {
 	if (!self.allocator) return;
 	self.module_key.deinit(self.allocator);
+	foreach (name : self.source_names) alloc::free(self.allocator, name);
+	alloc::free(self.allocator, self.source_names);
+	foreach (&owner : self.source_modules) owner.deinit(self.allocator);
+	alloc::free(self.allocator, self.source_modules);
 	self.types.deinit();
 	self.methods.deinit();
 	foreach (&constructor : self.constructors) constructor.deinit(self.allocator);

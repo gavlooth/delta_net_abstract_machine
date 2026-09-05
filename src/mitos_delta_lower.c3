@@ -130,9 +130,7 @@ fn sz delta_constructor_index(DeltaProgram* program, String name) @private
 	foreach (index, &constructor : program.constructors)
 	{
 		if (constructor.name == name
-			&& (module_key_equal(&constructor.key.owner, &program.module_key)
-				|| (constructor.type_constructor
-					&& constructor.type_constructor <= TYPE_ID_CELL))) return (sz)index;
+			&& source_linkage_matches(name, &constructor.key)) return (sz)index;
 	}
 	return -1;
 }
@@ -142,7 +140,7 @@ fn sz delta_generic_index(DeltaProgram* program, String name, usz arity) @privat
 	foreach (index, &generic : program.methods.generics)
 	{
 		if (generic.name == name && generic.arity == arity
-			&& module_key_equal(&generic.key.owner, &program.module_key)) return (sz)index;
+			&& source_linkage_matches(name, &generic.key)) return (sz)index;
 	}
 	return -1;
 }
@@ -237,7 +235,7 @@ fn sz delta_effect_index(DeltaProgram* program, String name) @private
 	foreach (index, &effect : program.effects.effects)
 	{
 		if (effect.name == name
-			&& module_key_equal(&effect.key.owner, &program.module_key)) return (sz)index;
+			&& source_linkage_matches(name, &effect.key)) return (sz)index;
 	}
 	return -1;
 }
@@ -605,7 +603,8 @@ fn DeltaNodeId delta_lower_application(
 	if (application.callee && application.callee.kind == SURFACE_VARIABLE)
 	{
 		String name = application.callee.data.variable.name;
-		bool lexical_callee = delta_scope_contains(scope, name);
+		bool lexical_callee = name != "$forEach" && delta_scope_contains(scope, name);
+		if (name == "$forEach") name = "forEach";
 		sz constructor = delta_constructor_index(lowerer.program, name);
 		if (constructor >= 0 && !lexical_callee)
 		{
@@ -651,6 +650,80 @@ fn DeltaNodeId delta_lower_application(
 				.static_type = runtime_type ? runtime_type : TYPE_ID_ANY,
 				.runtime_type = runtime_type,
 				.descriptor = (usz)constructor,
+				.inputs = inputs,
+			}, expression.span);
+		}
+		if (!lexical_callee && (name == "arrayOf" || name == "length"
+			|| name == "at" || name == "forEach"))
+		{
+			if ((name == "arrayOf" && !arity)
+				|| (name == "length" && arity != 1)
+				|| ((name == "at" || name == "forEach") && arity != 2))
+			{
+				delta_lower_error(lowerer, "collection builtin argument count mismatch", expression.span);
+				return DELTA_NODE_INVALID;
+			}
+			DeltaNodeId[] inputs = alloc::new_array(lowerer.allocator, DeltaNodeId, (sz)arity);
+			foreach (index, argument : application.arguments)
+				inputs[index] = delta_lower_expression(lowerer, argument, scope);
+			TypeId element_type = TYPE_ID_ANY;
+			TypeId runtime_type = TYPE_ID_INVALID;
+			ResolvedEffectRow callback_effects = { };
+			DeltaNodeKind kind = DELTA_ARRAY_OF;
+			if (name == "arrayOf")
+			{
+				if (inputs[0])
+				{
+					DeltaNode* type_value = &lowerer.nodes[(sz)inputs[0] - 1];
+					if (type_value.kind == DELTA_TYPE_VALUE) element_type = (TypeId)type_value.descriptor;
+				}
+				runtime_type = delta_intern_unary_runtime_type(
+					lowerer, TYPE_ID_ARRAY, element_type, expression.span
+				);
+			}
+			else
+			{
+				TypeId input_type = delta_node_static_type(lowerer, inputs[0]);
+				TypeDescriptor* array = type_descriptor(&lowerer.program.types, input_type);
+				if (array && array.constructor == TYPE_ID_ARRAY && array.arguments.len == 1)
+				{
+					element_type = array.arguments[0];
+				}
+				else if (input_type != TYPE_ID_ANY)
+				{
+					delta_lower_error(lowerer, "collection operation requires Array; gather Spread explicitly", expression.span);
+				}
+				if (name == "length")
+				{
+					kind = DELTA_ARRAY_LENGTH;
+					element_type = TYPE_ID_I64;
+				}
+				else if (name == "at") { kind = DELTA_ARRAY_AT; }
+				else
+				{
+					kind = DELTA_FOR_EACH;
+					element_type = TYPE_ID_UNIT;
+					TypeDescriptor* callback = type_descriptor(
+						&lowerer.program.types, delta_node_static_type(lowerer, inputs[1])
+					);
+					if (callback && callback.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
+					{
+						callback_effects = clone_resolved_effect_row(
+							&callback.function_effects, lowerer.allocator
+						);
+						if (callback.function_parameters.len != 1)
+						{
+							delta_lower_error(lowerer, "forEach requires a unary callback", expression.span);
+						}
+					}
+				}
+			}
+			return delta_node_with_span(lowerer, {
+				.kind = kind,
+				.static_type = runtime_type ? runtime_type : element_type,
+				.runtime_type = runtime_type,
+				.result_type = element_type,
+				.effect_row = callback_effects,
 				.inputs = inputs,
 			}, expression.span);
 		}
@@ -1536,6 +1609,12 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 		return result;
 	}
 	result.program.module_key = clone_module_key(&source.module_key, allocator);
+	result.program.source_names = alloc::new_array(allocator, String, (sz)source.source_names.len);
+	foreach (index, name : source.source_names)
+		result.program.source_names[index] = name.copy(allocator);
+	result.program.source_modules = alloc::new_array(allocator, ModuleKey, (sz)source.source_modules.len);
+	foreach (index, &owner : source.source_modules)
+		result.program.source_modules[index] = clone_module_key(owner, allocator);
 	result.program.feature_manifest = source.feature_manifest;
 	result.program.feature_manifest.required |= DELTA_V4_CORE_REQUIRED_FEATURES;
 	result.program.feature_manifest.optional |= DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS

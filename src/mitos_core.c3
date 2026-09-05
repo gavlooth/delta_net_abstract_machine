@@ -34,6 +34,7 @@ struct MitosSpan
 {
 	MitosPosition start;
 	MitosPosition end;
+	uint source_id;
 }
 
 /** True exactly for the byte grammar accepted by the source lexer. */
@@ -186,7 +187,7 @@ fn bool symbol_key_matches_declaration(
 )
 {
 	return symbol_key_is_canonical(key) && module_key_equal(&key.owner, owner)
-		&& key.kind == kind && key.name == name && key.arity == (uint)arity
+		&& key.kind == kind && source_linkage_matches(name, key) && key.arity == (uint)arity
 		&& key.canonical_signature == canonical_signature;
 }
 
@@ -268,6 +269,7 @@ struct TypeDecl
 {
 	TypeDeclKind kind;
 	String name;
+	bool exported;
 	TypeParameterDecl[] parameters;
 	TypeExpr* supertype;
 	FieldDecl[] fields;
@@ -297,6 +299,7 @@ struct EffectOperationDecl
 struct EffectDecl
 {
 	String name;
+	bool exported;
 	TypeParameterDecl[] parameters;
 	EffectOperationDecl[] operations;
 	MitosSpan span;
@@ -561,6 +564,7 @@ struct EnumDecl
 {
 	SymbolKey key;
 	String name;
+	bool exported;
 	TypeParameterDecl[] parameters;
 	VariantDecl[] variants;
 	MitosSpan span;
@@ -570,6 +574,7 @@ struct FunctionDecl
 	SymbolKey key;
 	SymbolKey generic_key;
 	String name;
+	bool exported;
 	String[] parameters;
 	TypeAnnotation[] parameter_annotations;
 	TypeAnnotation result;
@@ -577,11 +582,22 @@ struct FunctionDecl
 	SurfaceExpr* body;
 	MitosSpan span;
 }
+struct SourceImport
+{
+	String path;
+	String import_alias;
+	MitosSpan span;
+}
+
 struct Program
 {
 	Allocator allocator;
 	ModuleKey module_key;
 	DeltaFeatureManifest feature_manifest;
+	String module_name;
+	SourceImport[] imports;
+	String[] source_names;
+	ModuleKey[] source_modules;
 	EnumDecl[] enums;
 	TypeDecl[] types;
 	EffectDecl[] effects;
@@ -770,6 +786,17 @@ fn void Program.deinit(&self)
 {
 	if (!self.allocator) return;
 	self.module_key.deinit(self.allocator);
+	foreach (source_name : self.source_names) alloc::free(self.allocator, source_name);
+	alloc::free(self.allocator, self.source_names);
+	foreach (&source_module : self.source_modules) source_module.deinit(self.allocator);
+	alloc::free(self.allocator, self.source_modules);
+	alloc::free(self.allocator, self.module_name);
+	foreach (&dependency : self.imports)
+	{
+		alloc::free(self.allocator, dependency.path);
+		alloc::free(self.allocator, dependency.import_alias);
+	}
+	alloc::free(self.allocator, self.imports);
 	foreach (&enum_decl : self.enums)
 	{
 		enum_decl.key.deinit(self.allocator);
@@ -1108,6 +1135,13 @@ fn void validate_application(
 			add_validation_error(
 				diagnostics, allocator, "gather expects exactly one argument", expression.span
 			);
+		}
+		if (!lexical_callee
+			&& ((callee_name == "arrayOf" && application.arguments.len < 1)
+				|| (callee_name == "length" && application.arguments.len != 1)
+				|| ((callee_name == "at" || callee_name == "forEach" || callee_name == "$forEach") && application.arguments.len != 2)))
+		{
+			add_validation_error(diagnostics, allocator, "collection intrinsic has an invalid argument count", expression.span);
 		}
 		ConstructorRef reference = constructors.find(callee_name);
 		if (reference.found && !lexical_callee)
@@ -1510,7 +1544,7 @@ fn MitosDiagnostic[] validate_program(Program* program, Allocator allocator = me
 	foreach (&enum_decl : program.enums)
 	{
 		if (!symbol_key_matches_declaration(
-			&enum_decl.key, &program.module_key, SYMBOL_ENUM,
+			&enum_decl.key, &enum_decl.key.owner, SYMBOL_ENUM,
 			enum_decl.name, enum_decl.parameters.len, ""
 		))
 		{
@@ -1538,7 +1572,7 @@ fn MitosDiagnostic[] validate_program(Program* program, Allocator allocator = me
 		{
 			if (!variant.key.canonical_signature.len
 				|| !symbol_key_matches_declaration(
-					&variant.key, &program.module_key, SYMBOL_VARIANT,
+					&variant.key, &enum_decl.key.owner, SYMBOL_VARIANT,
 					variant.name, variant.parameters.len, variant.key.canonical_signature
 				))
 			{
@@ -1576,7 +1610,7 @@ fn MitosDiagnostic[] validate_program(Program* program, Allocator allocator = me
 	foreach (&type_decl : program.types)
 	{
 		if (!symbol_key_matches_declaration(
-			&type_decl.key, &program.module_key, SYMBOL_TYPE,
+			&type_decl.key, &type_decl.key.owner, SYMBOL_TYPE,
 			type_decl.name, type_decl.parameters.len, ""
 		))
 		{
@@ -1621,7 +1655,7 @@ fn MitosDiagnostic[] validate_program(Program* program, Allocator allocator = me
 	foreach (&effect : program.effects)
 	{
 		if (!symbol_key_matches_declaration(
-			&effect.key, &program.module_key, SYMBOL_EFFECT,
+			&effect.key, &effect.key.owner, SYMBOL_EFFECT,
 			effect.name, effect.parameters.len, ""
 		))
 		{
@@ -1671,10 +1705,10 @@ fn MitosDiagnostic[] validate_program(Program* program, Allocator allocator = me
 		if (!symbol_key_matches_declaration(
 			&function.generic_key, &function.generic_key.owner, SYMBOL_GENERIC,
 			function.name, function.parameters.len, ""
-		) || !function.key.canonical_signature.len
+		) || function.key.name != function.generic_key.name || !function.key.canonical_signature.len
 			|| !symbol_key_matches_declaration(
 				&function.key, &function.key.owner, SYMBOL_METHOD,
-				function.name, function.parameters.len, function.key.canonical_signature
+				function.key.name, function.parameters.len, function.key.canonical_signature
 			))
 		{
 			add_validation_error(
@@ -1686,12 +1720,14 @@ fn MitosDiagnostic[] validate_program(Program* program, Allocator allocator = me
 		{
 			add_validation_error(&diagnostics, allocator, "duplicate method signature", function.span);
 		}
-		if (function.name == "spread" || function.name == "gather")
+		if (source_symbol_name(function.name) == "spread" || source_symbol_name(function.name) == "gather"
+			|| source_symbol_name(function.name) == "arrayOf" || source_symbol_name(function.name) == "length"
+			|| source_symbol_name(function.name) == "at" || source_symbol_name(function.name) == "forEach")
 		{
 			add_validation_error(
 				&diagnostics,
 				allocator,
-				"generic function name is reserved for a spread intrinsic",
+				"generic function name is reserved for an intrinsic",
 				function.span
 			);
 		}

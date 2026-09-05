@@ -113,6 +113,10 @@ fn bool node_is_valid(Net* net, NetRef node_ref, Node* node)
   }
   if (node.type == GATHER_AGENT && practical.auxiliaries.len != 1) return false;
   if (node.type == ARRAY_AGENT && has_storage && practical.auxiliaries.len) return false;
+  if (node.type == ARRAY_OF_AGENT && !practical.auxiliaries.len) return false;
+  if (node.type == ARRAY_LENGTH_AGENT && practical.auxiliaries.len != 1) return false;
+  if ((node.type == ARRAY_AT_AGENT || node.type == FOR_EACH_AGENT)
+   && practical.auxiliaries.len != 2) return false;
   if (node.type == EFFECT_AGENT
    && (!practical.effect_id || !practical.operation_id || !practical.effect_epoch)) return false;
   if (node.type == HANDLER_AGENT)

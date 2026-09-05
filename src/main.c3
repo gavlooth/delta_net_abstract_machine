@@ -92,12 +92,15 @@ fn bool parse_thread_count(String text, usz* result)
 fn void print_diagnostic(
 	String source_name,
 	String message,
-	MitosSpan span = { }
+	MitosSpan span = { },
+	String[] source_names = {}
 )
 {
 	usz row = span.start.row > 0 ? (usz)span.start.row : 1;
 	usz column = span.start.column > 0 ? (usz)span.start.column : 1;
-	terminal_eprint_field(source_name);
+	String origin = span.source_id && span.source_id <= source_names.len
+		? source_names[span.source_id - 1] : source_name;
+	terminal_eprint_field(origin);
 	io::eprintf(":%d:%d: ", (long)row, (long)column);
 	terminal_eprint_field(message);
 	io::eprintn("");
@@ -117,11 +120,11 @@ fn MitosSpan operation_span(
 	return { };
 }
 
-fn void print_diagnostics(String source_name, MitosDiagnostic[] diagnostics)
+fn void print_diagnostics(String source_name, MitosDiagnostic[] diagnostics, String[] source_names = {})
 {
 	foreach (&diagnostic : diagnostics)
 	{
-		print_diagnostic(source_name, diagnostic.message, diagnostic.span);
+		print_diagnostic(source_name, diagnostic.message, diagnostic.span, source_names);
 	}
 }
 
@@ -149,7 +152,7 @@ fn int run_delta(String source_name, DeltaProgram* program, usz threads)
 			: cancelled.diagnostic;
 		print_diagnostic(
 			source_name, message,
-			operation_span(program, execution.request.operation)
+			operation_span(program, execution.request.operation), program.source_names
 		);
 		return 1;
 	}
@@ -157,7 +160,7 @@ fn int run_delta(String source_name, DeltaProgram* program, usz threads)
 	{
 		foreach (&diagnostic : execution.diagnostics)
 		{
-			print_diagnostic(source_name, diagnostic.message, diagnostic.span);
+			print_diagnostic(source_name, diagnostic.message, diagnostic.span, program.source_names);
 		}
 		return 1;
 	}
@@ -182,7 +185,7 @@ fn int run_jit(String source_name, DeltaProgram* program)
 	if (native.status != NATIVE)
 	{
 		String message = native.diagnostic.len ? native.diagnostic : "MIR Delta JIT failed without a diagnostic";
-		print_diagnostic(source_name, message, native.diagnostic_span);
+		print_diagnostic(source_name, message, native.diagnostic_span, program.source_names);
 		return 1;
 	}
 	io::printn(native.result);
@@ -196,7 +199,7 @@ fn int write_aot_program(String source_name, DeltaProgram* program, String outpu
 	if (artifact.status != NATIVE)
 	{
 		String message = artifact.diagnostic.len ? artifact.diagnostic : "DeltaProgram AOT v4 serialization failed without a diagnostic";
-		print_diagnostic(source_name, message, artifact.diagnostic_span);
+		print_diagnostic(source_name, message, artifact.diagnostic_span, program.source_names);
 		return 1;
 	}
 	return 0;
@@ -214,16 +217,27 @@ fn int process_source(
 	defer source_module.deinit(mem);
 	MitosParseResult parsed = mitos::parse_program(source, mem, &source_module);
 	defer parsed.deinit();
+	return process_parsed_source(mode, source_name, &parsed, threads, output);
+}
+
+fn int process_parsed_source(
+	CliMode mode,
+	String source_name,
+	MitosParseResult* parsed,
+	usz threads = 0,
+	String output = ""
+)
+{
 	if (!parsed.ok())
 	{
-		print_diagnostics(source_name, parsed.diagnostics);
+		print_diagnostics(source_name, parsed.diagnostics, parsed.program.source_names);
 		return 1;
 	}
 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	if (!lowered.ok())
 	{
-		print_diagnostics(source_name, lowered.diagnostics);
+		print_diagnostics(source_name, lowered.diagnostics, parsed.program.source_names);
 		return 1;
 	}
 	switch (mode)
@@ -238,35 +252,9 @@ fn int process_source(
 
 fn int process_file(CliMode mode, String path, usz threads = 0, String output = "")
 {
-	long? size_result = file::get_size(path);
-	if (catch err = size_result)
-	{
-		(void)err;
-		print_diagnostic(path, "unable to inspect source file");
-		return 1;
-	}
-	long size = size_result;
-	if (size < 0 || (ulong)size > (ulong)MAX_SOURCE_BYTES)
-	{
-		print_diagnostic(path, "source exceeds the 16 MiB limit");
-		return 1;
-	}
-	char[] buffer = alloc::new_array(mem, char, (usz)size + 1);
-	defer alloc::free(mem, buffer);
-	char[]? load_result = file::load_buffer(path, buffer);
-	if (catch err = load_result)
-	{
-		(void)err;
-		print_diagnostic(path, "unable to read source file");
-		return 1;
-	}
-	char[] source = load_result;
-	if (source.len > MAX_SOURCE_BYTES)
-	{
-		print_diagnostic(path, "source exceeds the 16 MiB limit");
-		return 1;
-	}
-	return process_source(mode, path, (String)source, threads, output);
+	MitosParseResult parsed = mitos::load_source_program(path, mem);
+	defer parsed.deinit();
+	return process_parsed_source(mode, path, &parsed, threads, output);
 }
 
 fn int eval_expression(String source)
@@ -292,7 +280,8 @@ fn int run_aot_artifact(String path)
 	if (execution.status != NATIVE)
 	{
 		String message = execution.diagnostic.len ? execution.diagnostic : "AOT execution failed without a diagnostic";
-		print_diagnostic(path, message, execution.diagnostic_span);
+		print_diagnostic(execution.diagnostic_source.len ? execution.diagnostic_source : path,
+			message, execution.diagnostic_span);
 		return 1;
 	}
 	io::printn(execution.result);

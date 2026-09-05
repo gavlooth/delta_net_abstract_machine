@@ -295,7 +295,8 @@ fn bool standard_cells_operation(
 
 fn bool standard_cells_effect(EffectDescriptor* descriptor) @private
 {
-	if (!descriptor || descriptor.name != "Cells"
+	if (!descriptor || descriptor.key.name != "Cells"
+		|| !source_linkage_matches(descriptor.name, &descriptor.key)
 		|| descriptor.parameters.len != 1 || descriptor.operations.len != 4)
 	{
 		return false;
@@ -486,7 +487,7 @@ fn void effects_add_diagnostic(
 	foreach (&existing : *diagnostics)
 	{
 		if (existing.message == message && existing.span.start.offset == span.start.offset
-			&& existing.span.end.offset == span.end.offset)
+			&& existing.span.end.offset == span.end.offset && existing.span.source_id == span.source_id)
 		{
 			return;
 		}
@@ -833,7 +834,6 @@ fn EffectId effect_index_lookup(
 	if (!indexes) return EFFECT_ID_INVALID;
 	usz bucket_count = indexes.effect_buckets.len;
 	if (insertion_bucket) *insertion_bucket = bucket_count;
-	if (!module_key_equal(&registry.module_key, owner)) return EFFECT_ID_INVALID;
 	usz bucket = (usz)(effect_registry_name_hash(name) % (ulong)bucket_count);
 	usz probe_limit = bucket_count < MITOS_MAX_EFFECT_INDEX_PROBES
 		? bucket_count : MITOS_MAX_EFFECT_INDEX_PROBES;
@@ -848,7 +848,7 @@ fn EffectId effect_index_lookup(
 		if (stored > (usz)registry.effects.len()) return EFFECT_ID_INVALID;
 		EffectDescriptor* effect = &registry.effects[(sz)(stored - 1)];
 		if (effect.id != (EffectId)stored) return EFFECT_ID_INVALID;
-		if (effect.name == name) return effect.id;
+		if (effect.name == name && module_key_equal(&effect.key.owner, owner)) return effect.id;
 		bucket++;
 		if (bucket == bucket_count) bucket = 0;
 	}
@@ -860,6 +860,12 @@ fn EffectId effect_index_lookup(
 fn EffectId find_effect(EffectRegistry* registry, String name)
 {
 	if (!registry) return EFFECT_ID_INVALID;
+	String linkage_owner = source_linkage_owner(name);
+	if (linkage_owner.len)
+	{
+		ModuleKey owner = { .canonical = linkage_owner };
+		return effect_index_lookup(registry, &owner, name);
+	}
 	return effect_index_lookup(registry, &registry.module_key, name);
 }
 
@@ -961,7 +967,7 @@ fn EffectRegistryBuildResult build_effect_registry(
 	foreach (&declaration : program.effects)
 	{
 		if (!symbol_key_matches_declaration(
-			&declaration.key, &program.module_key, SYMBOL_EFFECT,
+			&declaration.key, &declaration.key.owner, SYMBOL_EFFECT,
 			declaration.name, declaration.parameters.len, ""
 		))
 		{
@@ -978,7 +984,7 @@ fn EffectRegistryBuildResult build_effect_registry(
 		}
 		usz effect_bucket;
 		if (effect_index_lookup(
-			&result.registry, &program.module_key, declaration.name, &effect_bucket
+			&result.registry, &declaration.key.owner, declaration.name, &effect_bucket
 		))
 		{
 			effects_add_diagnostic(&diagnostics, allocator, "duplicate effect declaration", declaration.span);
@@ -1029,9 +1035,9 @@ fn EffectRegistryBuildResult build_effect_registry(
 				continue;
 			}
 			EffectHostPolicy host_policy =
-				declaration.name == "Console" || declaration.name == "IO"
+				declaration.key.name == "Console" || declaration.key.name == "IO"
 					? EFFECT_HOST_EXTERNAL
-					: declaration.name == "State" || declaration.name == "Cells"
+					: declaration.key.name == "State" || declaration.key.name == "Cells"
 						? EFFECT_HOST_ORDERED : EFFECT_HOST_PURE;
 			EffectOperationDescriptor registered = {
 				.key = clone_symbol_key(&operation.key, allocator),
@@ -1190,7 +1196,7 @@ fn bool intern_effect(
 	EffectId id = (EffectId)((usz)registry.effects.len() + (usz)registry.instances.len() + 1);
 	String signature = effect_instance_signature(types, arguments, registry.allocator);
 	SymbolKey key = symbol_key(
-		&descriptor.key.owner, SYMBOL_EFFECT, descriptor.name, arguments.len,
+		&descriptor.key.owner, SYMBOL_EFFECT, descriptor.key.name, arguments.len,
 		signature, registry.allocator
 	);
 	alloc::free(registry.allocator, signature);
@@ -1471,6 +1477,12 @@ struct EffectInferenceWork
 	bool exhausted;
 }
 
+struct EffectCallableEdges
+{
+	usz caller;
+	List{usz}[] callers;
+}
+
 fn EffectCallIndex* effect_scope_call_index(
 	EffectLexicalScope* scope,
 	EffectInferenceWork* work
@@ -1704,15 +1716,17 @@ fn usz effect_index_capacity(usz count) @private
 fn EffectCallGroup* effect_call_group(EffectCallIndex* index, String name, usz arity) @private
 {
 	if (!index.buckets.len || !index.caller_module) return null;
+	ModuleKey owner = { .canonical = source_linkage_owner(name) };
+	ModuleKey* effective_owner = owner.canonical.len ? &owner : index.caller_module;
 	usz mask = index.buckets.len - 1;
-	usz slot = (usz)effect_call_hash(index.caller_module, name, arity) & mask;
+	usz slot = (usz)effect_call_hash(effective_owner, source_symbol_name(name), arity) & mask;
 	for (usz probe = 0; probe < index.buckets.len; probe++)
 	{
 		sz group_index = index.buckets[slot];
 		if (group_index < 0) return null;
 		EffectCallGroup* group = &index.groups[group_index];
 		if (symbol_key_matches_declaration(
-			group.key, index.caller_module, SYMBOL_GENERIC, name, arity, ""
+			group.key, effective_owner, SYMBOL_GENERIC, name, arity, ""
 		)) return group;
 		slot = (slot + 1) & mask;
 	}
@@ -2178,7 +2192,18 @@ fn bool effect_producer_contains_closure(
 			if (!effect_lexical_lookup(
 				scope, producer.data.variable.name, work,
 				&closure, &closure_scope, &value, &value_scope
-			)) return false;
+			))
+			{
+				foreach (&group : calls.groups)
+				{
+					if (!effect_charge(work)) return false;
+					if (symbol_key_matches_declaration(
+						group.key, calls.caller_module, SYMBOL_GENERIC,
+						producer.data.variable.name, group.key.arity, ""
+					)) return true;
+				}
+				return false;
+			}
 			return closure || effect_producer_contains_closure(
 				calls, value, value_scope, work, depth + 1
 			);
@@ -2231,6 +2256,11 @@ fn bool effect_producer_contains_closure(
 				calls, callable, callable_scope, work, depth + 1
 			);
 			if (!callable_name.len) return false;
+			if (callable_name == "arrayOf" || callable_name == "length"
+				|| callable_name == "at" || callable_name == "forEach"
+				|| callable_name == "$forEach"
+				|| callable_name == "gather" || callable_name == "typeOf"
+				|| callable_name == "assertType") return false;
 			if (callable_name == "spread")
 			{
 				if (!application.arguments.len) return false;
@@ -2401,19 +2431,40 @@ fn bool collect_known_callable_producer(
 	List{MitosDiagnostic}* diagnostics,
 	Allocator allocator,
 	EffectInferenceWork* work,
-	usz depth
+	usz depth,
+	EffectCallableEdges* edges = null
 ) @private
 {
 	if (!producer || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
 	if (effect_producer_contains_closure(calls, producer, scope, work, depth + 1))
 	{
-		collect_callable_producer_effects(
-			registry, calls, producer, scope, row, current_rows, current_tails,
-			tail, diagnostics, allocator, work, depth + 1
-		);
+		if (edges)
+		{
+			collect_callable_producer_edges(
+				calls, producer, scope, edges.caller, edges.callers, work, depth + 1
+			);
+		}
+		else
+		{
+			collect_callable_producer_effects(
+				registry, calls, producer, scope, row, current_rows, current_tails,
+				tail, diagnostics, allocator, work, depth + 1
+			);
+		}
 		return true;
 	}
 	if (producer.kind != SURFACE_VARIABLE) return false;
+	SurfaceExpr* value = null;
+	EffectLexicalScope* value_scope = scope;
+	if (effect_lexical_lookup(
+		scope, producer.data.variable.name, work, null, null, &value, &value_scope
+	) && value && value != producer)
+	{
+		return collect_known_callable_producer(
+			registry, calls, value, value_scope, row, current_rows, current_tails,
+			tail, diagnostics, allocator, work, depth + 1, edges
+		);
+	}
 	usz origin_function = usz::max;
 	usz origin_parameter = usz::max;
 	String origin_effect;
@@ -2425,7 +2476,7 @@ fn bool collect_known_callable_producer(
 	return collect_reachable_parameter_effects(
 		registry, calls, origin_function, origin_effect, origin_operation,
 		origin_parameter, row, current_rows, current_tails, tail, diagnostics,
-		allocator, work, depth + 1
+		allocator, work, depth + 1, edges
 	);
 }
 
@@ -2447,7 +2498,8 @@ fn void collect_reachable_callable_arguments(
 	Allocator allocator,
 	EffectInferenceWork* work,
 	bool* found,
-	usz depth
+	usz depth,
+	EffectCallableEdges* edges = null
 ) @private
 {
 	if (!expression || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH || !effect_charge(work)) return;
@@ -2463,21 +2515,21 @@ fn void collect_reachable_callable_arguments(
 				registry, calls, expression.data.lambda.body, &lambda_scope,
 				target_function, target_effect, target_operation, parameter_index,
 				row, current_rows, current_tails, tail, diagnostics, allocator,
-				work, found, depth + 1
+				work, found, depth + 1, edges
 			);
 		case SURFACE_APPLICATION:
 			ApplicationExpr* application = &expression.data.application;
 			collect_reachable_callable_arguments(
 				registry, calls, application.callee, scope, target_function,
 				target_effect, target_operation, parameter_index, row, current_rows,
-				current_tails, tail, diagnostics, allocator, work, found, depth + 1
+				current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 			);
 			foreach (argument : application.arguments)
 			{
 				collect_reachable_callable_arguments(
 					registry, calls, argument, scope, target_function,
 					target_effect, target_operation, parameter_index, row, current_rows,
-					current_tails, tail, diagnostics, allocator, work, found, depth + 1
+					current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 				);
 			}
 			if (target_function != usz::max && application.callee
@@ -2505,7 +2557,7 @@ fn void collect_reachable_callable_arguments(
 					SurfaceExpr* argument = application.arguments[parameter_index];
 					if (collect_known_callable_producer(
 						registry, calls, argument, scope, row, current_rows,
-						current_tails, tail, diagnostics, allocator, work, depth + 1
+						current_tails, tail, diagnostics, allocator, work, depth + 1, edges
 					)) *found = true;
 				}
 			}
@@ -2515,7 +2567,7 @@ fn void collect_reachable_callable_arguments(
 				collect_reachable_callable_arguments(
 					registry, calls, argument, scope, target_function,
 					target_effect, target_operation, parameter_index, row, current_rows,
-					current_tails, tail, diagnostics, allocator, work, found, depth + 1
+					current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 				);
 			}
 			if (target_function == usz::max
@@ -2527,26 +2579,26 @@ fn void collect_reachable_callable_arguments(
 					expression.data.effect_operation.arguments[parameter_index];
 				if (collect_known_callable_producer(
 					registry, calls, argument, scope, row, current_rows,
-					current_tails, tail, diagnostics, allocator, work, depth + 1
+					current_tails, tail, diagnostics, allocator, work, depth + 1, edges
 				)) *found = true;
 			}
 		case SURFACE_BINARY:
 			collect_reachable_callable_arguments(
 				registry, calls, expression.data.binary.left, scope, target_function,
 				target_effect, target_operation, parameter_index, row, current_rows,
-				current_tails, tail, diagnostics, allocator, work, found, depth + 1
+				current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 			);
 			collect_reachable_callable_arguments(
 				registry, calls, expression.data.binary.right, scope, target_function,
 				target_effect, target_operation, parameter_index, row, current_rows,
-				current_tails, tail, diagnostics, allocator, work, found, depth + 1
+				current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 			);
 		case SURFACE_DEFINITION:
 			DefinitionExpr* definition = &expression.data.definition;
 			collect_reachable_callable_arguments(
 				registry, calls, definition.value, scope, target_function,
 				target_effect, target_operation, parameter_index, row, current_rows,
-				current_tails, tail, diagnostics, allocator, work, found, depth + 1
+				current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 			);
 			String[1] definition_name = { definition.name };
 			SurfaceExpr*[1] definition_value = { definition.value };
@@ -2560,14 +2612,14 @@ fn void collect_reachable_callable_arguments(
 			collect_reachable_callable_arguments(
 				registry, calls, definition.body, &definition_scope, target_function,
 				target_effect, target_operation, parameter_index, row, current_rows,
-				current_tails, tail, diagnostics, allocator, work, found, depth + 1
+				current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 			);
 		case SURFACE_MATCH:
 			collect_reachable_callable_arguments(
 				registry, calls, expression.data.match_expr.scrutinee, scope,
 				target_function, target_effect, target_operation, parameter_index,
 				row, current_rows, current_tails, tail, diagnostics, allocator,
-				work, found, depth + 1
+				work, found, depth + 1, edges
 			);
 			foreach (&arm : expression.data.match_expr.arms)
 			{
@@ -2582,7 +2634,7 @@ fn void collect_reachable_callable_arguments(
 				collect_reachable_callable_arguments(
 					registry, calls, arm.body, &arm_scope, target_function,
 					target_effect, target_operation, parameter_index, row, current_rows,
-					current_tails, tail, diagnostics, allocator, work, found, depth + 1
+					current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 				);
 			}
 		case SURFACE_PARALLEL:
@@ -2591,7 +2643,7 @@ fn void collect_reachable_callable_arguments(
 				collect_reachable_callable_arguments(
 					registry, calls, binding.value, scope, target_function,
 					target_effect, target_operation, parameter_index, row, current_rows,
-					current_tails, tail, diagnostics, allocator, work, found, depth + 1
+					current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 				);
 			}
 			EffectLexicalScope parallel_scope = {
@@ -2603,7 +2655,7 @@ fn void collect_reachable_callable_arguments(
 				registry, calls, expression.data.parallel.result, &parallel_scope,
 				target_function, target_effect, target_operation, parameter_index,
 				row, current_rows, current_tails, tail, diagnostics, allocator,
-				work, found, depth + 1
+				work, found, depth + 1, edges
 			);
 		case SURFACE_HANDLER:
 			HandlerExpr* handler = &expression.data.handler;
@@ -2611,7 +2663,7 @@ fn void collect_reachable_callable_arguments(
 				registry, calls, handler.handled, scope,
 				target_function, target_effect, target_operation, parameter_index,
 				row, current_rows, current_tails, tail, diagnostics, allocator,
-				work, found, depth + 1
+				work, found, depth + 1, edges
 			);
 			if (handler.initial_state)
 			{
@@ -2619,7 +2671,7 @@ fn void collect_reachable_callable_arguments(
 					registry, calls, handler.initial_state, scope,
 					target_function, target_effect, target_operation, parameter_index,
 					row, current_rows, current_tails, tail, diagnostics, allocator,
-					work, found, depth + 1
+					work, found, depth + 1, edges
 				);
 			}
 			String[1] state_name = { handler.state_name };
@@ -2645,7 +2697,7 @@ fn void collect_reachable_callable_arguments(
 				collect_reachable_callable_arguments(
 					registry, calls, clause.body, &clause_scope, target_function,
 					target_effect, target_operation, parameter_index, row, current_rows,
-					current_tails, tail, diagnostics, allocator, work, found, depth + 1
+					current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 				);
 			}
 			String[1] return_name = { handler.return_clause.parameter };
@@ -2661,13 +2713,13 @@ fn void collect_reachable_callable_arguments(
 				registry, calls, handler.return_clause.body,
 				&return_scope, target_function, target_effect, target_operation,
 				parameter_index, row, current_rows, current_tails, tail, diagnostics,
-				allocator, work, found, depth + 1
+				allocator, work, found, depth + 1, edges
 			);
 		case SURFACE_RESUME:
 			collect_reachable_callable_arguments(
 				registry, calls, expression.data.resume.value, scope, target_function,
 				target_effect, target_operation, parameter_index, row, current_rows,
-				current_tails, tail, diagnostics, allocator, work, found, depth + 1
+				current_tails, tail, diagnostics, allocator, work, found, depth + 1, edges
 			);
 			if (expression.data.resume.next_state)
 			{
@@ -2675,7 +2727,7 @@ fn void collect_reachable_callable_arguments(
 					registry, calls, expression.data.resume.next_state, scope,
 					target_function, target_effect, target_operation, parameter_index,
 					row, current_rows, current_tails, tail, diagnostics, allocator,
-					work, found, depth + 1
+					work, found, depth + 1, edges
 				);
 			}
 		default:
@@ -2696,7 +2748,8 @@ fn bool collect_reachable_parameter_effects(
 	List{MitosDiagnostic}* diagnostics,
 	Allocator allocator,
 	EffectInferenceWork* work,
-	usz depth
+	usz depth,
+	EffectCallableEdges* edges = null
 ) @private
 {
 	bool found = false;
@@ -2710,7 +2763,7 @@ fn bool collect_reachable_parameter_effects(
 		collect_reachable_callable_arguments(
 			registry, calls, function.body, &function_scope, target_function,
 			target_effect, target_operation, parameter_index, row, current_rows,
-			current_tails, tail, diagnostics, allocator, work, &found, depth + 1
+			current_tails, tail, diagnostics, allocator, work, &found, depth + 1, edges
 		);
 	}
 	return found;
@@ -2750,6 +2803,26 @@ fn void collect_callable_producer_effects(
 					closure ? closure_scope : value_scope, row, current_rows,
 					current_tails, tail, diagnostics, allocator, work, depth + 1
 				);
+			}
+			else
+			{
+				foreach (&group : calls.groups)
+				{
+					if (!effect_charge(work)) return;
+					if (!symbol_key_matches_declaration(
+						group.key, calls.caller_module, SYMBOL_GENERIC,
+						producer.data.variable.name, group.key.arity, ""
+					)) continue;
+					foreach (target : group.targets)
+					{
+						if (!effect_charge(work)) return;
+						foreach (effect : current_rows[target])
+							(void)inferred_row_add(row, effect, work);
+						inferred_row_tail(
+							tail, current_tails[target], diagnostics, allocator, producer.span
+						);
+					}
+				}
 			}
 		case SURFACE_LAMBDA:
 			LambdaExpr* lambda = &producer.data.lambda;
@@ -2812,7 +2885,9 @@ fn void collect_callable_producer_effects(
 						return;
 					}
 					if (producer_name == "gather" || producer_name == "typeOf"
-						|| producer_name == "assertType")
+						|| producer_name == "assertType" || producer_name == "arrayOf"
+						|| producer_name == "length" || producer_name == "at"
+						|| producer_name == "forEach" || producer_name == "$forEach")
 					{
 						effects_add_diagnostic(
 							diagnostics, allocator,
@@ -2985,7 +3060,8 @@ fn void collect_expression_effects(
 	List{MitosDiagnostic}* diagnostics,
 	Allocator allocator,
 	EffectInferenceWork* work,
-	usz depth
+	usz depth,
+	bool evaluate_application_inputs = true
 ) @private
 {
 	if (!expression || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH || !effect_charge(work)) return;
@@ -2998,15 +3074,18 @@ fn void collect_expression_effects(
 			return;
 		case SURFACE_APPLICATION:
 			ApplicationExpr* application = &expression.data.application;
-			collect_expression_effects(
-				registry, calls, application.callee, scope, row, current_rows,
-				current_tails, tail, diagnostics, allocator, work, depth + 1
-			);
-			foreach (argument : application.arguments)
+			if (evaluate_application_inputs)
+			{
 				collect_expression_effects(
-					registry, calls, argument, scope, row, current_rows, current_tails,
-					tail, diagnostics, allocator, work, depth + 1
+					registry, calls, application.callee, scope, row, current_rows,
+					current_tails, tail, diagnostics, allocator, work, depth + 1
 				);
+				foreach (argument : application.arguments)
+					collect_expression_effects(
+						registry, calls, argument, scope, row, current_rows, current_tails,
+						tail, diagnostics, allocator, work, depth + 1
+					);
+			}
 			SurfaceExpr* applied_closure = null;
 			EffectLexicalScope* closure_scope = scope;
 			SurfaceExpr* applied_producer = null;
@@ -3017,7 +3096,7 @@ fn void collect_expression_effects(
 			if (application.callee && application.callee.kind == SURFACE_VARIABLE)
 			{
 				callee_name = application.callee.data.variable.name;
-				lexical_callee = effect_lexical_lookup(
+				lexical_callee = callee_name != "$forEach" && effect_lexical_lookup(
 					scope, callee_name, work,
 					&applied_closure, &closure_scope,
 					&applied_producer, &producer_scope, &unresolved_producer
@@ -3052,6 +3131,21 @@ fn void collect_expression_effects(
 				if (work.exhausted) return;
 				if (!lexical_callee)
 				{
+					if ((callee_name == "forEach" || callee_name == "$forEach")
+						&& application.arguments.len == 2)
+					{
+						// Model execution separately from evaluating the callback value.
+						SurfaceExpr*[1] element = { null };
+						SurfaceExpr invocation = { .kind = SURFACE_APPLICATION, .span = expression.span };
+						invocation.data.application = {
+							.callee = application.arguments[1], .arguments = element[..],
+						};
+						collect_expression_effects(
+							registry, calls, &invocation, scope, row, current_rows,
+							current_tails, tail, diagnostics, allocator, work, depth + 1, false
+						);
+						return;
+					}
 					EffectCallGroup* group = effect_call_group(
 						calls, callee_name, application.arguments.len
 					);
@@ -3108,6 +3202,11 @@ fn void collect_expression_effects(
 			else if (application.callee && application.callee.kind == SURFACE_LAMBDA)
 			{
 				applied_closure = application.callee;
+			}
+			else if (application.callee)
+			{
+				lexical_callee = true;
+				applied_producer = application.callee;
 			}
 			if (applied_closure && applied_closure.kind == SURFACE_LAMBDA)
 			{
@@ -3585,11 +3684,37 @@ fn void collect_callable_producer_edges(
 				&closure, &closure_scope, &value, &value_scope
 			))
 			{
-				collect_callable_producer_edges(
-					calls, closure ? closure : value,
-					closure ? closure_scope : value_scope,
-					caller, callers, work, depth + 1
-				);
+				if (closure || value)
+				{
+					collect_callable_producer_edges(
+						calls, closure ? closure : value,
+						closure ? closure_scope : value_scope,
+						caller, callers, work, depth + 1
+					);
+				}
+				else
+				{
+					EffectCallableEdges edges = { .caller = caller, .callers = callers };
+					(void)collect_known_callable_producer(
+						null, calls, producer, producer_scope, null, { }, { }, null,
+						null, work.allocator, work, depth + 1, &edges
+					);
+				}
+			}
+			else
+			{
+				foreach (&group : calls.groups)
+				{
+					if (!effect_charge(work)) return;
+					if (!symbol_key_matches_declaration(
+						group.key, calls.caller_module, SYMBOL_GENERIC,
+						producer.data.variable.name, group.key.arity, ""
+					)) continue;
+					foreach (target : group.targets)
+					{
+						if (!add_reverse_effect_edge(&callers[target], caller, work)) return;
+					}
+				}
 			}
 		case SURFACE_LAMBDA:
 			EffectLexicalScope lambda_scope = {
@@ -3644,7 +3769,9 @@ fn void collect_callable_producer_edges(
 						return;
 					}
 					if (producer_name == "gather" || producer_name == "typeOf"
-						|| producer_name == "assertType") return;
+						|| producer_name == "assertType" || producer_name == "arrayOf"
+						|| producer_name == "length" || producer_name == "at"
+						|| producer_name == "forEach" || producer_name == "$forEach") return;
 					EffectCallGroup* group = effect_call_group(
 						calls, producer_name, application.arguments.len
 					);
@@ -3792,7 +3919,8 @@ fn void collect_effect_call_edges(
 	usz caller,
 	List{usz}[] callers,
 	EffectInferenceWork* work,
-	usz depth = 0
+	usz depth = 0,
+	bool evaluate_application_inputs = true
 ) @private
 {
 	if (!expression || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH || !effect_charge(work)) return;
@@ -3801,13 +3929,16 @@ fn void collect_effect_call_edges(
 		case SURFACE_LAMBDA: return;
 		case SURFACE_APPLICATION:
 			ApplicationExpr* application = &expression.data.application;
-			collect_effect_call_edges(
-				calls, application.callee, scope, caller, callers, work, depth + 1
-			);
-			foreach (argument : application.arguments)
+			if (evaluate_application_inputs)
+			{
 				collect_effect_call_edges(
-					calls, argument, scope, caller, callers, work, depth + 1
+					calls, application.callee, scope, caller, callers, work, depth + 1
 				);
+				foreach (argument : application.arguments)
+					collect_effect_call_edges(
+						calls, argument, scope, caller, callers, work, depth + 1
+					);
+			}
 			SurfaceExpr* applied_closure = null;
 			EffectLexicalScope* closure_scope = scope;
 			SurfaceExpr* applied_producer = null;
@@ -3817,7 +3948,7 @@ fn void collect_effect_call_edges(
 			if (application.callee && application.callee.kind == SURFACE_VARIABLE)
 			{
 				callee_name = application.callee.data.variable.name;
-				lexical_callee = effect_lexical_lookup(
+				lexical_callee = callee_name != "$forEach" && effect_lexical_lookup(
 					scope, callee_name, work,
 					&applied_closure, &closure_scope,
 					&applied_producer, &producer_scope
@@ -3851,6 +3982,19 @@ fn void collect_effect_call_edges(
 				if (work.exhausted) return;
 				if (!lexical_callee)
 				{
+					if ((callee_name == "forEach" || callee_name == "$forEach")
+						&& application.arguments.len == 2)
+					{
+						SurfaceExpr*[1] element = { null };
+						SurfaceExpr invocation = { .kind = SURFACE_APPLICATION, .span = expression.span };
+						invocation.data.application = {
+							.callee = application.arguments[1], .arguments = element[..],
+						};
+						collect_effect_call_edges(
+							calls, &invocation, scope, caller, callers, work, depth + 1, false
+						);
+						return;
+					}
 					EffectCallGroup* group = effect_call_group(
 						calls, callee_name, application.arguments.len
 					);
@@ -3894,6 +4038,11 @@ fn void collect_effect_call_edges(
 			{
 				applied_closure = application.callee;
 			}
+			else if (application.callee)
+			{
+				lexical_callee = true;
+				applied_producer = application.callee;
+			}
 			if (applied_closure && applied_closure.kind == SURFACE_LAMBDA)
 			{
 				EffectLexicalScope lambda_scope = {
@@ -3912,6 +4061,12 @@ fn void collect_effect_call_edges(
 				collect_callable_producer_edges(
 					calls, applied_producer, producer_scope,
 					caller, callers, work, depth + 1
+				);
+			}
+			else if (lexical_callee)
+			{
+				collect_callable_producer_edges(
+					calls, application.callee, scope, caller, callers, work, depth + 1
 				);
 			}
 		case SURFACE_EFFECT_OPERATION:

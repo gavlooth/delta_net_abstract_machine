@@ -1,10 +1,49 @@
 # Mitos syntax
 
-Mitos source files use the `.mitos` extension. A complete program declares one or more methods and must provide a zero-argument `main()` method. Parsing and validation produce an owned typed `DeltaProgram`; the Delta runtime, MIR JIT, REPL, and AOT v4 all consume that same semantic image.
+Mitos source files use the `.mitos` extension. An executable source graph must provide a zero-argument `main()` in its entry module; imported libraries need no entry point. Parsing and validation produce an owned typed `DeltaProgram`; the Delta runtime, MIR JIT, REPL, and AOT v4 consume that same semantic image.
 
 There is no legacy Core execution path. Surface syntax is parsed only to establish declarations and ownership, then lowered to the typed Delta image that defines execution. The ordinary runtime and the MIR backend consume that image; MIR preserves Delta-first semantics and performs runtime `TypeId` dispatch whenever a call tuple is not statically concrete rather than compiling an abstract tuple as a concrete dispatch choice.
 
 **Runtime scope:** this reference describes current language behavior. An owned image does not imply completed net-native execution: the practical evaluator still recursively evaluates `DeltaNode`s and reifies values. The [canonical runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) targets sharing-preserving executable Delta nets with serial reference, automatic parallel CPU, and Vulkan-compute evaluation—not FFI-only GPU acceleration—without changing the eager spread/gather or deterministic effects/error contracts below.
+
+## Source modules
+
+An optional `module Name` header precedes imports and declarations. Every imported
+library must declare its module; distinct files cannot claim the same module name.
+
+```mitos
+module arithmetic
+adjust(value of I64): value + 1 end
+export answer() of I64: adjust(41) end
+```
+
+A separate entry file loads it with:
+
+```mitos
+import "arithmetic.mitos" as arithmetic
+main() of I64: arithmetic.answer() end
+```
+
+Imports resolve relative to the importing file. Paths are canonicalized, diamonds
+load once, and cycles fail. Limits: 256 source files, import depth 64, 16 MiB per
+file, 64 MiB total source bytes, 8192 graph declarations, and 4096-byte paths.
+There is no package search, network loading, runtime initialization, or textual
+inclusion. `check`, `run`, `jit`, and `aot` load the graph; `eval`, REPL entries,
+and the string-only `parse_program` API do not resolve imports.
+
+Declarations are private unless prefixed with `export`. Exporting an enum exposes
+its variants; exporting a concrete type exposes its constructor. Qualification
+works in expressions, type annotations, constructor patterns, and effect rows.
+An imported effect call is `library.Effect.operation(...)`. Record destructuring
+is not introduced: constructor match arms remain enum variants.
+
+Aliases are lexical names, not identities. Two aliases for one module share
+nominal types; different modules' user-defined same-spelled types remain distinct.
+Lexical bindings cannot accidentally resolve through a shadowed import alias.
+Imported generics may receive qualified method declarations, but the method's
+module must own the generic or a nominal argument head; overlapping incomparable
+cross-owner methods are rejected. Export the owning generic, not its imported
+method contribution. There are no wildcard imports or implicit re-exports.
 
 ## Types
 
@@ -182,6 +221,50 @@ end
 
 Every root sees the scope outside the parallel block, never another root. Phase one materializes and evaluates roots in deterministic source order; phase two joins the values and evaluates the final expression. The threaded Delta runtime may execute phase-one work concurrently while preserving deterministic error precedence.
 
+## Arrays and ordered iteration
+
+`arrayOf(Type, values...)` evaluates the element Type and values once and builds
+an immutable `Array of T`. Every value must match that concrete runtime TypeId;
+`arrayOf(I64)` is a typed empty array. Affine values cannot be copied into arrays.
+`length(array)` returns I64. `at(array, index)` uses a zero-based I64 index and
+rejects both negative indices and indices at or beyond the length.
+
+```mitos
+main() of I64:
+  items := arrayOf(I64, 20, 22)
+  forEach item of I64 in items:
+    item + 1
+  end
+  length(items) + at(items, 0) + at(items, 1)
+end
+```
+
+The block form is `forEach name [of Type] in expression: BODY end`.
+The callable form is `forEach(collection, action)`, where `action` takes exactly
+one argument. Collection/action are evaluated once; each element gets a fresh
+immutable binding. Bodies execute in array order, their results are discarded,
+and the loop returns Unit. An empty array does not invoke the body. A loop may
+be the block result or precede more definitions/expressions. There is no mutation,
+implicit reduction, early-break syntax, or automatic Spread iteration.
+
+Use `gather` explicitly for a Spread. When element types are not inferred,
+an annotation such as `items of Array of I64 := gather(choices)` supplies the
+concrete collection contract; unknown potential closure values can otherwise
+require the existing generic-only dynamic-closure capability.
+
+Loop bodies preserve lexical captures, ordered effects, State snapshots,
+abort/resume, and host suspension. Aborting an enclosing handler abandons the
+remaining iterations; resuming continues without repeating completed elements.
+Pure iteration uses a loop, not a recursive call frame per element or a copy
+of the whole input per iteration. Callable intrinsics respect lexical shadowing;
+the block form remains the language construct even if `forEach` is locally bound.
+
+MIR supports pure and eligible external-host callbacks. Capturing an enclosing
+lexical handler requires `ITERATION_HANDLERS`, which direct `jit` rejects;
+`aot-run` chooses generic execution before native emission. State, Cells, host
+suspension, and unresolved effectful-closure provenance retain their existing
+capability restrictions. No failed native execution is retried generically.
+
 ## Effects
 
 Effect declarations and effect rows are part of the typed source and owned `DeltaProgram` schema. An operation is one-shot unless its declaration starts with `multi operation`; multiplicity belongs to each operation, not the whole effect. A handler clause may call `resume(value)`; a one-shot clause may instead return directly, which aborts the captured continuation and erases its unreachable Delta graph.
@@ -249,9 +332,13 @@ select(x)
 
 ## AOT artifacts
 
-AOT v4.0 is a canonical little-endian, manifest-first tagged-record image of Delta schema 4.0. It stores the program `ModuleKey`; every persistent `SymbolKey` and owner; generic/method coherence; resolved effect rows and optional tails; `TypeId`-indexed layout descriptors and copy policies; types, constructors, primitives, effects, graph nodes, spread origins, observable replicator metadata, spans; and schema/helper required and optional capabilities. Required and optional records are length-delimited and emitted once in ascending tag order. Higher minors load through required-capability negotiation; unknown optional records skip by bounded length, while unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or feature-incoherent records fail closed. AOT v1-v3 are rejected. Runtime registries, handles, pointers, callbacks, refcounts, views, live resources, contexts, and resumption tokens are never serialized. After validation, `aot-run` uses MIR exactly when every required manifest bit is in MIR's advertised set; otherwise it deliberately selects generic Delta. The currently named MIR exclusions are `SUSPENSION` and `DYNAMIC_EFFECT_CLOSURES`.
+AOT v4.0 is a canonical little-endian, manifest-first tagged-record image of Delta schema 4.1/helper ABI 2.1. It stores canonical identities/owners, generic coherence, effect rows, typed layouts/copy policies, executable nodes and metadata, and required/optional capabilities. Source-aware images additionally store bounded source filenames/module owners and span source IDs, never source contents. Artifacts run without their original files.
 
-The spread/gather vocabulary is a clean source cutover with no aliases for the previous built-ins. Regenerate pre-rename AOT artifacts: the canonical built-in identity is now `Spread`. This does not change reserved `TypeId` 10, feature bit positions, opcode/agent ordinals, Delta schema 4.0, helper ABI 2.0, or AOT v4.0.
+Records are length-delimited ascending singletons. Schema-4.0 images without the new capabilities retain their original span encoding and remain readable. Higher minors use required-capability negotiation; unknown optional records skip by bounded length, while unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or incoherent records fail closed. AOT v1-v3 are rejected. Runtime registries, handles, pointers, callbacks, refcounts, live resources, contexts, and resumption tokens are never serialized.
+
+`ARRAY_ITERATION`, `SOURCE_MODULES`, and `ITERATION_HANDLERS` are explicit new required feature bits where applicable. After validation, `aot-run` uses MIR only when all required features are supported. MIR excludes `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`, `AFFINE_CELLS`, and `ITERATION_HANDLERS`. The external host ABI remains 2.0; the in-process MIR bridge separately negotiates its source-aware diagnostic ABI.
+
+The spread/gather vocabulary is a clean source cutover without aliases for previous built-ins. Regenerate pre-rename artifacts because the canonical built-in identity is `Spread`. Modules/iteration do not change reserved `TypeId` 10, previous feature positions or opcode/agent ordinals, or the AOT v4.0 container.
 
 ## Comments
 

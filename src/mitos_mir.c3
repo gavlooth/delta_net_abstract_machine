@@ -42,6 +42,10 @@ enum MirOpcode : uint
 	LIFT_CALL,
 	LIFT_MATCH,
 	LIFT_MAKE_FUNCTION,
+	ARRAY_OF,
+	ARRAY_LENGTH,
+	ARRAY_AT,
+	FOR_EACH,
 }
 
 enum MirStatus : uint
@@ -58,6 +62,8 @@ enum MirHostDisposition : uint
 }
 
 const uint MIR_CAP_HOST_ABI_2 = 1u << 0;
+const uint MIR_CAP_ARRAY_ITERATION = 1u << 1;
+const uint MIR_CAP_SOURCE_SPANS = 1u << 2;
 const ulong MIR_RUNTIME_GATE_CLOSED = (ulong)1 << 63;
 const ulong MIR_RUNTIME_GATE_OPEN = (ulong)1 << 61;
 const ulong MIR_RUNTIME_GATE_COUNT = MIR_RUNTIME_GATE_OPEN - 1;
@@ -79,6 +85,8 @@ struct MirInstruction
 	uint operand_start;
 	uint operand_count;
 	long immediate;
+	// One-based program.spans index; zero denotes unavailable source metadata.
+	uint source_span;
 }
 
 struct MirConstructor
@@ -100,6 +108,8 @@ struct MirType
 	char* name;
 	usz name_length;
 	uint constructor;
+	// Array capability: nominal arity (kind 0/1), application TypeId (2),
+	// or unary Function parameter TypeId (3; zero means unavailable).
 	uint argument;
 }
 
@@ -148,6 +158,7 @@ struct MirSpan
 	ulong end_offset;
 	ulong end_row;
 	ulong end_column;
+	uint source_id;
 }
 
 
@@ -274,16 +285,16 @@ $assert long::size == 8;
 $assert uint::size == 4;
 $assert MirHostDisposition::size == 4;
 $assert MirFunction::size == 16;
-$assert MirInstruction::size == 32;
+$assert MirInstruction::size == 40;
 $assert MirConstructor::size == 32;
 $assert MirType::size == 40;
 $assert MirLayout::size == 48;
 $assert MirString::size == 24;
 $assert MirEffectOperation::size == 32;
 $assert MirMatchArm::size == 8;
-$assert MirSpan::size == 48;
+$assert MirSpan::size == 56;
 $assert MirProgram::size == 192;
-$assert MirBridgeOutcome::size == 72;
+$assert MirBridgeOutcome::size == 80;
 $assert MirHostValue::size == 40;
 $assert MirHostCall::size == 104;
 
@@ -634,6 +645,31 @@ fn MirExecutionResult execute(
 		.allocator = allocator,
 	};
 	defer mir_runtime_leave(control);
+	if (!(mitos_mir_runtime_capabilities(handle) & MIR_CAP_SOURCE_SPANS))
+	{
+		return {
+			.status = ERROR,
+			.diagnostic = "MIR runtime lacks source-aware diagnostic span ABI".copy(allocator),
+			.allocator = allocator,
+		};
+	}
+	if (program && program.instructions && program.instruction_count <= 1_000_000)
+	{
+		foreach (instruction : program.instructions[:(sz)program.instruction_count])
+		{
+			if (instruction.opcode < MirOpcode.ARRAY_OF
+				|| instruction.opcode > MirOpcode.FOR_EACH) continue;
+			if (!(mitos_mir_runtime_capabilities(handle) & MIR_CAP_ARRAY_ITERATION))
+			{
+				return {
+					.status = ERROR,
+					.diagnostic = "MIR runtime lacks Array iteration capability".copy(allocator),
+					.allocator = allocator,
+				};
+			}
+			break;
+		}
+	}
 	MirBridgeOutcome outcome = mitos_mir_execute(handle, program);
 	defer mitos_mir_outcome_free(&outcome);
 	String result = { };
@@ -645,6 +681,7 @@ fn MirExecutionResult execute(
 		.result = result,
 		.diagnostic = diagnostic,
 		.diagnostic_span = {
+			.source_id = outcome.diagnostic_span.source_id,
 			.start = {
 				.offset = (sz)outcome.diagnostic_span.start_offset,
 				.row = (sz)outcome.diagnostic_span.start_row,

@@ -62,6 +62,7 @@ struct MitosSourceParser
 	usz expression_depth;
 	usz type_depth;
 	usz handler_clause_depth;
+	List{SourceImport}* imports;
 }
 
 fn MitosPosition mitos_position(SourcePos position) @private
@@ -422,6 +423,36 @@ fn SurfaceExpr* mitos_new_application(MitosSourceParser* parser, SurfaceExpr* ca
 	});
 }
 
+fn String mitos_qualified_name(MitosSourceParser* parser, Token* first) @private
+{
+	if (!parser.cursor.match("DOT")) return first.text.copy(parser.allocator);
+	Token* member = mitos_expect(parser, "IDENTIFIER", "expected a name after '.'");
+	if (!member) return first.text.copy(parser.allocator);
+	DString name;
+	name.init(parser.allocator);
+	defer name.free();
+	name.append_string(first.text);
+	name.append_char('.');
+	name.append_string(member.text);
+	return name.copy_str(parser.allocator);
+}
+
+fn bool mitos_import_alias(MitosSourceParser* parser, String name) @private
+{
+	if (parser.imports)
+	{
+		foreach (&dependency : *parser.imports) if (dependency.import_alias == name) return true;
+	}
+	return false;
+}
+
+fn String mitos_effect_name(MitosSourceParser* parser, Token* first) @private
+{
+	Token* third = parser.cursor.peek(2);
+	if (third && third.is("DOT")) return mitos_qualified_name(parser, first);
+	return first.text.copy(parser.allocator);
+}
+
 fn TypeExpr* mitos_parse_type_expr(MitosSourceParser* parser) @private
 {
 	if (parser.type_depth >= MITOS_MAX_TYPE_DEPTH)
@@ -461,7 +492,7 @@ fn TypeExpr* mitos_parse_type_expr(MitosSourceParser* parser) @private
 	parser.cursor.advance();
 	TypeExpr* expression = alloc::new(parser.allocator, TypeExpr, {
 		.kind = TYPE_EXPR_NAMED,
-		.name = name.text.copy(parser.allocator),
+		.name = mitos_qualified_name(parser, name),
 		.span = mitos_span(name.span),
 	});
 	if (!parser.cursor.match("OF")) return expression;
@@ -629,6 +660,7 @@ fn bool mitos_looks_like_match_arm(MitosSourceParser* parser) @private
 			continue;
 		}
 		if (token.is("COLON") && depth == 0) return true;
+		if (token.is("DOT") && depth == 0) continue;
 		if (!token.is("IDENTIFIER") && !token.is("COMMA")) return false;
 	}
 }
@@ -825,7 +857,7 @@ fn bool mitos_parse_pattern(MitosSourceParser* parser, Pattern* pattern) @privat
 		return true;
 	}
 	pattern.kind = PATTERN_CONSTRUCTOR;
-	pattern.constructor = start.text.copy(parser.allocator);
+	pattern.constructor = mitos_qualified_name(parser, start);
 	if (!parser.cursor.match("LPAREN")) return true;
 	if (parser.cursor.check("RPAREN"))
 	{
@@ -1263,6 +1295,8 @@ fn SurfaceExpr* mitos_parse_handler(MitosSourceParser* parser) @private
 				return null;
 			}
 			Token* effect = mitos_expect(parser, "IDENTIFIER", "expected an effect-qualified handler clause or 'return'");
+			String effect_name = effect ? mitos_effect_name(parser, effect) : "";
+			defer alloc::free(parser.allocator, effect_name);
 			if (!effect || !mitos_expect(parser, "DOT", "expected '.' between the effect and operation names"))
 			{
 				mitos_free_handler_clauses(parser.allocator, &clauses);
@@ -1314,7 +1348,7 @@ fn SurfaceExpr* mitos_parse_handler(MitosSourceParser* parser) @private
 				return null;
 			}
 			clauses.push({
-				.effect_name = effect.text.copy(parser.allocator),
+				.effect_name = effect_name.copy(parser.allocator),
 				.operation_name = operation.text.copy(parser.allocator),
 				.parameters = parameters.to_array(parser.allocator),
 				.parameter_annotations = annotations.to_array(parser.allocator),
@@ -1458,6 +1492,8 @@ fn SurfaceExpr* mitos_parse_resume(MitosSourceParser* parser) @private
 fn SurfaceExpr* mitos_parse_effect_operation(MitosSourceParser* parser) @private
 {
 	Token* effect = mitos_expect(parser, "IDENTIFIER", "expected an effect name");
+	String effect_name = effect ? mitos_effect_name(parser, effect) : "";
+	defer alloc::free(parser.allocator, effect_name);
 	if (!effect || !mitos_expect(parser, "DOT", "expected '.' after the effect name")) return null;
 	Token* operation = mitos_expect(parser, "IDENTIFIER", "expected an effect operation name");
 	if (!operation || !mitos_expect(parser, "LPAREN", "expected '(' after the effect operation name")) return null;
@@ -1507,11 +1543,83 @@ fn SurfaceExpr* mitos_parse_effect_operation(MitosSourceParser* parser) @private
 		.span = span,
 		.structural_height = child_height + 1,
 		.data = { .effect_operation = {
-			.effect_name = effect.text.copy(parser.allocator),
+			.effect_name = effect_name.copy(parser.allocator),
 			.operation_name = operation.text.copy(parser.allocator),
 			.arguments = owned_arguments,
 		} },
 	});
+}
+
+fn bool mitos_starts_for_each(MitosSourceParser* parser) @private
+{
+	Token* token = parser.cursor.peek();
+	Token* binding = parser.cursor.peek(1);
+	return token && token.is("IDENTIFIER") && token.text == "forEach"
+		&& binding && binding.is("IDENTIFIER");
+}
+
+fn SurfaceExpr* mitos_parse_for_each(MitosSourceParser* parser) @private
+{
+	Token* start = parser.cursor.advance();
+	Token* binding = mitos_expect(parser, "IDENTIFIER", "expected an iteration binding");
+	if (!binding) return null;
+	TypeAnnotation annotation;
+	if (!mitos_parse_optional_annotation(parser, &annotation))
+	{
+		annotation.deinit(parser.allocator);
+		return null;
+	}
+	Token* separator = parser.cursor.peek();
+	if (!separator || !separator.is("IDENTIFIER") || separator.text != "in")
+	{
+		mitos_add_error(parser, "expected 'in' after the iteration binding", mitos_current_span(parser));
+		annotation.deinit(parser.allocator);
+		return null;
+	}
+	parser.cursor.advance();
+	SurfaceExpr* collection = mitos_parse_expression(parser);
+	if (!collection || !mitos_expect(parser, "COLON", "expected ':' before the iteration body"))
+	{
+		annotation.deinit(parser.allocator);
+		mitos_free_expression(parser.allocator, collection);
+		return null;
+	}
+	SurfaceExpr* body = mitos_parse_sequence(parser, MITOS_STOP_END);
+	Token* end = body ? mitos_expect(parser, "END", "expected 'end' after the iteration body") : null;
+	MitosSpan span = end ? mitos_span_between(start.span.start, end.span.end) : mitos_span(start.span);
+	if (!body || !end || !mitos_check_expression_height(parser, body.structural_height, span))
+	{
+		annotation.deinit(parser.allocator);
+		mitos_free_expression(parser.allocator, collection);
+		mitos_free_expression(parser.allocator, body);
+		return null;
+	}
+	String[] parameters = alloc::new_array(parser.allocator, String, 1);
+	parameters[0] = binding.text.copy(parser.allocator);
+	TypeAnnotation[] annotations = alloc::new_array(parser.allocator, TypeAnnotation, 1);
+	annotations[0] = annotation;
+	SurfaceExpr* action = alloc::new(parser.allocator, SurfaceExpr, {
+		.kind = SURFACE_LAMBDA,
+		.span = span,
+		.structural_height = body.structural_height + 1,
+		.data = { .lambda = {
+			.parameters = parameters,
+			.parameter_annotations = annotations,
+			.body = body,
+		} },
+	});
+	// This compiler-only name cannot be captured by a source-level binding.
+	SurfaceExpr* callee = alloc::new(parser.allocator, SurfaceExpr, {
+		.kind = SURFACE_VARIABLE,
+		.span = mitos_span(start.span),
+		.structural_height = 1,
+		.data = { .variable = { .name = "$forEach".copy(parser.allocator) } },
+	});
+	List{SurfaceExpr*} arguments;
+	arguments.init(parser.allocator);
+	arguments.push(collection);
+	arguments.push(action);
+	return mitos_new_application(parser, callee, &arguments, end.span.end);
 }
 
 fn SurfaceExpr* mitos_parse_atom(MitosSourceParser* parser) @private
@@ -1522,6 +1630,7 @@ fn SurfaceExpr* mitos_parse_atom(MitosSourceParser* parser) @private
 		mitos_add_error(parser, "expected an expression", mitos_current_span(parser));
 		return null;
 	}
+	if (mitos_starts_for_each(parser)) return mitos_parse_for_each(parser);
 	if (token.is("INTEGER"))
 	{
 		parser.cursor.advance();
@@ -1535,9 +1644,24 @@ fn SurfaceExpr* mitos_parse_atom(MitosSourceParser* parser) @private
 	if (token.is("IDENTIFIER"))
 	{
 		Token* next = parser.cursor.peek(1);
-		if (next && next.is("DOT")) return mitos_parse_effect_operation(parser);
+		if (next && next.is("DOT") && !mitos_import_alias(parser, token.text))
+		{
+			return mitos_parse_effect_operation(parser);
+		}
+		Token* fourth = parser.cursor.peek(3);
+		if (next && next.is("DOT") && fourth && fourth.is("DOT"))
+		{
+			return mitos_parse_effect_operation(parser);
+		}
 		parser.cursor.advance();
-		return mitos_new_variable(parser, token);
+		SurfaceExpr* variable = mitos_new_variable(parser, token);
+		if (next && next.is("DOT"))
+		{
+			alloc::free(parser.allocator, variable.data.variable.name);
+			variable.data.variable.name = mitos_qualified_name(parser, token);
+			variable.span.end = mitos_position(parser.cursor.peek(-1).span.end);
+		}
+		return variable;
 	}
 	if (token.is("LPAREN"))
 	{
@@ -1744,13 +1868,43 @@ fn SurfaceExpr* mitos_parse_sequence(MitosSourceParser* parser, MitosParseStop s
 	mitos_skip_newlines(parser);
 	List{MitosPendingDefinition} definitions;
 	definitions.init(parser.allocator);
-	while (mitos_starts_definition(parser))
+	SurfaceExpr* body;
+	while (mitos_starts_definition(parser) || mitos_starts_for_each(parser))
 	{
 		if (definitions.len() >= MITOS_MAX_SEQUENTIAL_DEFINITIONS)
 		{
 			mitos_add_error(parser, "block cannot contain more than 256 sequential definitions", mitos_current_span(parser));
 			mitos_free_pending_definitions(parser.allocator, &definitions);
 			return null;
+		}
+		if (mitos_starts_for_each(parser))
+		{
+			SurfaceExpr* iteration = mitos_parse_expression(parser);
+			if (!iteration)
+			{
+				mitos_free_pending_definitions(parser.allocator, &definitions);
+				return null;
+			}
+			bool line_break = parser.cursor.check("NEWLINE");
+			if (line_break) mitos_skip_newlines(parser);
+			if (mitos_at_stop(parser, stop))
+			{
+				body = iteration;
+				break;
+			}
+			if (!line_break)
+			{
+				mitos_add_error(parser, "expected a line break after the iteration", mitos_current_span(parser));
+				mitos_free_expression(parser.allocator, iteration);
+				mitos_free_pending_definitions(parser.allocator, &definitions);
+				return null;
+			}
+			definitions.push({
+				.name = "$forEachIgnored".copy(parser.allocator),
+				.value = iteration,
+				.span = iteration.span,
+			});
+			continue;
 		}
 		Token* name = parser.cursor.advance();
 		TypeAnnotation annotation;
@@ -1791,13 +1945,13 @@ fn SurfaceExpr* mitos_parse_sequence(MitosSourceParser* parser, MitosParseStop s
 		}
 		mitos_skip_newlines(parser);
 	}
-	if (mitos_at_stop(parser, stop))
+	if (!body && mitos_at_stop(parser, stop))
 	{
 		mitos_add_error(parser, "block requires a final result expression", mitos_current_span(parser));
 		mitos_free_pending_definitions(parser.allocator, &definitions);
 		return null;
 	}
-	SurfaceExpr* body = mitos_parse_expression(parser);
+	if (!body) body = mitos_parse_expression(parser);
 	if (!body)
 	{
 		mitos_free_pending_definitions(parser.allocator, &definitions);
@@ -2238,7 +2392,10 @@ fn bool mitos_parse_effect(MitosSourceParser* parser, EffectDecl* declaration) @
 fn bool mitos_parse_function(MitosSourceParser* parser, FunctionDecl* declaration) @private
 {
 	Token* name = mitos_expect(parser, "IDENTIFIER", "expected a function name");
-	if (!name || mitos_reject_forbidden_type_suffix(parser)
+	if (!name) return false;
+	String function_name = mitos_qualified_name(parser, name);
+	defer alloc::free(parser.allocator, function_name);
+	if (mitos_reject_forbidden_type_suffix(parser)
 		|| !mitos_expect(parser, "LPAREN", "expected '(' after the function name")) return false;
 	List{String} parameters;
 	List{TypeAnnotation} annotations;
@@ -2303,7 +2460,7 @@ fn bool mitos_parse_function(MitosSourceParser* parser, FunctionDecl* declaratio
 		return false;
 	}
 	*declaration = {
-		.name = name.text.copy(parser.allocator),
+		.name = function_name.copy(parser.allocator),
 		.parameters = parameters.to_array(parser.allocator),
 		.parameter_annotations = annotations.to_array(parser.allocator),
 		.result = result,
@@ -2598,8 +2755,61 @@ fn bool mitos_parse_top_level(
 	effects.init(parser.allocator);
 	functions.init(parser.allocator);
 	bool failed = false;
+	List{SourceImport} imports;
+	imports.init(parser.allocator);
+	parser.imports = &imports;
+	defer {
+		foreach (&dependency : imports)
+		{
+			alloc::free(parser.allocator, dependency.path);
+			alloc::free(parser.allocator, dependency.import_alias);
+		}
+		imports.free();
+		parser.imports = null;
+	}
+	String module_name;
+	defer alloc::free(parser.allocator, module_name);
+	ModuleKey declared_module;
+	defer declared_module.deinit(parser.allocator);
 	mitos_skip_newlines(parser);
-	while (!parser.cursor.at_end())
+	if (parser.cursor.match("MODULE"))
+	{
+		Token* name = mitos_expect(parser, "IDENTIFIER", "expected a module name");
+		if (!name) { failed = true; }
+		else
+		{
+			module_name = name.text.copy(parser.allocator);
+			DString canonical;
+			canonical.init(parser.allocator);
+			canonical.append_string("mitos:source:");
+			canonical.append_string(module_name);
+			declared_module = module_key(canonical.str_view(), parser.allocator);
+			canonical.free();
+			source_module = &declared_module;
+		}
+		if (!mitos_expect(parser, "NEWLINE", "expected a line break after module header")) failed = true;
+		mitos_skip_newlines(parser);
+	}
+	while (!failed && parser.cursor.match("IMPORT"))
+	{
+		Token* path = mitos_expect(parser, "STRING", "expected a quoted relative import path");
+		if (!path || !mitos_expect(parser, "AS", "expected 'as' after import path")) { failed = true; break; }
+		Token* import_alias = mitos_expect(parser, "IDENTIFIER", "expected an import alias");
+		if (!import_alias) { failed = true; break; }
+		if (imports.len() >= 256) { mitos_add_error(parser, "module cannot import more than 256 aliases", mitos_span(import_alias.span)); failed = true; break; }
+		if (mitos_import_alias(parser, import_alias.text)) { mitos_add_error(parser, "duplicate import alias", mitos_span(import_alias.span)); failed = true; break; }
+		SurfaceExpr* literal = mitos_new_string(parser, path);
+		if (!literal) { failed = true; break; }
+		imports.push({
+			.path = literal.data.string.value.copy(parser.allocator),
+			.import_alias = import_alias.text.copy(parser.allocator),
+			.span = mitos_span_between(path.span.start, import_alias.span.end),
+		});
+		mitos_free_expression(parser.allocator, literal);
+		if (!parser.cursor.at_end() && !mitos_expect(parser, "NEWLINE", "expected a line break after import")) { failed = true; break; }
+		mitos_skip_newlines(parser);
+	}
+	while (!failed && !parser.cursor.at_end())
 	{
 		if (enums.len() + types.len() + effects.len() + functions.len() >= MITOS_MAX_TOP_LEVEL_DECLARATIONS)
 		{
@@ -2607,6 +2817,7 @@ fn bool mitos_parse_top_level(
 			failed = true;
 			break;
 		}
+		bool exported = parser.cursor.match("EXPORT");
 		if (parser.cursor.check("ENUM"))
 		{
 			EnumDecl declaration;
@@ -2616,6 +2827,7 @@ fn bool mitos_parse_top_level(
 			}
 			else
 			{
+				declaration.exported = exported;
 				enums.push(declaration);
 			}
 		}
@@ -2628,6 +2840,7 @@ fn bool mitos_parse_top_level(
 			}
 			else
 			{
+				declaration.exported = exported;
 				types.push(declaration);
 			}
 		}
@@ -2640,6 +2853,7 @@ fn bool mitos_parse_top_level(
 			}
 			else
 			{
+				declaration.exported = exported;
 				effects.push(declaration);
 			}
 		}
@@ -2662,6 +2876,7 @@ fn bool mitos_parse_top_level(
 			}
 			else
 			{
+				declaration.exported = exported;
 				functions.push(declaration);
 			}
 		}
@@ -2711,6 +2926,8 @@ fn bool mitos_parse_top_level(
 	*program = {
 		.allocator = parser.allocator,
 		.module_key = clone_module_key(source_module, parser.allocator),
+		.module_name = module_name.copy(parser.allocator),
+		.imports = imports.to_array(parser.allocator),
 		.feature_manifest = delta_feature_manifest(
 			DELTA_V4_CORE_REQUIRED_FEATURES, (DeltaFeatureBits)0
 		),
@@ -2720,6 +2937,7 @@ fn bool mitos_parse_top_level(
 		.functions = functions.to_array(parser.allocator),
 	};
 	mitos_stamp_program_identity(program, source_module);
+	imports.clear();
 	enums.free();
 	types.free();
 	effects.free();
@@ -2727,11 +2945,12 @@ fn bool mitos_parse_top_level(
 	return true;
 }
 
-fn MitosParseResult parse_program(
+fn MitosParseResult parse_module_source(
 	String source,
 	Allocator allocator = mem,
-	ModuleKey* canonical_module = null
-)
+	ModuleKey* canonical_module = null,
+	bool load_context = false
+) @private
 {
 	ModuleKey fallback = { .canonical = MITOS_DEFAULT_MODULE_CANONICAL };
 	ModuleKey* effective_module = canonical_module && canonical_module.canonical.len
@@ -2751,10 +2970,14 @@ fn MitosParseResult parse_program(
 
 	ParserArena arena;
 	arena.init(allocator);
-	LexerRule[45] rules = {
+	LexerRule[49] rules = {
 		mpc::regex_token("TRIVIA", `[ \t\f\v\r]+`, ignored: true),
 		mpc::regex_token("COMMENT", `//[^\r\n]*`, ignored: true),
 		mpc::regex_token("NEWLINE", `\n+`),
+		mpc::keyword_token("MODULE", "module"),
+		mpc::keyword_token("IMPORT", "import"),
+		mpc::keyword_token("AS", "as"),
+		mpc::keyword_token("EXPORT", "export"),
 		mpc::keyword_token("ENUM", "enum"),
 		mpc::keyword_token("DO", "do"),
 		mpc::keyword_token("MATCH", "match"),
@@ -2837,9 +3060,19 @@ fn MitosParseResult parse_program(
 	{
 		result.program.deinit();
 		result.program = parsed_program;
-		MitosDiagnostic[] validation = validate_program(&result.program, allocator);
-		foreach (diagnostic : validation) diagnostics.push(diagnostic);
-		alloc::free(allocator, validation);
+		if (!load_context)
+		{
+			if (result.program.imports.len)
+			{
+				mitos_add_error(&parser, "imports require load_source_program with a source file path", result.program.imports[0].span);
+			}
+			else
+			{
+				MitosDiagnostic[] validation = validate_program(&result.program, allocator);
+				foreach (diagnostic : validation) diagnostics.push(diagnostic);
+				alloc::free(allocator, validation);
+			}
+		}
 	}
 	else if (parsed)
 	{
@@ -2852,4 +3085,13 @@ fn MitosParseResult parse_program(
 	compiled.deinit();
 	arena.deinit();
 	return result;
+}
+
+fn MitosParseResult parse_program(
+	String source,
+	Allocator allocator = mem,
+	ModuleKey* canonical_module = null
+)
+{
+	return parse_module_source(source, allocator, canonical_module);
 }

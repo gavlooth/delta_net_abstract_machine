@@ -1,0 +1,15 @@
+module geometry
+
+export enum Shape:
+  Point(x of I64, y of I64)
+end
+
+adjust(value of I64) of I64:
+  value + 1
+end
+
+export coordinateSum(point of Shape) of I64:
+  match point:
+    Point(x, y): adjust(x + y)
+  end
+end

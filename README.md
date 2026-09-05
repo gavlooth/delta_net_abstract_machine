@@ -20,6 +20,36 @@ c3c build
 
 The executable is `build/mitos`. MIR is vendored under `lib/mir`; no alternate JIT backend, surface evaluator, legacy Core normalizer, or interpreter fallback is compiled into the language path.
 
+## Modules and ordered iteration
+
+Local libraries declare `module Name` and mark public declarations with `export`.
+Consumers use `import "relative.mitos" as library` and qualified names such as
+`library.answer()`. Private helpers remain private; aliases do not change nominal
+identity. See [`examples/modules/main.mitos`](examples/modules/main.mitos).
+
+```mitos
+main() of I64:
+  values := arrayOf(I64, 20, 22)
+  forEach value in values:
+    value + 1
+  end
+  at(values, 0) + at(values, 1)
+end
+```
+
+`forEach` visits the array in order, discards body results, and returns Unit.
+It does not mutate `values`. `arrayOf(Type)` makes a typed empty array;
+`length(values)` and zero-based, bounds-checked `at(values, index)` provide access.
+The callable form is `forEach(values, do(value): BODY end)`. Use `gather`
+explicitly before iterating a Spread.
+
+Pure loops and supported external-host loops execute natively. Callbacks capturing
+enclosing lexical effect handlers require `ITERATION_HANDLERS`: `run` executes
+them, `aot-run` selects generic Delta before emission, and direct `jit` rejects
+that capability. State, affine Cells, and suspension retain their existing
+backend restrictions. [`examples/iteration.mitos`](examples/iteration.mitos)
+demonstrates ordered Console output.
+
 ## Command line
 
 ```text
@@ -33,12 +63,12 @@ build/mitos aot-run ARTIFACT
 ```
 
 - `run` parses and validates a `.mitos` program, lowers it once to an owned typed `DeltaProgram`, and executes that image on the Delta runtime.
-- `jit` consumes the same Delta image and specializes that program image for MIR. It materializes practical graph nodes as MIR, specializes concrete calls, and performs runtime `TypeId` dispatch when a call tuple is dynamic. It never treats abstract tuples as concrete dispatch choices, re-lowers surface expressions, silently falls back to `run`, or starts MIR emission for a manifest that requires an unsupported capability. MIR currently omits `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`, and `AFFINE_CELLS`; requiring one produces a capability diagnostic before emission.
+- `jit` consumes and specializes the same Delta image for MIR; it never re-lowers source or silently falls back to `run`. Concrete call tuples specialize; dynamic tuples use runtime `TypeId` dispatch. Required capabilities are checked before emission. MIR omits `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`, `AFFINE_CELLS`, and `ITERATION_HANDLERS`.
 - `check` parses, validates, and lowers a program without executing it.
 - `eval` wraps one source expression in `main()` and runs the resulting Delta image.
 - `repl` retains single-line nominal declarations such as `abstract Number` and `type I64 is Number`, annotated bindings such as `x of I64 := 20`, strings, effects, and methods. Effect rows use `effect`, and operation multiplicity is written on each declaration as `multi operation(...)`; stateful handlers use `resumeWithState(value, next_state)`. Every successful entry reparses the retained source and lowers the current program into a fresh `DeltaProgram`; any MIR execution specializes that program image. A same-name, same-arity, same-parameter-signature method replaces its prior declaration in place and advances that generic's epoch, which participates in semantic method dispatch so the next call observes the replacement.
-- `aot FILE OUTPUT` atomically writes portable AOT **v4.0** over Delta schema 4.0. A fixed little-endian header carries container major/minor, header length, and checked artifact length. A required manifest is the first record; all following records are tagged, REQUIRED or OPTIONAL, length-delimited, and emitted once in ascending tag order.
-- The image persists the program `ModuleKey`, canonical `SymbolKey` identities and owners, generic/method coherence metadata, resolved effect rows (including open tails), `TypeId`-indexed layout descriptors and copy policies, constructors, primitives, graph/effect/spread metadata, and schema/helper required and optional capabilities. Runtime registries, storage handles, pointers, callbacks, refcounts, views, live resources, execution contexts, suspension tokens, and resumption tokens are never serialized.
+- `aot FILE OUTPUT` atomically writes portable AOT **v4.0** over Delta schema **4.1** and helper ABI **2.1**. A fixed little-endian header carries container major/minor, header length, and checked artifact length. A required manifest is first; following records are tagged, REQUIRED or OPTIONAL, length-delimited, and emitted once in ascending tag order.
+- The image persists canonical program/symbol identities and owners, generic/method coherence, effect rows, typed layouts/copy policies, constructors, primitives, graph/effect/spread metadata, and required/optional capabilities. Source-aware images also retain a bounded source-name/module-owner table and span source IDs; source contents are not embedded. Runtime registries, handles, pointers, callbacks, refcounts, views, live resources, contexts, and suspension/resumption tokens are never serialized.
 - `aot-run ARTIFACT` negotiates major/minor capabilities through the manifest. A higher minor loads when every required feature and record is supported; unknown OPTIONAL records are skipped by their checked length, while unknown REQUIRED records and missing, duplicate, misflagged, out-of-order, or feature-incoherent records fail closed. After validation, `aot-run` uses the same required-feature predicate as `jit`: an image requiring a capability MIR does not advertise deliberately selects generic Delta; an image whose required bits are all MIR-supported uses MIR specialization. This selection happens before native emission and is not recovery from native failure. AOT v1, v2, and v3 are deliberately rejected rather than guessed or migrated at load time.
 
 `run` accepts simultaneous `parallel` bindings and uses `--threads N` to bound parallel work while preserving source-order joins and deterministic error precedence. Thread counts must be from 1 through 256. Source input is limited to 16 MiB; decoded string literals are limited to 1 MiB; and AOT artifacts are limited to 64 MiB. Before allocating decoded collections, the AOT reader proves structural bounds using checked lengths, count ceilings, bounded record readers, and one cumulative allocation budget. After reconstruction it validates all semantic identities, owners, rows, layouts, local-ID mappings, and graph references before execution.
@@ -53,11 +83,11 @@ A spread carries alternatives through shared computation: references to the same
 
 The physical boundary is an observable, origin-marked core `REPLICATOR`: its principal port is `PARENT` and its auxiliaries are `CHILD`. Spreads introduce no separate core agent; practical spread/gather and array operations expose and read back the marked replicator without introducing a second sharing calculus.
 
-**Migration:** Replace `superpose` with `spread`, `collapse` with `gather`, and `Superposition of T` with `Spread of T`; the old built-in names have no compatibility aliases. Sharing, correlation, eager evaluation, and result ordering are unchanged. Regenerate pre-rename AOT artifacts because the canonical built-in identity changed. `TypeId` 10, feature bit positions, opcode/agent ordinals, Delta schema 4.0, helper ABI 2.0, and AOT v4.0 are unchanged.
+**Migration:** Replace `superpose` with `spread`, `collapse` with `gather`, and `Superposition of T` with `Spread of T`; no compatibility aliases exist. Sharing, correlation, eager evaluation, and ordering are unchanged. Regenerate pre-rename artifacts because the canonical built-in identity changed. Modules/iteration subsequently extend schema 4.1/helper ABI 2.1 through capability negotiation; previous opcode and feature identities, `TypeId` 10, and the AOT v4.0 container remain stable. The external host-call ABI remains 2.0.
 
 Diagnostics go to stderr. Method errors print the concrete argument tuple and ambiguity candidates; type assertions print the actual and required types with their source span. Reflected values use canonical nominal syntax—`typeOf(42)` prints `Type of I64`. Successful `run`, `jit`, `eval`, and `aot-run` invocations print the resulting value; `Console` effects may emit additional output during execution.
 
-The AOT output is a portable source-free Delta schema 4.0 artifact, **not a native executable, object file, or linkable library**. Native code generation occurs only after `aot-run` validates and reconstructs the image. No source text, surface AST, legacy Core program, fallback evaluator, or runtime-only state is embedded. Library packaging, dependency resolution, and cross-artifact linking are explicitly deferred.
+The AOT output is a portable source-free Delta artifact, **not a native executable, object file, or linkable library**. Native code generation occurs after validation and reconstruction. Imported source files are not needed to run it. No source text, surface AST, legacy Core program, fallback evaluator, or runtime-only state is embedded. Package/network resolution, cross-artifact linking, and general FFI syntax remain deferred.
 
 ```sh
 ./build/mitos check examples/typed_dispatch.mitos

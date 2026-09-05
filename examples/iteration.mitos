@@ -1,0 +1,14 @@
+type Unit
+
+effect Console:
+  print(value of String) of Unit
+end
+
+main() of I64 effect Console:
+  labels := arrayOf(String, "first", "second", "third")
+  forEach label in labels:
+    Console.print(label)
+  end
+  numbers := arrayOf(I64, 10, 20, 30)
+  at(numbers, 1) + length(numbers)
+end

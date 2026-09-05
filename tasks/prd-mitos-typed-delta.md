@@ -11,7 +11,17 @@ Phases one and two established typed multiple dispatch and algebraic effects. Ph
 
 Mitos remains dynamically typed: names are immutable bindings, while every runtime value has a concrete nominal `TypeId`. Type annotations are optional and use the word `of`. Generic functions dispatch over all argument types, including each concrete lifted alternative.
 
-The spread/gather vocabulary is a clean source cutover, without compatibility aliases or changes to sharing, correlation, eager evaluation, or ordering. Regenerate pre-rename AOT artifacts because the canonical built-in identity changed to `Spread`; reserved `TypeId` 10, feature bit positions, opcode/agent ordinals, schema 4.0, helper ABI 2.0, and AOT v4.0 remain unchanged.
+The spread/gather vocabulary is a clean source cutover without changes to sharing, correlation, eager evaluation, or ordering. Regenerate pre-rename AOT artifacts because the canonical identity changed to `Spread`. The subsequent LS-00/LS-01 module/iteration work extends Delta schema 4.1/helper ABI 2.1 through explicit feature negotiation, preserving existing IDs/ordinals and the v4.0 container.
+
+**Current scope override:** the user's approved LS-00/LS-01 milestones in
+[`docs/DELTA_RUNTIME_PLAN.md`](../docs/DELTA_RUNTIME_PLAN.md) supersede the historical
+core-lock deferral of source modules and minimal collection operations below.
+The current syntax contract includes local module/import/export, qualified
+identity-preserving library access, `arrayOf`, `length`, `at`, and ordered
+`forEach`. This does not accept any net-runtime milestone or implement a standard
+library, package manager, general FFI surface, or automatic foreign-call scheduler.
+Historical schema-4.0/helper-2.0 acceptance text describes that earlier baseline;
+current capability coverage is specified in the syntax reference and roadmap.
 
 ## Core-Lock Phase: Shared v4 IR/ABI Schemas
 

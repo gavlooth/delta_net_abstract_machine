@@ -1,8 +1,8 @@
 # Mitos executable Delta runtime roadmap
 
-Status: approved direction, new roadmap; runtime milestones below are not accepted.
-This document records the target and the evidence required to reach it, not functionality
-established by creating the document. The next milestone is **DR-00**.
+Status: approved direction; LS-00/LS-01 language-surface work is implemented and
+verified below, with explicit backend capability exclusions. Runtime milestones
+remain unaccepted; **DR-00** remains the next executable-net runtime milestone.
 
 ## Authority and scope
 
@@ -83,6 +83,95 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   campaigns covered earlier vocabulary work, not this new runtime destination.
 - Neither an automatic CPU net scheduler nor a Vulkan net backend is accepted here.
   No runtime execution, benchmark, or new test result is claimed by this document.
+
+## Approved library-facing language work
+
+The user reopened the library-facing surface to implement modules and a `forEach`
+loop. The old core-lock phase's module/import deferral no longer blocks this work.
+This is not permission for speculative syntax or a claim of language/backend
+completion. Imports/exports and collection construction/access are supporting
+mechanisms; a large standard library, mutation syntax, macros, traits, break/continue,
+and package/network resolution are not part of these two milestones.
+
+### LS-00 — source modules and public library boundaries
+Status: implemented; public-route, source-free artifact, and rejection checks passed.
+Contract: an optional `module Name` header identifies a source module; imported
+library files declare their module. `import "relative.mitos" as alias` loads a local
+dependency. Declarations are private unless marked `export`; imported public names
+are accessed through `alias.name`, including types, constructors, functions, and
+effects. Exporting a type/enum exposes its public construction/pattern surface.
+Imports are compile-time dependencies, not runtime effects or textual inclusion.
+
+Canonicalize source paths, load a diamond dependency once, reject dependency cycles,
+duplicate aliases/module identities, missing/private names, and unsupported paths with
+bounded source bytes/module counts/depth. Preserve lexical capture and nominal
+ModuleKey/SymbolKey ownership independently of aliases; never merge every declaration
+into the entry module's identity. Preserve generic method ownership/coherence rather
+than using imports to bypass orphan/overlap checks. Imported source diagnostics must
+identify their origin. Plain single-file source remains valid.
+
+Gate: actual libraries with private helpers and exported functions/types/effects work
+through `check`, `run`, `jit`, and `aot`/`aot-run` within the existing backend capability
+contract. Same-module values imported through different aliases retain identity;
+different modules' same-spelled nominal types remain distinct. Diamond imports,
+private access, duplicate identities, cycles, lexical shadowing, and generic coherence
+have executable witnesses. AOT runs after original sources are removed.
+
+### LS-01 — ordered iteration and minimal immutable collections
+Status: implemented; ordered generic/native iteration and negotiated generic-only handlers verified.
+Contract: `forEach item in collection: BODY end` binds each array element immutably
+in a fresh lexical iteration scope. It is also callable as `forEach(collection, action)`
+with a unary function. Evaluate collection/action once, visit elements in array order,
+discard body results, and return Unit; an empty array performs zero iterations. The
+construct may be a block result or precede further block work. There is no assignment,
+implicit accumulation, early-break syntax, or implicit iteration over Spread.
+
+Support `arrayOf(Type, values...)`, including a typed empty array; `length(array)`;
+and `at(array, index)` with zero-based I64 indices and checked negative/upper bounds.
+Array elements obey concrete type/result and existing copy/affinity contracts.
+Use `gather` explicitly to turn alternatives into an ordered collection. Loop bodies
+retain ordinary closures, effects, State, handlers, and abort/resume semantics; no
+replayed prefix after suspension or lost remaining iterations after resumption.
+Ordered observations do not authorize a permanent ban on scheduling independent
+pure work in the future net backend.
+
+Gate: public generic/MIR/AOT routes agree on typed empty/nonempty arrays, iteration
+order/count, nested captures, first errors, and supported effect traces; invalid
+types/arity/indices and affine misuse fail deterministically. Exercise abort, resumed
+continuations, and existing unsupported MIR effect capabilities honestly. Long pure
+loops must not consume a recursive call frame per element or copy their entire input
+per iteration. New persistent operations carry explicit capability/version negotiation;
+old opcode identities remain stable and malformed images fail closed.
+
+Implementation boundary: loops capturing enclosing lexical effect handlers require
+`ITERATION_HANDLERS`. Generic Delta preserves abort, one-/multi-shot resumption,
+State, and suspended host execution; direct MIR rejects this bit, and AOT selects
+generic execution before emission. Pure loops and eligible external Console loops
+remain native. Existing State/Cell/suspension/dynamic-closure restrictions remain.
+Schema 4.1/helper ABI 2.1 add explicit iteration/source-module features without
+renumbering old operations or changing the AOT v4.0 container or external host ABI 2.0.
+
+Verification checkpoint (2026-09-05):
+- `c3c build mitos` and all 156 C3 regressions passed; the ASan launcher also passed
+  its full 156-test suite and runtime/JIT/AOT smoke gate.
+- A byte-exact 65-check public-route matrix passed on both normal and ASan builds:
+  empty/nested/captured/shadowed loops, typed/gathered arrays, abort/multi-shot
+  behavior, bounds/type/arity rejection, imported methods/effects/Console, and
+  AOT execution after removing source files.
+- Twenty ASan route checks preserved native diagnostic origins across imported
+  calls, callbacks, frame restoration, parallel workers, type assertions, and bounds.
+  Four corrupted source-map/owner artifacts were rejected without sanitizer errors.
+- Bounded differential/stateful campaigns passed: 10 examples each, workers 1/2,
+  seeds 79/83, and 12 stateful steps with mandatory family coverage.
+- A live REPL retained an array, executed callable iteration, and returned 42.
+  Examples: `examples/modules/main.mitos` and `examples/iteration.mitos`.
+
+These are bounded correctness results, not a net-runtime performance claim or
+exhaustive validation of every feature combination.
+
+LS-00/LS-01 acceptance does not accept DR-00 through DR-08 or complete general parallel
+FFI. The minimal foreign binding/data/ownership surface and real native-library
+concurrency remain explicitly required by INV-FFI and the corresponding runtime gates.
 
 ## Invariants: mandatory at every milestone
 

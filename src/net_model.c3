@@ -102,6 +102,10 @@ enum AgentType : uint
  HANDLER_AGENT,
  RESUME_AGENT,
  ABORT_AGENT,
+ ARRAY_OF_AGENT,
+ ARRAY_LENGTH_AGENT,
+ ARRAY_AT_AGENT,
+ FOR_EACH_AGENT,
 }
 
 fn bool is_practical_agent_type(AgentType type)
@@ -125,6 +129,10 @@ fn bool is_practical_agent_type(AgentType type)
   case STRING_AGENT:
   case GATHER_AGENT:
   case ARRAY_AGENT:
+  case ARRAY_OF_AGENT:
+  case ARRAY_LENGTH_AGENT:
+  case ARRAY_AT_AGENT:
+  case FOR_EACH_AGENT:
   case EFFECT_AGENT:
   case HANDLER_AGENT:
   case RESUME_AGENT:

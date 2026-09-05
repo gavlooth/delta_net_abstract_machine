@@ -1024,6 +1024,12 @@ fn TypeId find_type_in_module(TypeRegistry* registry, ModuleKey* owner, String n
 fn TypeId find_type(TypeRegistry* registry, String name)
 {
 	if (!registry) return TYPE_ID_INVALID;
+	String linkage_owner = source_linkage_owner(name);
+	if (linkage_owner.len)
+	{
+		ModuleKey owner = { .canonical = linkage_owner };
+		return find_type_in_module(registry, &owner, name);
+	}
 	if (registry.module_key.canonical.len)
 	{
 		return find_type_in_module(registry, &registry.module_key, name);
@@ -1281,7 +1287,7 @@ fn bool intern_type(
 
 	String signature = type_tuple_key_signature(registry, arguments, registry.allocator);
 	SymbolKey key = symbol_key(
-		&base_snapshot.key.owner, SYMBOL_TYPE, base_snapshot.name,
+		&base_snapshot.key.owner, SYMBOL_TYPE, base_snapshot.key.name,
 		arguments.len, signature, registry.allocator
 	);
 	alloc::free(registry.allocator, signature);
@@ -1447,7 +1453,7 @@ fn bool intern_function_type(
 		&canonical_effects, registry.allocator
 	);
 	SymbolKey key = symbol_key(
-		&function_base.key.owner, SYMBOL_TYPE, function_base.name,
+		&function_base.key.owner, SYMBOL_TYPE, function_base.key.name,
 		parameters.len, signature, registry.allocator
 	);
 	alloc::free(registry.allocator, signature);
@@ -2212,7 +2218,7 @@ fn TypeRegistryBuildResult build_type_registry(
 	foreach (type_index, &type_decl : program.types)
 	{
 		if (!symbol_key_matches_declaration(
-			&type_decl.key, &program.module_key, SYMBOL_TYPE,
+			&type_decl.key, &type_decl.key.owner, SYMBOL_TYPE,
 			type_decl.name, type_decl.parameters.len, ""
 		))
 		{
@@ -2224,7 +2230,8 @@ fn TypeRegistryBuildResult build_type_registry(
 		}
 
 		TypeId existing = find_type_by_key(&result.registry, &type_decl.key);
-		TypeId reserved = find_type(&result.registry, type_decl.name);
+		ModuleKey core = { .canonical = MITOS_CORE_MODULE_CANONICAL };
+		TypeId reserved = find_type_in_module(&result.registry, &core, type_decl.key.name);
 		if (reserved == TYPE_ID_SPREAD || reserved == TYPE_ID_CELL)
 		{
 			types_add_diagnostic(
@@ -2237,6 +2244,10 @@ fn TypeRegistryBuildResult build_type_registry(
 			continue;
 		}
 		if (!existing && reserved) existing = reserved;
+		if (!existing)
+		{
+			existing = find_type_in_module(&result.registry, &type_decl.key.owner, type_decl.name);
+		}
 		if (existing)
 		{
 			TypeDescriptor* primitive = type_descriptor(&result.registry, existing);
@@ -2291,7 +2302,7 @@ fn TypeRegistryBuildResult build_type_registry(
 	foreach (&enum_decl : program.enums)
 	{
 		if (!symbol_key_matches_declaration(
-			&enum_decl.key, &program.module_key, SYMBOL_ENUM,
+			&enum_decl.key, &enum_decl.key.owner, SYMBOL_ENUM,
 			enum_decl.name, enum_decl.parameters.len, ""
 		))
 		{
@@ -2301,7 +2312,9 @@ fn TypeRegistryBuildResult build_type_registry(
 			);
 			continue;
 		}
-		if (find_type_in_module(&result.registry, &program.module_key, enum_decl.name))
+		ModuleKey core = { .canonical = MITOS_CORE_MODULE_CANONICAL };
+		if (find_type_in_module(&result.registry, &core, enum_decl.key.name)
+			|| find_type_in_module(&result.registry, &enum_decl.key.owner, enum_decl.name))
 		{
 			types_add_diagnostic(&diagnostics, allocator, "duplicate or reserved enum type name", enum_decl.span);
 			continue;
@@ -2346,9 +2359,7 @@ fn TypeRegistryBuildResult build_type_registry(
 		if (id > TYPE_ID_CELL) descriptor.nominal_parent = TYPE_ID_ANY;
 		if (type_decl.supertype)
 		{
-			TypeId parent = find_type_in_module(
-				&result.registry, &program.module_key, type_decl.supertype.name
-			);
+			TypeId parent = find_type(&result.registry, type_decl.supertype.name);
 			TypeDescriptor* parent_descriptor = type_descriptor(&result.registry, parent);
 			if (!parent_descriptor)
 			{

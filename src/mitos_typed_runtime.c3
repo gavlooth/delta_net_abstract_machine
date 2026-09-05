@@ -111,11 +111,30 @@ struct TypedDeltaHandlerActivation
  usz effect_occurrence_order;
  ulong effect_replay_lineage;
  ulong replay_root_lineage;
+	usz replay_root_occurrence;
 	bool multi;
 	bool stateful;
 	String state_name;
 	mitos::TypeId state_type;
 	bool aborted;
+}
+
+/** Immutable replay checkpoint: no collection copying or completed-prefix replay. */
+struct TypedDeltaIteration
+{
+	TypedDeltaIteration* next;
+	mitos::DeltaNodeId node;
+	usz source_order;
+	usz start_occurrence;
+	ulong start_lineage;
+	usz cursor_occurrence;
+	ulong cursor_lineage;
+	usz input;
+	usz index;
+	TypedDeltaValue* items;
+	TypedDeltaValue* action;
+	TypedDeltaValue* request;
+	bool complete;
 }
 
 struct TypedDeltaValue
@@ -696,6 +715,10 @@ fn bool typed_delta_clone_program_fits(
  TypedDeltaCloneBudget budget = { .limit = limit };
  typed_delta_clone_budget_add(&budget, (usz)mitos::DeltaProgram::size);
  typed_delta_clone_budget_module(&budget, &program.module_key);
+ typed_delta_clone_budget_array(&budget, program.source_names.len, String::size);
+ foreach (name : program.source_names) typed_delta_clone_budget_string(&budget, name);
+ typed_delta_clone_budget_array(&budget, program.source_modules.len, mitos::ModuleKey::size);
+ foreach (&owner : program.source_modules) typed_delta_clone_budget_module(&budget, owner);
  typed_delta_clone_budget_array(
   &budget, (usz)program.types.descriptors.len(),
   (usz)mitos::TypeDescriptor::size
@@ -1128,6 +1151,11 @@ fn mitos::DeltaProgram* typed_delta_clone_program(
    .helper_abi = source.helper_abi,
   }
  );
+ clone.source_names = alloc::new_array(allocator, String, (sz)source.source_names.len);
+ foreach (index, name : source.source_names) clone.source_names[index] = name.copy(allocator);
+ clone.source_modules = alloc::new_array(allocator, mitos::ModuleKey, (sz)source.source_modules.len);
+ foreach (index, &owner : source.source_modules)
+  clone.source_modules[index] = mitos::clone_module_key(owner, allocator);
  typed_delta_clone_type_registry(&clone.types, &source.types, allocator);
  typed_delta_clone_methods(&clone.methods, &source.methods, allocator);
  clone.constructors = alloc::new_array(
@@ -1264,6 +1292,8 @@ struct TypedDeltaContext
  mitos_storage::StorageRuntime* storage;
  bool owns_storage;
  bool worker_active;
+	bool replaying;
+	TypedDeltaIteration* iterations;
 }
 
 struct TypedDeltaJob
@@ -1824,20 +1854,20 @@ fn bool typed_delta_cells_operation(
  }
  mitos::DeltaEffectDescriptor* effect =
   &context.program.effects.effects[(usz)instance.constructor - 1];
- if (effect.id != instance.constructor || effect.name != "Cells"
+ if (effect.id != instance.constructor || effect.key.name != "Cells"
   || effect.multi || effect.parameters.len != 1
   || effect.operations.len != 4
   || !mitos::symbol_key_is_canonical(&effect.key)
   || effect.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
-  || effect.key.name != effect.name || effect.key.arity != 1
-  || !mitos::module_key_equal(
-   &effect.key.owner, &context.program.module_key
+  || !mitos::source_linkage_matches(effect.name, &effect.key) || effect.key.arity != 1
+  || !mitos::source_module_is_known(
+   &effect.key.owner, &context.program.module_key, context.program.source_modules
   )
   || !mitos::symbol_key_is_canonical(&instance.key)
   || instance.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
-  || instance.key.name != effect.name || instance.key.arity != 1
+  || instance.key.name != effect.key.name || instance.key.arity != 1
   || !mitos::module_key_equal(
-   &instance.key.owner, &context.program.module_key
+   &instance.key.owner, &effect.key.owner
   )) return false;
  usz matched = usz::max;
  foreach (ordinal, operation_id : effect.operations)
@@ -1858,7 +1888,7 @@ fn bool typed_delta_cells_operation(
    || operation.key.name != operation.name
    || operation.key.arity != operation.parameter_types.len
    || !mitos::module_key_equal(
-    &operation.key.owner, &context.program.module_key
+    &operation.key.owner, &effect.key.owner
    )
    || !typed_delta_cells_operation_signature(
     operation, (usz)ordinal, effect.parameters[0]
@@ -2584,7 +2614,8 @@ fn TypedDeltaValue* typed_delta_apply_values(
 	TypedDeltaValue* function,
 	mitos::DeltaNode* application,
 	TypedDeltaValue*[] arguments,
-	usz depth
+	usz depth,
+	TypedDeltaBinding[] reusable_bindings = {}
 ) @private
 {
 	if (!function || function.kind != TYPED_VALUE_CLOSURE)
@@ -2607,9 +2638,9 @@ fn TypedDeltaValue* typed_delta_apply_values(
 			function.closure.parameter_types[index]
 		)) return null;
 	}
-	TypedDeltaBinding[] bindings = typed_delta_environment(
-		context, function.closure.environment, argument_count
-	);
+	TypedDeltaBinding[] bindings = reusable_bindings.len
+		? reusable_bindings
+		: typed_delta_environment(context, function.closure.environment, argument_count);
 	if (context.failed
 		|| bindings.len != function.closure.environment.bindings.len
 			+ argument_count) return null;
@@ -3229,11 +3260,11 @@ fn bool typed_delta_is_standard_console_print(
  mitos::DeltaOperationDescriptor* operation
 ) @private
 {
- return effect.name == "Console" && !effect.parameters.len
+ return effect.key.name == "Console" && !effect.parameters.len
   && mitos::symbol_key_is_canonical(&effect.key)
   && effect.key.kind == mitos::SymbolKind.SYMBOL_EFFECT
-  && effect.key.name == effect.name && !effect.key.arity
-  && mitos::module_key_equal(&effect.key.owner, &program.module_key)
+  && mitos::source_linkage_matches(effect.name, &effect.key) && !effect.key.arity
+  && mitos::source_module_is_known(&effect.key.owner, &program.module_key, program.source_modules)
   && operation.effect == effect.id && operation.name == "print"
   && operation.host_kind == DELTA_EFFECT_EXTERNAL
   && operation.parameter_patterns.len == 1
@@ -4478,6 +4509,7 @@ fn TypedDeltaValue* typed_delta_handle_request(
 	TypedDeltaEnvironment environment,
 	TypedDeltaValue* request,
 	ulong replay_root_lineage,
+	usz replay_root_occurrence,
 	usz depth
 ) @private
 {
@@ -4558,6 +4590,7 @@ fn TypedDeltaValue* typed_delta_handle_request(
 		.effect_occurrence_order = request.effect_occurrence_order,
 		.effect_replay_lineage = request.effect_replay_lineage,
 		.replay_root_lineage = replay_root_lineage,
+		.replay_root_occurrence = replay_root_occurrence,
 		.multi = selected.multi,
 		.stateful = node.name.len != 0,
 		.state_name = node.name,
@@ -4626,6 +4659,7 @@ fn TypedDeltaValue* typed_delta_handler(
 		handler_environment = { .bindings = state_bindings };
 	}
 	ulong replay_root_lineage = context.replay_lineage;
+	usz replay_root_occurrence = context.current_occurrence_order;
 	TypedDeltaHandlerScope scope = {
 		.parent = context.handler_scope,
 		.handler = handler,
@@ -4640,7 +4674,7 @@ fn TypedDeltaValue* typed_delta_handler(
 	{
 		return typed_delta_handle_request(
 			context, node, handler_environment, handled,
-			replay_root_lineage, depth + 1
+			replay_root_lineage, replay_root_occurrence, depth + 1
 		);
 	}
 	TypedDeltaHandlerActivation activation = {
@@ -4652,6 +4686,7 @@ fn TypedDeltaValue* typed_delta_handler(
 		.handled_root = node.inputs[0],
 		.generation = context.program.effects.epoch,
 		.replay_root_lineage = replay_root_lineage,
+		.replay_root_occurrence = replay_root_occurrence,
 		.stateful = stateful,
 		.state_name = node.name,
 		.state_type = stateful ? node.types[0] : mitos::TYPE_ID_INVALID,
@@ -4728,7 +4763,7 @@ fn TypedDeltaValue* typed_delta_resume_graph(
 	usz previous_occurrence = context.current_occurrence_order;
 	usz previous_source_order = context.parallel_source_order;
 	ulong previous_lineage = context.replay_lineage;
-	context.current_occurrence_order = 0;
+	context.current_occurrence_order = activation.replay_root_occurrence;
 	context.parallel_source_order = activation.effect_source_order;
 	context.replay_lineage = activation.replay_root_lineage;
 	context.substitution = &substitution;
@@ -4765,7 +4800,7 @@ fn TypedDeltaValue* typed_delta_resume_graph(
 		}
 		result = typed_delta_handle_request(
 			context, handler_node, branch_activation.environment, continued,
-			activation.replay_root_lineage, depth + 1
+			activation.replay_root_lineage, activation.replay_root_occurrence, depth + 1
 		);
 	}
 	else
@@ -4997,6 +5032,13 @@ fn void typed_delta_adopt_child(
  child.environments.free();
  typed_delta_uncharge(parent, child_environment_index_bytes);
  child.external_lanes.free();
+ while (child.iterations)
+ {
+  TypedDeltaIteration* checkpoint = child.iterations;
+  child.iterations = checkpoint.next;
+  checkpoint.next = parent.iterations;
+  parent.iterations = checkpoint;
+ }
  parent.value_count += child.value_count;
  parent.environment_count += child.environment_count;
  parent.storage_payload_bytes += child.storage_payload_bytes;
@@ -5189,8 +5231,11 @@ fn bool typed_delta_evaluate_parallel(
    values[output_index] = typed_delta_evaluate(
     context, node_id, environment, 1
    );
-   context.parallel_source_order = previous_order;
-   context.current_occurrence_order = previous_occurrence;
+   if (declared_roots)
+   {
+    context.parallel_source_order = previous_order;
+    context.current_occurrence_order = previous_occurrence;
+   }
    if (context.failed || typed_delta_is_effect(values[output_index]))
    {
     return false;
@@ -5229,6 +5274,7 @@ fn bool typed_delta_evaluate_parallel(
   child.shared_environment_count = &shared_environment_count;
   child.shared_steps = &shared_steps;
   child.substitution = context.substitution;
+  child.replaying = context.replaying;
   child.external_owner = context.external_owner;
   job.node = node_id;
   job.environment = environment;
@@ -5324,6 +5370,211 @@ fn bool typed_delta_evaluate_parallel(
  }
  alloc::free(context.allocator, jobs);
  return ok;
+}
+
+fn bool typed_delta_iteration_lineage_visible(
+	TypedDeltaContext* context, ulong lineage
+) @private
+{
+	if (lineage == context.replay_lineage) return true;
+	for (TypedDeltaSubstitution* substitution = context.substitution;
+		substitution; substitution = substitution.parent)
+	{
+		if (substitution.replay_lineage == lineage) return true;
+	}
+	return false;
+}
+
+fn bool typed_delta_iteration_available(
+	TypedDeltaContext* context, TypedDeltaIteration* checkpoint
+) @private
+{
+	if (checkpoint.complete)
+	{
+		return typed_delta_iteration_lineage_visible(context, checkpoint.cursor_lineage);
+	}
+	TypedDeltaValue* request = checkpoint.request;
+	if (!request) return false;
+	for (TypedDeltaSubstitution* substitution = context.substitution;
+		substitution; substitution = substitution.parent)
+	{
+		if (substitution.hole == request.effect_node
+			&& substitution.source_order == request.effect_source_order
+			&& substitution.occurrence_order == request.effect_occurrence_order
+			&& substitution.lineage == request.effect_replay_lineage) return true;
+	}
+	if (!request.effect_host_suspended
+		|| !typed_delta_iteration_lineage_visible(context, request.effect_replay_lineage)) return false;
+	TypedDeltaExternalResult* external = typed_delta_external_slot(
+		context, request.effect_source_order, request.effect_node,
+		request.effect_replay_lineage, request.effect_occurrence_order, false
+	);
+	return external && external.ready;
+}
+
+fn bool typed_delta_save_iteration(
+	TypedDeltaContext* context, TypedDeltaIteration checkpoint
+) @private
+{
+	if (!typed_delta_charge(context, (usz)TypedDeltaIteration::size)) return false;
+	checkpoint.next = context.iterations;
+	context.iterations = alloc::new(context.allocator, TypedDeltaIteration, checkpoint);
+	return true;
+}
+
+fn TypedDeltaValue* typed_delta_for_each(
+	TypedDeltaContext* context, mitos::DeltaNode* node,
+	TypedDeltaEnvironment environment, usz depth
+) @private
+{
+	if (node.inputs.len != 2 || context.current_occurrence_order == usz::max)
+	{
+		typed_delta_fail(context, "forEach requires an Array and a unary callback");
+		return null;
+	}
+	TypedDeltaIteration state = {
+		.node = (mitos::DeltaNodeId)node.stable_id,
+		.source_order = context.parallel_source_order,
+		.start_occurrence = context.current_occurrence_order,
+		.start_lineage = context.replay_lineage,
+	};
+	// Reserve an occurrence even for pure/empty loops so repeated invocations
+	// of one source node never share a replay checkpoint.
+	context.current_occurrence_order++;
+	for (TypedDeltaIteration* checkpoint = context.substitution || context.replaying ? context.iterations : null;
+		checkpoint; checkpoint = checkpoint.next)
+	{
+		if (!typed_delta_take_step(context, "iteration replay lookup exceeds its work bound")) return null;
+		if (checkpoint.node != state.node
+			|| checkpoint.source_order != state.source_order
+			|| checkpoint.start_occurrence != state.start_occurrence
+			|| checkpoint.start_lineage != state.start_lineage
+			|| !typed_delta_iteration_available(context, checkpoint)) continue;
+		state = *checkpoint;
+		context.current_occurrence_order = state.cursor_occurrence;
+		context.replay_lineage = state.cursor_lineage;
+		if (state.complete) return typed_delta_unit(context);
+		break;
+	}
+	for (; state.input < 2; state.input++)
+	{
+		state.cursor_occurrence = context.current_occurrence_order;
+		state.cursor_lineage = context.replay_lineage;
+		TypedDeltaValue* input = typed_delta_evaluate(
+			context, node.inputs[state.input], environment, depth + 1
+		);
+		if (context.failed) return null;
+		if (typed_delta_is_effect(input))
+		{
+			state.request = input;
+			return typed_delta_save_iteration(context, state) ? input : null;
+		}
+		if (!state.input) { state.items = input; }
+		else { state.action = input; }
+	}
+	if (!state.items || state.items.kind != TYPED_VALUE_ARRAY)
+	{
+		typed_delta_fail(context, "forEach requires Array; gather Spread explicitly");
+		return null;
+	}
+	if (!state.action || state.action.kind != TYPED_VALUE_CLOSURE
+		|| state.action.closure.parameters.len != 1
+		|| state.action.closure.parameter_types.len != 1)
+	{
+		typed_delta_fail(context, "forEach requires a unary callback");
+		return null;
+	}
+	mitos::TypeId element_type = mitos::TYPE_ID_INVALID;
+	typed_delta_lock_registry(context);
+	mitos::TypeDescriptor* array = mitos::type_descriptor(&context.program.types, state.items.type_id);
+	if (array && array.constructor == mitos::TYPE_ID_ARRAY && array.arguments.len == 1) element_type = array.arguments[0];
+	typed_delta_unlock_registry(context);
+	if (!element_type || !typed_delta_assert_type(
+		context, element_type, state.action.closure.parameter_types[0]
+	)) return null;
+	TypedDeltaBinding[] bindings = typed_delta_environment(
+		context, state.action.closure.environment, 1
+	);
+	if (context.failed) return null;
+	mitos::DeltaNodeId[2] application_inputs = {};
+	mitos::DeltaNode application = { .inputs = application_inputs[..] };
+	for (; state.index < state.items.elements.len; state.index++)
+	{
+		state.cursor_occurrence = context.current_occurrence_order;
+		state.cursor_lineage = context.replay_lineage;
+		TypedDeltaValue*[1] argument = { state.items.elements[state.index] };
+		TypedDeltaValue* result = typed_delta_apply_values(
+			context, state.action, &application, argument[..], depth + 1, bindings
+		);
+		if (context.failed) return null;
+		if (typed_delta_is_effect(result))
+		{
+			state.request = result;
+			return typed_delta_save_iteration(context, state) ? result : null;
+		}
+		if (context.activation && context.activation.aborted) return result;
+	}
+	state.complete = true;
+	state.request = null;
+	state.cursor_occurrence = context.current_occurrence_order;
+	state.cursor_lineage = context.replay_lineage;
+	if (!typed_delta_save_iteration(context, state)) return null;
+	return typed_delta_unit(context);
+}
+
+fn TypedDeltaValue* typed_delta_array_of(
+	TypedDeltaContext* context, mitos::DeltaNode* node,
+	TypedDeltaEnvironment environment, usz depth
+) @private
+{
+	if (!node.inputs.len || node.inputs.len - 1 > TYPED_DELTA_MAX_ALTERNATIVES)
+	{
+		typed_delta_fail(context, "arrayOf requires a Type and a bounded number of elements");
+		return null;
+	}
+	TypedDeltaValue* type = typed_delta_evaluate(context, node.inputs[0], environment, depth + 1);
+	if (context.failed || typed_delta_is_effect(type)) return type;
+	if (!type || type.kind != TYPED_VALUE_TYPE
+		|| type.represented_type == mitos::TYPE_ID_ANY
+		|| !type.represented_type)
+	{
+		typed_delta_fail(context, "arrayOf requires a concrete element Type");
+		return null;
+	}
+	typed_delta_lock_registry(context);
+	mitos::TypeDescriptor* element_descriptor = mitos::type_descriptor(
+		&context.program.types, type.represented_type
+	);
+	bool concrete = element_descriptor
+		&& element_descriptor.kind != mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_ABSTRACT
+		&& !element_descriptor.arity;
+	typed_delta_unlock_registry(context);
+	if (!concrete)
+	{
+		typed_delta_fail(context, "arrayOf requires a concrete element Type");
+		return null;
+	}
+	usz count = node.inputs.len - 1;
+	if (!typed_delta_charge(context, count * (usz)usz::size)) return null;
+	TypedDeltaValue*[] elements = alloc::new_array(context.allocator, TypedDeltaValue*, (sz)count);
+	foreach (index, input : node.inputs[1..])
+	{
+		TypedDeltaValue* element = typed_delta_evaluate(context, input, environment, depth + 1);
+		if (context.failed || typed_delta_is_effect(element))
+		{
+			alloc::free(context.allocator, elements);
+			return context.failed ? null : element;
+		}
+		if (!element || element.type_id != type.represented_type
+			|| element.kind == TYPED_VALUE_SPREAD)
+		{
+			alloc::free(context.allocator, elements);
+			typed_delta_fail(context, "arrayOf elements must match the concrete element Type; gather Spread explicitly");
+			return null;
+		}
+		elements[index] = element;
+	}
+	return typed_delta_array_owned(context, elements, type.represented_type);
 }
 
 fn TypedDeltaValue* typed_delta_evaluate(
@@ -5548,6 +5799,42 @@ fn TypedDeltaValue* typed_delta_evaluate(
 			);
 		case DELTA_SPREAD:
 			return typed_delta_spread(context, node, environment, depth);
+		case DELTA_ARRAY_OF:
+			return typed_delta_array_of(context, node, environment, depth);
+		case DELTA_FOR_EACH:
+			return typed_delta_for_each(context, node, environment, depth);
+		case DELTA_ARRAY_LENGTH:
+		case DELTA_ARRAY_AT:
+			if (node.inputs.len != (node.kind == DELTA_ARRAY_LENGTH ? 1 : 2))
+			{
+				typed_delta_fail(context, "Array operation arity mismatch");
+				return null;
+			}
+			TypedDeltaValue* array = typed_delta_evaluate(
+				context, node.inputs[0], environment, depth + 1
+			);
+			if (context.failed || typed_delta_is_effect(array)) return array;
+			if (!array || array.kind != TYPED_VALUE_ARRAY)
+			{
+				typed_delta_fail(context, "Array operation requires Array; gather Spread explicitly");
+				return null;
+			}
+			if (node.kind == DELTA_ARRAY_LENGTH) return typed_delta_i64(context, (long)array.elements.len);
+			TypedDeltaValue* index = typed_delta_evaluate(
+				context, node.inputs[1], environment, depth + 1
+			);
+			if (context.failed || typed_delta_is_effect(index)) return index;
+			if (!index || index.kind != TYPED_VALUE_I64)
+			{
+				typed_delta_fail(context, "at requires an I64 index");
+				return null;
+			}
+			if (index.integer < 0 || (ulong)index.integer >= (ulong)array.elements.len)
+			{
+				typed_delta_fail(context, "Array index out of bounds");
+				return null;
+			}
+			return array.elements[(usz)index.integer];
 		case DELTA_GATHER:
 			if (node.inputs.len != 1)
 			{
@@ -6204,6 +6491,12 @@ fn bool typed_delta_reify_value(
 }
 fn void typed_delta_context_free(TypedDeltaContext* context) @private
 {
+	while (context.iterations)
+	{
+		TypedDeltaIteration* checkpoint = context.iterations;
+		context.iterations = checkpoint.next;
+		alloc::free(context.allocator, checkpoint);
+	}
 	foreach (environment : context.environments) alloc::free(context.allocator, environment);
 	context.environments.free();
 	foreach (value : context.values)
@@ -6771,9 +7064,11 @@ fn TypedDeltaExecutionResult resume_typed_delta_suspension(
   pool_error.deinit();
  }
  context.pool = pool.threads.len ? &pool : null;
+ context.replaying = true;
  TypedDeltaValue* value = context.failed ? null : typed_delta_evaluate(
   context, context.program.entry, { }, 0
  );
+ context.replaying = false;
  typed_delta_pool_stop(&pool, allocator);
  context.pool = null;
  typed_delta_drive(context, value, &result, escaped);

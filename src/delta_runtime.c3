@@ -237,9 +237,9 @@ fn bool typed_delta_dense_operation(
  }
  if (!owner || !mitos::symbol_key_is_canonical(&owner.key)
   || owner.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
-  || owner.key.name != owner.name
+  || !mitos::source_linkage_matches(owner.name, &owner.key)
   || owner.key.arity != (uint)owner.parameters.len
-  || !mitos::module_key_equal(&owner.key.owner, &program.module_key)
+  || !mitos::source_module_is_known(&owner.key.owner, &program.module_key, program.source_modules)
   || !mitos::module_key_equal(&descriptor.key.owner, &owner.key.owner)) return false;
  bool listed = false;
  foreach (id : owner.operations) if (id == descriptor.id) { listed = true; break; }

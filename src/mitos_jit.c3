@@ -17,7 +17,8 @@ const mitos::DeltaFeatureBits MIR_SUPPORTED_DELTA_FEATURES =
 		& ~mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES
 		& ~mitos::DELTA_FEATURE_SUSPENSION
 		& ~mitos::DELTA_FEATURE_HANDLER_STATE
-		& ~mitos::DELTA_FEATURE_AFFINE_CELLS;
+		& ~mitos::DELTA_FEATURE_AFFINE_CELLS
+		& ~mitos::DELTA_FEATURE_ITERATION_HANDLERS;
 
 fn bool mir_supports_required_features(mitos::DeltaProgram* program)
 {
@@ -43,6 +44,12 @@ struct MirSubstitution
 	MirSubstitution* parent;
 	mitos::DeltaNodeId hole;
 	LoweredValue value;
+}
+
+struct MirHandlerBoundary
+{
+	MirHandlerBoundary* parent;
+	mitos::DeltaHandlerDescriptor* handler;
 }
 
 struct MirHandlerActivation
@@ -112,6 +119,7 @@ struct MirMethodInstance
 	mitos::TypeId result_type;
 	usz source_order;
 	bool parallel_source;
+	usz checked_parameter_count;
 }
 
 struct MirMethodActivation
@@ -129,6 +137,8 @@ struct DeltaMirLowerer
 	mitos::DeltaProgram* source;
 
 	usz current_source_order;
+	uint current_span;
+	mitos::MitosSpan diagnostic_span;
 	bool current_parallel_source;
 	List{mitos_mir::MirFunction} functions;
 	mitos_mir::MirConstructor[] constructors;
@@ -142,6 +152,7 @@ struct DeltaMirLowerer
 	String diagnostic;
 	MirSubstitution* substitution;
 	MirHandlerActivation* activation;
+	MirHandlerBoundary* lexical_handlers;
 	MirMethodActivation* method_activation;
 	List{LoweredValue[]} effect_argument_sets;
 	List{LoweredValue[]} provenance_field_sets;
@@ -159,6 +170,8 @@ struct DeltaMirLowerer
 	char[] effectful_lambda_scan;
 	uint[] instance_slots;
 	usz instance_slot_count;
+	bool needs_array_type_metadata;
+	bool array_operations_emitted;
 }
 
 struct OwnedMirProgram
@@ -186,6 +199,7 @@ struct MitosMirLowerResult
 	Allocator allocator;
 	OwnedMirProgram program;
 	String diagnostic;
+	mitos::MitosSpan diagnostic_span;
 }
 
 struct MitosJitResult
@@ -277,6 +291,10 @@ fn void DeltaMirLowerer.fail(&self, String message)
 {
 	if (self.failed) return;
 	self.failed = true;
+	if (self.current_span && self.current_span <= self.source.spans.len)
+	{
+		self.diagnostic_span = self.source.spans[self.current_span - 1];
+	}
 	self.diagnostic = message.copy(self.allocator);
 }
 
@@ -307,6 +325,10 @@ fn void emit(DeltaMirLowerer* lowerer, mitos_mir::MirInstruction instruction)
 	{
 		lowerer.fail("MIR JIT instruction limit exceeded");
 		return;
+	}
+	if (!instruction.source_span)
+	{
+		instruction.source_span = lowerer.current_span;
 	}
 	lowerer.instructions.push(instruction);
 }
@@ -932,7 +954,7 @@ fn LoweredValue assert_runtime_type(
 		.destination = checked,
 		.a = value.register,
 		.b = (uint)expected,
-		.operand_start = source_span,
+		.source_span = source_span,
 	});
 	value.register = checked;
 	if (!mitos::type_is_subtype(&lowerer.source.types, value.type_id, expected))
@@ -1362,10 +1384,21 @@ fn bool materialization_scope_dominates(
 fn LoweredValue materialize_runtime_value(
 	DeltaMirLowerer* lowerer,
 	LoweredValue value,
-	uint depth
+	uint depth,
+	mitos::TypeId unary_argument_type = mitos::TYPE_ID_INVALID
 )
 {
 	if (lowerer.failed || value.pending_effect || !value.provenance_only) return value;
+	mitos::DeltaNodeId provenance_node = value.closure_node
+		? value.closure_node : value.constructor_node
+		? value.constructor_node : value.alternatives_node;
+	mitos::DeltaNode* provenance = mitos::delta_node(lowerer.source, provenance_node);
+	uint enclosing_span = lowerer.current_span;
+	if (provenance && provenance.span)
+	{
+		lowerer.current_span = provenance.span;
+	}
+	defer lowerer.current_span = enclosing_span;
 	if (depth >= JIT_MAX_DEPTH || !value.lazy)
 	{
 		lowerer.fail("MIR lazy value has invalid or recursive provenance");
@@ -1402,7 +1435,8 @@ fn LoweredValue materialize_runtime_value(
 		uint[] captures;
 		mitos::TypeId[] capture_types;
 		uint target = reserve_closure_instance(
-			lowerer, lambda, value.closure_environment, &captures, &capture_types
+			lowerer, lambda, value.closure_environment, &captures, &capture_types,
+			unary_argument_type
 		);
 		if (lowerer.failed)
 		{
@@ -1755,6 +1789,7 @@ fn uint reserve_graph_closure_instance(
 		.result_type = result_type,
 		.source_order = lowerer.current_source_order,
 		.parallel_source = lowerer.current_parallel_source,
+		.checked_parameter_count = parameter_names.len,
 	});
 	*captured_registers = captures.to_array(lowerer.allocator);
 	*captured_types = capture_types.to_array(lowerer.allocator);
@@ -1766,14 +1801,22 @@ fn uint reserve_closure_instance(
 	mitos::DeltaNode* lambda,
 	MirScope* scope,
 	uint[]* captured_registers,
-	mitos::TypeId[]* captured_types
+	mitos::TypeId[]* captured_types,
+	mitos::TypeId unary_argument_type = mitos::TYPE_ID_INVALID
 )
 {
+	mitos::TypeId[1] specialized = { unary_argument_type };
+	mitos::TypeId[] parameters = lambda.types;
+	if (lambda.types.len == 1 && lambda.types[0] == mitos::TYPE_ID_ANY
+		&& unary_argument_type && unary_argument_type != mitos::TYPE_ID_ANY)
+	{
+		parameters = specialized[..];
+	}
 	return reserve_graph_closure_instance(
 		lowerer,
 		lambda.inputs[0],
 		lambda.names,
-		lambda.types,
+		parameters,
 		lambda.result_type ? lambda.result_type : mitos::TYPE_ID_ANY,
 		scope,
 		captured_registers,
@@ -3037,6 +3080,9 @@ fn LoweredValue lower_node(
 		lowerer.fail("MIR JIT reached an invalid Delta node identity");
 		return { };
 	}
+	uint enclosing_span = lowerer.current_span;
+	lowerer.current_span = node.span ? node.span : enclosing_span;
+	defer lowerer.current_span = enclosing_span;
 	switch (node.kind)
 	{
 		case DELTA_LOCAL:
@@ -3197,6 +3243,140 @@ fn LoweredValue lower_node(
 				.immediate = (long)gathered_element,
 			});
 			return { .register = gathered, .type_id = array_type };
+		case DELTA_ARRAY_OF:
+			if (!node.inputs.len || node.inputs.len - 1 > JIT_MAX_SPREAD_BRANCHES
+				|| !mitos::type_id_is_valid(&lowerer.source.types, node.runtime_type)
+				|| !mitos::type_id_is_valid(&lowerer.source.types, node.result_type))
+			{
+				lowerer.fail("MIR arrayOf node has invalid arity or TypeIds");
+				return { };
+			}
+			mitos::TypeDescriptor* array_descriptor = mitos::type_descriptor(
+				&lowerer.source.types, node.runtime_type
+			);
+			if (!array_descriptor || array_descriptor.constructor != mitos::TYPE_ID_ARRAY
+				|| array_descriptor.arguments.len != 1
+				|| array_descriptor.arguments[0] != node.result_type)
+			{
+				lowerer.fail("MIR arrayOf node has inconsistent Array metadata");
+				return { };
+			}
+			LoweredValue element_type_value = lower_node(
+				lowerer, node.inputs[0], scope, depth + 1
+			);
+			if (lowerer.failed || element_type_value.pending_effect) return element_type_value;
+			element_type_value = materialize_runtime_value(
+				lowerer, element_type_value, depth + 1
+			);
+			if (lowerer.failed) return { };
+			uint[] array_elements = alloc::new_array(
+				lowerer.allocator, uint, (sz)node.inputs.len - 1
+			);
+			defer alloc::free(lowerer.allocator, array_elements);
+			for (usz index = 1; index < node.inputs.len; index++)
+			{
+				LoweredValue element = lower_node(lowerer, node.inputs[index], scope, depth + 1);
+				if (lowerer.failed || element.pending_effect) return element;
+				element = materialize_runtime_value(lowerer, element, depth + 1);
+				if (lowerer.failed) return { };
+				array_elements[index - 1] = element.register;
+			}
+			if (node.result_type == mitos::TYPE_ID_ANY) lowerer.needs_array_type_metadata = true;
+			uint array_value = new_register(lowerer);
+			lowerer.array_operations_emitted = true;
+			emit(lowerer, {
+				.opcode = ARRAY_OF,
+				.destination = array_value,
+				.a = element_type_value.register,
+				.b = (uint)node.runtime_type,
+				.operand_start = append_operands(lowerer, array_elements),
+				.operand_count = (uint)array_elements.len,
+			});
+			return { .register = array_value, .type_id = node.runtime_type };
+		case DELTA_ARRAY_LENGTH:
+		case DELTA_ARRAY_AT:
+		case DELTA_FOR_EACH:
+			if (node.inputs.len != (node.kind == mitos::DeltaNodeKind.DELTA_ARRAY_LENGTH ? 1 : 2)
+				|| !mitos::type_id_is_valid(&lowerer.source.types, node.result_type)
+				|| (node.kind == mitos::DeltaNodeKind.DELTA_ARRAY_LENGTH
+					&& node.result_type != mitos::TYPE_ID_I64)
+				|| (node.kind == mitos::DeltaNodeKind.DELTA_FOR_EACH
+					&& node.result_type != mitos::TYPE_ID_UNIT))
+			{
+				lowerer.fail("MIR Array operation has invalid arity or result metadata");
+				return { };
+			}
+			LoweredValue collection = lower_node(lowerer, node.inputs[0], scope, depth + 1);
+			if (lowerer.failed || collection.pending_effect) return collection;
+			collection = materialize_runtime_value(lowerer, collection, depth + 1);
+			if (lowerer.failed) return { };
+			LoweredValue array_argument;
+			if (node.inputs.len == 2)
+			{
+				array_argument = lower_node(lowerer, node.inputs[1], scope, depth + 1);
+				if (lowerer.failed || array_argument.pending_effect) return array_argument;
+				if (node.kind == mitos::DeltaNodeKind.DELTA_FOR_EACH)
+				{
+					for (MirHandlerBoundary* boundary = lowerer.lexical_handlers;
+						boundary; boundary = boundary.parent)
+					{
+						bool captured_handler = node.effect_row.has_tail;
+						foreach (&clause : boundary.handler.clauses)
+						{
+							foreach (required : node.effect_row.required)
+							{
+								if (required == clause.effect) captured_handler = true;
+							}
+						}
+						if (captured_handler)
+						{
+							lowerer.fail("MIR forEach cannot capture a lexical effect handler across native calls");
+							return { };
+						}
+					}
+				}
+				mitos::TypeId iteration_element = mitos::TYPE_ID_INVALID;
+				if (node.kind == mitos::DeltaNodeKind.DELTA_FOR_EACH
+					&& array_argument.closure_node)
+				{
+					mitos::TypeDescriptor* collection_type = mitos::type_descriptor(
+						&lowerer.source.types, collection.type_id
+					);
+					mitos::DeltaNode* callback_node = mitos::delta_node(
+						lowerer.source, array_argument.closure_node
+					);
+					if (collection_type && collection_type.constructor == mitos::TYPE_ID_ARRAY
+						&& collection_type.arguments.len == 1 && callback_node
+						&& callback_node.types.len == 1
+						&& callback_node.types[0] == mitos::TYPE_ID_ANY)
+					{
+						iteration_element = collection_type.arguments[0];
+						if (iteration_element != mitos::TYPE_ID_ANY)
+						{
+							// Each application specialization owns its cache; a shared
+							// lexical callback may be iterated over different Array types.
+							array_argument.lazy = new_lazy_materialization(lowerer);
+							array_argument.provenance_only = true;
+						}
+					}
+				}
+				array_argument = materialize_runtime_value(
+					lowerer, array_argument, depth + 1, iteration_element
+				);
+				if (lowerer.failed) return { };
+			}
+			uint array_result = new_register(lowerer);
+			lowerer.array_operations_emitted = true;
+			emit(lowerer, {
+				.opcode = node.kind == mitos::DeltaNodeKind.DELTA_ARRAY_LENGTH
+					? ARRAY_LENGTH : node.kind == mitos::DeltaNodeKind.DELTA_ARRAY_AT
+					? ARRAY_AT : FOR_EACH,
+				.destination = array_result,
+				.a = collection.register,
+				.b = array_argument.register,
+				.immediate = node.kind == mitos::DeltaNodeKind.DELTA_FOR_EACH ? 2 : 0,
+			});
+			return { .register = array_result, .type_id = node.result_type };
 		case DELTA_PRIMITIVE:
 			if (node.descriptor >= lowerer.source.primitives.len || node.inputs.len != 2)
 			{
@@ -3634,7 +3814,13 @@ fn LoweredValue lower_node(
 				lowerer.fail("MIR handler node has invalid Delta metadata");
 				return { };
 			}
+			MirHandlerBoundary handler_boundary = {
+				.parent = lowerer.lexical_handlers,
+				.handler = &lowerer.source.effects.handlers[node.descriptor],
+			};
+			lowerer.lexical_handlers = &handler_boundary;
 			LoweredValue handled = lower_node(lowerer, node.inputs[0], scope, depth + 1);
+			lowerer.lexical_handlers = handler_boundary.parent;
 			if (lowerer.failed) return { };
 			if (handled.pending_effect)
 			{
@@ -4159,6 +4345,21 @@ fn LoweredValue lower_node(
 }
 fn bool initialize_type_metadata(DeltaMirLowerer* lowerer)
 {
+	if (lowerer.needs_array_type_metadata)
+	{
+		usz candidate_count = (usz)lowerer.source.types.descriptors.len();
+		for (usz index = 0; index < candidate_count; index++)
+		{
+			mitos::TypeId candidate = (mitos::TypeId)(index + 1);
+			mitos::TypeDescriptor* descriptor = mitos::type_descriptor(
+				&lowerer.source.types, candidate
+			);
+			if (!descriptor || descriptor.kind == mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_ABSTRACT
+				|| descriptor.arity || spread_element_type(lowerer, candidate, null)) continue;
+			(void)intern_array_type(lowerer, candidate);
+			if (lowerer.failed) return false;
+		}
+	}
 	usz type_count = (usz)lowerer.source.types.descriptors.len();
 	lowerer.types = alloc::new_array(lowerer.allocator, mitos_mir::MirType, (sz)type_count);
 	lowerer.layouts = alloc::new_array(
@@ -4193,7 +4394,11 @@ fn bool initialize_type_metadata(DeltaMirLowerer* lowerer)
 			.name = canonical_name.ptr,
 			.name_length = canonical_name.len,
 			.constructor = (uint)descriptor.constructor,
-			.argument = descriptor.arguments.len ? (uint)descriptor.arguments[0] : 0,
+			.argument = descriptor.arguments.len ? (uint)descriptor.arguments[0]
+				: !lowerer.array_operations_emitted ? 0
+				: descriptor.kind == mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+				? descriptor.function_parameters.len == 1 ? (uint)descriptor.function_parameters[0] : 0
+				: (uint)descriptor.arity,
 		};
 		lowerer.layouts[index] = {
 			.type_id = (uint)descriptor.id,
@@ -4262,8 +4467,9 @@ fn bool initialize_metadata(DeltaMirLowerer* lowerer)
 			.operation = (uint)operation.id,
 			.arity = (uint)operation.parameter_types.len,
 			.result_type = (uint)mitos::TYPE_ID_ANY,
-			.abi_major = lowerer.source.helper_abi.major,
-			.abi_minor = lowerer.source.helper_abi.minor,
+			// Delta helper capabilities do not change the external host call ABI.
+			.abi_major = 2,
+			.abi_minor = 0,
 			.flags = (operation.ordered ? 1u : 0u)
 				| (operation.host_kind
 					== mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL ? 2u : 0u)
@@ -4290,6 +4496,13 @@ fn LoweredValue materialize_external_effect(
 	{
 		return request;
 	}
+	mitos::DeltaNode* effect_node = mitos::delta_node(lowerer.source, request.effect_node);
+	uint enclosing_span = lowerer.current_span;
+	if (effect_node && effect_node.span)
+	{
+		lowerer.current_span = effect_node.span;
+	}
+	defer lowerer.current_span = enclosing_span;
 	mitos::DeltaOperationDescriptor* operation =
 		&lowerer.source.effects.operations[request.effect_operation];
 	if (operation.host_kind != mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL)
@@ -4312,7 +4525,6 @@ fn LoweredValue materialize_external_effect(
 			lowerer, argument.type_id, null
 		);
 	}
-	mitos::DeltaNode* effect_node = mitos::delta_node(lowerer.source, request.effect_node);
 	mitos::TypeId result_type = effect_node && effect_node.result_type
 		? effect_node.result_type : mitos::TYPE_ID_ANY;
 	mitos::TypeId lowered_result_type = lifted
@@ -4442,11 +4654,14 @@ fn bool lower_functions(DeltaMirLowerer* lowerer, uint* main_function)
 	lowerer.next_label = 0;
 	lowerer.substitution = null;
 	lowerer.activation = null;
+	lowerer.lexical_handlers = null;
 	lowerer.method_activation = null;
 	lowerer.current_source_order = entry_source_order(lowerer.source);
 	lowerer.current_parallel_source = false;
 	reset_materialization_scope(lowerer);
 	uint instruction_start = (uint)lowerer.instructions.size;
+	mitos::DeltaNode* entry_node = mitos::delta_node(lowerer.source, lowerer.source.entry);
+	lowerer.current_span = entry_node ? entry_node.span : 0;
 	LoweredValue entry = lower_node(lowerer, lowerer.source.entry, null, 0);
 	if (lowerer.failed) return false;
 	if (entry.pending_effect) entry = materialize_external_effect(lowerer, entry);
@@ -4464,6 +4679,7 @@ fn bool lower_functions(DeltaMirLowerer* lowerer, uint* main_function)
 		MirMethodInstance* instance = &lowerer.instances[(sz)instance_index];
 		uint function_index = instance.function_index;
 		usz source_order = instance.source_order;
+		usz checked_parameter_count = instance.checked_parameter_count;
 		bool parallel_source = instance.parallel_source;
 		String[] parameters = instance.parameters;
 		mitos::TypeId[] concrete_types = instance.concrete_types;
@@ -4473,6 +4689,8 @@ fn bool lower_functions(DeltaMirLowerer* lowerer, uint* main_function)
 		usz generic_index = instance.generic_index;
 		usz method_index = instance.method_index;
 		mitos::DeltaNodeId body = instance.root;
+		mitos::DeltaNode* body_node = mitos::delta_node(lowerer.source, body);
+		lowerer.current_span = body_node ? body_node.span : 0;
 		if (parameters.len > (usz)JIT_MAX_REGISTERS
 			|| parameters.len != concrete_types.len
 			|| type_variables.len != type_bindings.len)
@@ -4482,6 +4700,7 @@ fn bool lower_functions(DeltaMirLowerer* lowerer, uint* main_function)
 		}
 		lowerer.substitution = null;
 		lowerer.activation = null;
+		lowerer.lexical_handlers = null;
 		MirMethodActivation method_activation = {
 			.generic_index = generic_index,
 			.method_index = method_index,
@@ -4501,6 +4720,15 @@ fn bool lower_functions(DeltaMirLowerer* lowerer, uint* main_function)
 		{
 			(void)parameter;
 			registers[index] = (uint)index;
+			if ((usz)index < checked_parameter_count && concrete_types[index] != mitos::TYPE_ID_ANY)
+			{
+				emit(lowerer, {
+					.opcode = TYPE_ASSERT,
+					.destination = (uint)index,
+					.a = (uint)index,
+					.b = (uint)concrete_types[index],
+				});
+			}
 		}
 		MirScope parameter_scope = {
 			.names = parameters,
@@ -4599,6 +4827,13 @@ fn MitosMirLowerResult lower_delta_program_to_mir(
 			.diagnostic = "MIR backend does not support dynamic effectful closures; use generic Delta execution".copy(allocator),
 		};
 	}
+	if (program.feature_manifest.required & mitos::DELTA_FEATURE_ITERATION_HANDLERS)
+	{
+		return {
+			.allocator = allocator,
+			.diagnostic = "MIR backend does not support iteration callbacks capturing lexical handlers; use generic Delta execution".copy(allocator),
+		};
+	}
 	if (!mir_supports_required_features(program)
 		|| !mitos::delta_program_is_compatible(
 			program,
@@ -4677,7 +4912,11 @@ fn MitosMirLowerResult lower_delta_program_to_mir(
 		alloc::free(allocator, lowerer.types);
 		alloc::free(allocator, lowerer.layouts);
 		alloc::free(allocator, lowerer.effect_operations);
-		return { .allocator = allocator, .diagnostic = message };
+		return {
+			.allocator = allocator,
+			.diagnostic = message,
+			.diagnostic_span = lowerer.diagnostic_span,
+		};
 	}
 	mitos_mir::MirSpan[] spans = alloc::new_array(
 		allocator, mitos_mir::MirSpan, (sz)program.spans.len
@@ -4691,6 +4930,7 @@ fn MitosMirLowerResult lower_delta_program_to_mir(
 			.end_offset = (ulong)span.end.offset,
 			.end_row = (ulong)span.end.row,
 			.end_column = (ulong)span.end.column,
+			.source_id = span.source_id,
 		};
 	}
 	OwnedMirProgram owned = {
@@ -4745,7 +4985,7 @@ fn mitos_mir::MirHostDisposition mir_console_host(
 		return mitos_mir::MirHostDisposition.HOST_FAIL;
 	}
 	String text = (String)call.arguments[0].string[
-		0..call.arguments[0].string_length
+		0:call.arguments[0].string_length
 	];
 	io::printn(text);
 	call.result = {
@@ -4797,11 +5037,13 @@ fn bool standard_mir_helpers_enroll(
 		bool console = false;
 		foreach (&effect : source.effects.effects)
 		{
-			if (effect.id == operation.effect && effect.name == "Console"
+			if (effect.id == operation.effect && effect.key.name == "Console"
 				&& !effect.parameters.len
 				&& mitos::symbol_key_is_canonical(&effect.key)
 				&& effect.key.kind == mitos::SymbolKind.SYMBOL_EFFECT
 				&& effect.key.name == "Console" && !effect.key.arity
+				&& mitos::source_linkage_matches(effect.name, &effect.key)
+				&& mitos::source_module_is_known(&effect.key.owner, &source.module_key, source.source_modules)
 				&& mitos::module_key_equal(
 					&effect.key.owner, &operation.key.owner
 				))
@@ -4843,9 +5085,15 @@ fn MitosJitResult jit_delta_program(
 		program, allocator
 	);
 	defer lowered.free();
-	if (!lowered.ok()) return {
-		.status = ERROR, .diagnostic = lowered.diagnostic.copy(allocator), .allocator = allocator,
-	};
+	if (!lowered.ok())
+	{
+		return {
+			.status = ERROR,
+			.diagnostic = lowered.diagnostic.copy(allocator),
+			.diagnostic_span = lowered.diagnostic_span,
+			.allocator = allocator,
+		};
+	}
 	mitos_mir::MirRuntime local_mir_runtime;
 	bool owns_mir_runtime = mir_runtime == null;
 	if (owns_mir_runtime)
