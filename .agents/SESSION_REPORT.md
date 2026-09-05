@@ -1399,3 +1399,15 @@ Signature: openai-codex/gpt-6-astra
 - Commands: `jj new -m "Specify general parallel foreign-call execution contracts"` preserved the prior advisor milestone; `date -Iseconds`; final `jj describe` immediately after this report.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-05T11:33:46+03:00 — Feature completeness versus scope freeze
+
+- Objective attempted: assess the user's proposed language-completeness label, interpreting “module std” as “modulo the standard library.”
+- Evidence: the canonical runtime roadmap still marks all runtime milestones unaccepted. `tasks/prd-mitos-typed-delta.md:28` explicitly defers module/import syntax and FFI syntax for its core-lock phase; internal ModuleKey/SymbolKey identities and host-handler ABI records do not establish a completed source-facing module/native-binding surface.
+- Technical recommendation: freeze the intended core feature scope, but do not yet label the whole language feature-complete, even excluding std. Distinguish core scope, library-facing language mechanisms, runtime implementation, and library contents. A usable module/import/public boundary and foreign binding/data/ownership contracts are not merely std implementation details.
+- Proposed acceptance gate before the stronger label: settle the minimal library-facing surface and demonstrate a small separately imported library with a real non-Vulkan native binding using existing language mechanisms; retain the existing runtime/backend milestone gates. Do not add speculative syntax, a general type checker, or broad library APIs under this gate.
+- Changes/coverage: recommendation recorded only; 100% of this assessment, 0% implementation. No canonical milestone or feature-complete status was accepted, and no module/FFI implementation was authorized by this question.
+- Actions/results: searched current syntax/roadmap and PRD/README for module/import/std scope; found the explicit source-surface deferral. No runtime experiment or test was warranted. Created a separate jj change and timestamped this entry; no throwaway artifacts.
+- Checkpoint/next action: retain DR-00 as next runtime work, including review of these library-facing scope decisions before adopting a feature-complete label. This is a recommendation, not a claim that the deferred mechanisms already exist. No tooling blocker.
+
+Signature: openai-codex/gpt-6-astra
