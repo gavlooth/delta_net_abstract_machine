@@ -3921,9 +3921,10 @@ fn MitosAotResult execute_mitos_aot(String path, Allocator allocator = mem)
 			? "AOT execution suspended without an embedding scheduler"
 			: "AOT executable Delta-net reduction failed";
 		result = aot_error_at(allocator, message, execution.runtime.diagnostic.span);
-		if (status == DELTA_REDUCTION_BLOCKED && execution.runtime.effects)
+  DeltaNetExternalRequest request;
+  if (status == DELTA_REDUCTION_BLOCKED && delta_net_request_peek(&execution.runtime, &request))
 		{
-			uint span = execution.runtime.effects.request.span;
+   uint span = request.span;
 			if (span && span <= program.spans.len) result.diagnostic_span = program.spans[span - 1];
 		}
 	}

@@ -21,11 +21,11 @@ fn void assert_result_execution(String source, bool succeeds, String expected = 
 {
 	if (succeeds)
 	{
-		assert_net_and_native_result(source, expected);
+		runtime_contract_test::assert_net_and_native_result(source, expected);
 	}
 	else
 	{
-		assert_net_and_native_failure(source);
+		runtime_contract_test::assert_net_and_native_failure(source);
 	}
 }
 

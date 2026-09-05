@@ -90,7 +90,6 @@ fn NetRef delta_net_new_agent(DeltaNetRuntime* runtime, AgentType type, usz arit
  NetRef result = net.nodes.push({ .type = type, .agent = { .practical = {
   .auxiliaries = auxiliaries, .type_id = type_id, .payload = payload,
   .descriptor = descriptor, .storage = mitos_storage::INVALID_STORAGE_HANDLE,
-  .continuation = INVALID_NET_REF,
  } } });
  PracticalAgent* p = &net.nodes.get_ref(result).agent.practical;
  Polarity polarity = type == NET_DEMAND_AGENT ? CHILD : PARENT;
@@ -1721,7 +1720,11 @@ fn bool delta_net_has_live_cell(DeltaNetRuntime* runtime, NetRef value, usz* rem
   case ARRAY_AGENT:
   case NET_ITERATION_CURSOR_AGENT:
   case NET_BRANCH_AGENT: children = node.agent.practical.auxiliaries;
-  case NET_FUNCTION_AGENT: children = node.agent.practical.auxiliaries[1..];
+  case NET_FUNCTION_AGENT:
+   // Control closures retain lexical wires in their executable Fan body;
+   // only source lambdas expose every capture as a leading argument.
+   if (delta_net_effect_captures_affine(runtime, node.agent.practical.auxiliaries[0])) { return true; }
+   children = node.agent.practical.auxiliaries[1..];
   default: return false;
   }
  }

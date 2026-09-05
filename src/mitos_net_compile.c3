@@ -21,6 +21,8 @@ struct DeltaNetBinding @private
  NetRef producer;
  ulong level;
  bool type_variable;
+ mitos::DeltaNodeId source;
+ DeltaNetBinding* source_scope;
  List{DeltaNetOccurrence} uses;
 }
 struct DeltaNetCompileContext @private
@@ -34,6 +36,7 @@ struct DeltaNetCompileContext @private
  List{DeltaNetOperation} operations;
  List{mitos::SurfaceExpr*} lambdas;
  mitos::MitosDiagnostic diagnostic;
+ char[] independent_generics;
  bool failed;
  usz nodes;
  usz bytes;
@@ -57,6 +60,19 @@ struct DeltaNetOperand @private
 {
  mitos::DeltaNodeId expression;
  DeltaNetBinding* value;
+ bool direct;
+}
+struct DeltaNetOperandContinuation @private
+{
+ DeltaNetFunctionBuild function;
+ usz operand;
+ DeltaNetBinding* handler;
+ NetRef destination;
+}
+struct DeltaNetCaptureScope @private
+{
+ DeltaNetCaptureScope* parent;
+ String[] names;
 }
 
 fn void DeltaNetCompileContext.fail(&self, String message, uint span = 0)
@@ -297,11 +313,134 @@ fn void DeltaNetCompileContext.return_value(&self, DeltaNetBinding* value,
  self.use(h, self.aux(operation, 2), level);
 }
 
-// Automatic joins are deliberately based on a positive purity/copy proof, not
-// the absence of an effect annotation on an unknown call. Concrete scalar
-// locals are already evaluated lexical wires; opaque calls and affine/unknown
-// captures retain the ordered continuation lowering.
-fn bool DeltaNetCompileContext.independent_operand(&self, mitos::DeltaNodeId id, usz depth = 0)
+fn NetRef DeltaNetCompileContext.literal(&self, mitos::DeltaNode* node)
+{
+ AgentType kind = node.kind == mitos::DeltaNodeKind.DELTA_STRING ? STRING_AGENT
+  : node.kind == mitos::DeltaNodeKind.DELTA_TYPE_VALUE ? TYPE_VALUE_AGENT : I64_AGENT;
+ NetRef literal = self.agent(kind, 0, node.span,
+  (uint)(node.runtime_type ? node.runtime_type : node.static_type),
+  node.kind == mitos::DeltaNodeKind.DELTA_TYPE_VALUE ? (long)node.descriptor : node.integer);
+ if (kind == STRING_AGENT && self.charge(node.string_value.len + 1, 1))
+ {
+  PracticalAgent* string = &self.net.nodes.get_ref(literal).agent.practical;
+  // Net payloads always use mem, independently of metadata's allocator.
+  string.text = node.string_value.copy(mem);
+  string.owns_text = true;
+  net_account_node_payload_allocate(self.net, self.net.nodes.get_ref(literal),
+   node.string_value.len);
+ }
+ return literal;
+}
+
+// Layouts prove immutable value sharing, but callable layouts deliberately stay
+// affine: their lexical producer and actual captures need a separate proof.
+fn bool DeltaNetCompileContext.independent_type(&self, mitos::TypeId id, usz depth = 0)
+{
+ if (depth >= DELTA_NET_COMPILE_MAX_DEPTH
+  || ++self.source_work > mitos::DELTA_MAX_EVALUATION_STEPS) return false;
+ mitos::TypeDescriptor* type = mitos::type_descriptor(&self.program.types, id);
+ if (!type || type.kind == mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_ABSTRACT
+  || (type.layout.copy_policy != mitos::CopyPolicy.COPY_TRIVIAL
+   && type.layout.copy_policy != mitos::CopyPolicy.COPY_SHARED_IMMUTABLE)) return false;
+ if (type.layout.kind == mitos::LayoutKind.LAYOUT_SEQUENCE && id != mitos::TYPE_ID_STRING)
+ {
+  // Array/Spread's container policy alone says nothing about its elements.
+  if (type.arguments.len != 1 || !self.independent_type(type.arguments[0], depth + 1))
+  { return false; }
+ }
+ return true;
+}
+
+fn bool DeltaNetCompileContext.independent_generic(&self, mitos::DeltaNode* node)
+{
+ if (node.descriptor >= self.independent_generics.len) return false;
+ char* cached = &self.independent_generics[node.descriptor];
+ if (*cached) return *cached == 1;
+ *cached = 2;
+ mitos::GenericFunction* generic = &self.program.methods.generics[(sz)node.descriptor];
+ if (!generic.methods.len()) return false;
+ foreach (index, &method : generic.methods)
+ {
+  if (++self.source_work > mitos::DELTA_MAX_EVALUATION_STEPS
+   || method.function_index >= self.program.method_roots.len
+   || method.function_index >= self.program.effects.rows.len) return false;
+  mitos::DeltaMethodRoot* root = &self.program.method_roots[method.function_index];
+  mitos::DeltaEffectRowDescriptor* row = &self.program.effects.rows[method.function_index];
+  // Every possible dispatch target must be an actual closed source definition.
+  // Inference already solved recursive SCCs with its bounded worklist; never
+  // recurse into method bodies here or trust a default-empty call-site row.
+  if (!mitos::delta_node(self.program, root.root)
+   || root.generic_index != node.descriptor || root.method_index != (usz)index
+   || root.function_index != method.function_index
+   || row.function_index != method.function_index
+   || mitos::delta_effect_row_has_effects(&row.inferred)
+   || mitos::delta_effect_row_has_effects(&root.effect_row)) return false;
+ }
+ *cached = 1;
+ return true;
+}
+
+fn bool DeltaNetCompileContext.independent_captures(&self, mitos::DeltaNodeId id,
+ DeltaNetBinding* scope, DeltaNetCaptureScope* bound, usz depth)
+{
+ if (depth >= DELTA_NET_COMPILE_MAX_DEPTH
+  || ++self.source_work > mitos::DELTA_MAX_EVALUATION_STEPS) return false;
+ mitos::DeltaNode* node = mitos::delta_node(self.program, id);
+ if (!node) return false;
+ if (node.kind == mitos::DeltaNodeKind.DELTA_LOCAL)
+ {
+  for (DeltaNetCaptureScope* current = bound; current; current = current.parent)
+  {
+   foreach (name : current.names) { if (name == node.name) return true; }
+  }
+  return self.independent_operand(id, scope, depth + 1);
+ }
+ // Handler scopes and continuation authority require more than value-copy
+ // metadata. Keep such closures ordered even when their residual row is empty.
+ if (node.kind == mitos::DeltaNodeKind.DELTA_HANDLER
+  || node.kind == mitos::DeltaNodeKind.DELTA_RESUME
+  || node.kind == mitos::DeltaNodeKind.DELTA_ABORT) return false;
+ DeltaNetCaptureScope nested = { .parent = bound, .names = node.names };
+ foreach (index, input : node.inputs)
+ {
+  bool binds = node.kind == mitos::DeltaNodeKind.DELTA_LAMBDA
+   || (node.kind == mitos::DeltaNodeKind.DELTA_LET && index == 1)
+   || (node.kind == mitos::DeltaNodeKind.DELTA_PARALLEL_JOIN
+    && (usz)index == node.names.len);
+  if (!self.independent_captures(input, scope, binds ? &nested : bound, depth + 1))
+  { return false; }
+ }
+ foreach (&branch : node.branches)
+ {
+  DeltaNetCaptureScope arm = { .parent = bound, .names = branch.bindings };
+  if (!self.independent_captures(branch.body, scope, &arm, depth + 1)) return false;
+ }
+ return true;
+}
+
+fn bool DeltaNetCompileContext.independent_callable(&self, mitos::DeltaNodeId id,
+ DeltaNetBinding* scope, usz depth)
+{
+ if (depth >= DELTA_NET_COMPILE_MAX_DEPTH
+  || ++self.source_work > mitos::DELTA_MAX_EVALUATION_STEPS) return false;
+ mitos::DeltaNode* node = mitos::delta_node(self.program, id);
+ if (!node) return false;
+ if (node.kind == mitos::DeltaNodeKind.DELTA_LOCAL)
+ {
+  DeltaNetBinding* binding = delta_net_compile_lookup(scope, node.name);
+  return binding && binding.source
+   && self.independent_callable(binding.source, binding.source_scope, depth + 1);
+ }
+ if (node.kind != mitos::DeltaNodeKind.DELTA_LAMBDA || node.inputs.len != 1
+  || mitos::delta_effect_row_has_effects(&node.effect_row)) return false;
+ DeltaNetCaptureScope bound = { .names = node.names };
+ return self.independent_captures(node.inputs[0], scope, &bound, depth + 1);
+}
+
+// Positive purity and capture proofs only. Unknown callable parameters and
+// opaque producers stay ordered even if their function type has an empty row.
+fn bool DeltaNetCompileContext.independent_operand(&self, mitos::DeltaNodeId id,
+ DeltaNetBinding* scope, usz depth = 0)
 {
  if (depth >= DELTA_NET_COMPILE_MAX_DEPTH
   || ++self.source_work > mitos::DELTA_MAX_EVALUATION_STEPS) return false;
@@ -313,9 +452,24 @@ fn bool DeltaNetCompileContext.independent_operand(&self, mitos::DeltaNodeId id,
   case mitos::DeltaNodeKind.DELTA_STRING:
   case mitos::DeltaNodeKind.DELTA_TYPE_VALUE: return true;
   case mitos::DeltaNodeKind.DELTA_LOCAL:
-   return node.static_type == mitos::TYPE_ID_I64 || node.static_type == mitos::TYPE_ID_BOOL
-    || node.static_type == mitos::TYPE_ID_UNIT || node.static_type == mitos::TYPE_ID_STRING
-    || node.static_type == mitos::TYPE_ID_TYPE;
+   if (self.independent_type(node.static_type, depth + 1)
+    || self.independent_callable(id, scope, depth + 1)) return true;
+   DeltaNetBinding* binding = delta_net_compile_lookup(scope, node.name);
+   return binding && binding.source
+    && self.independent_operand(binding.source, binding.source_scope, depth + 1);
+  case mitos::DeltaNodeKind.DELTA_LAMBDA:
+   return self.independent_callable(id, scope, depth + 1);
+  case mitos::DeltaNodeKind.DELTA_APPLY:
+   if (!node.inputs.len
+    || !self.independent_callable(node.inputs[0], scope, depth + 1)) return false;
+   foreach (input : node.inputs[1..])
+    if (!self.independent_operand(input, scope, depth + 1)) return false;
+   return true;
+  case mitos::DeltaNodeKind.DELTA_GENERIC_CALL:
+   if (!self.independent_generic(node)) return false;
+   foreach (input : node.inputs)
+    if (!self.independent_operand(input, scope, depth + 1)) return false;
+   return true;
   case mitos::DeltaNodeKind.DELTA_PRIMITIVE:
   case mitos::DeltaNodeKind.DELTA_CONSTRUCTOR:
   case mitos::DeltaNodeKind.DELTA_TYPE_ASSERT:
@@ -326,7 +480,7 @@ fn bool DeltaNetCompileContext.independent_operand(&self, mitos::DeltaNodeId id,
   case mitos::DeltaNodeKind.DELTA_ARRAY_LENGTH:
   case mitos::DeltaNodeKind.DELTA_ARRAY_AT:
    foreach (input : node.inputs)
-    if (!self.independent_operand(input, depth + 1)) return false;
+    if (!self.independent_operand(input, scope, depth + 1)) return false;
    return true;
   default: return false;
  }
@@ -352,10 +506,10 @@ fn bool DeltaNetCompileContext.independent_operands(&self, DeltaNetOperand[] ope
    // A lexical handler instead threads h through the AUTO_JOIN cursor in
    // source order, preserving State updates and ordinary handler semantics.
    foreach (input : node.inputs)
-    if (!self.independent_operand(input)) return false;
+    if (!self.independent_operand(input, scope)) return false;
    effect_roots = true;
   }
-  else if (!self.independent_operand(operand.expression)) return false;
+  else if (!self.independent_operand(operand.expression, scope)) return false;
   if (node.kind != mitos::DeltaNodeKind.DELTA_I64
    && node.kind != mitos::DeltaNodeKind.DELTA_STRING
    && node.kind != mitos::DeltaNodeKind.DELTA_TYPE_VALUE
@@ -375,7 +529,7 @@ fn bool DeltaNetCompileContext.independent_operands(&self, DeltaNetOperand[] ope
  DeltaNetFunctionBuild collector = self.begin_function(signature, names, scope, level);
  if (self.failed) { self.end_function(&collector); return true; }
  foreach (index, &operand : operands) operand.value = &collector.bindings[index];
- self.operands(operands, count, descriptor, scope, resume,
+ self.operands(operands, descriptor, scope, resume,
   &collector.bindings[count], &collector.bindings[count + 1], collector.body, level);
  foreach (&operand : operands) operand.value = null;
  self.end_function(&collector);
@@ -390,29 +544,69 @@ fn bool DeltaNetCompileContext.independent_operands(&self, DeltaNetOperand[] ope
  return true;
 }
 
-// A source argument's computation returns into a two-Fan continuation. Its
-// next_h binder, not the caller's old h, feeds the next argument. Earlier
-// operands are lexical wires captured by the remaining continuation subnets.
-fn void DeltaNetCompileContext.operands(&self, DeltaNetOperand[] operands, usz index,
+// Stage the continuation spine without recursing over source width. Every
+// function keeps its bindings alive until the reverse pass consumes its body
+// and argument computation. Only expression nesting spends compilation depth.
+fn void DeltaNetCompileContext.operands(&self, DeltaNetOperand[] operands,
  uint descriptor, DeltaNetBinding* scope, DeltaNetBinding* resume,
  DeltaNetBinding* k, DeltaNetBinding* h, NetRef destination, ulong level)
 {
  if (self.failed) { return; }
- if (++self.depth > DELTA_NET_COMPILE_MAX_DEPTH)
- {
-  self.fail("executable net compilation exceeds the continuation depth limit");
-  self.depth--;
-  return;
- }
- defer self.depth--;
- if (!index && self.independent_operands(operands, descriptor, scope, resume,
+ if (self.independent_operands(operands, descriptor, scope, resume,
   k, h, destination, level)) return;
- if (index == operands.len)
+ usz count = 0;
+ foreach (&operand : operands)
+ {
+  if (operand.value) { continue; }
+  mitos::DeltaNode* node = mitos::delta_node(self.program, operand.expression);
+  if (!node)
+  {
+   self.fail("invalid expression identity in typed net input");
+   return;
+  }
+  operand.direct = node.kind == mitos::DeltaNodeKind.DELTA_I64
+   || node.kind == mitos::DeltaNodeKind.DELTA_STRING
+   || node.kind == mitos::DeltaNodeKind.DELTA_TYPE_VALUE
+   || node.kind == mitos::DeltaNodeKind.DELTA_LOCAL;
+  if (!operand.direct) { count++; }
+ }
+ if (!self.charge(count, (usz)DeltaNetOperandContinuation::size)) { return; }
+ DeltaNetOperandContinuation[] continuations;
+ if (count) { continuations = alloc::new_array(self.allocator, DeltaNetOperandContinuation, (sz)count); }
+ defer alloc::free(self.allocator, continuations);
+ usz built = 0;
+ foreach (index, &operand : operands)
+ {
+  if (operand.value || operand.direct) { continue; }
+  DeltaNetOperandContinuation* stage = &continuations[built++];
+  stage.operand = (usz)index;
+  stage.handler = h;
+  stage.destination = destination;
+  String[2] names = { "", "" };
+  stage.function = self.begin_function(self.image.continuation_signature, names[..], scope, level);
+  if (self.failed) { break; }
+  operand.value = &stage.function.bindings[0];
+  // Each next_h, not the caller's old h, feeds the following computation.
+  h = &stage.function.bindings[1];
+  destination = stage.function.body;
+ }
+ if (!self.failed)
  {
   NetRef operation = self.operation_node(descriptor, destination);
-  foreach (operand_index, operand : operands)
+  foreach (index, operand : operands)
   {
-   self.use(operand.value, self.aux(operation, (usz)operand_index), level);
+   NetRef port = self.aux(operation, (usz)index);
+   if (operand.value) { self.use(operand.value, port, level); }
+   else
+   {
+    // Literals and lexical wires are already values, so neither a return
+    // operation nor a handler-threading continuation is needed for them.
+    mitos::DeltaNode* node = mitos::delta_node(self.program, operand.expression);
+    if (node.kind == mitos::DeltaNodeKind.DELTA_LOCAL)
+    { self.use(delta_net_compile_lookup(scope, node.name), port, level); }
+    else
+    { self.link(self.principal(self.literal(node)), port); }
+   }
   }
   DeltaNetOperation metadata = self.operations[(sz)descriptor];
   if (!metadata.internal)
@@ -420,26 +614,21 @@ fn void DeltaNetCompileContext.operands(&self, DeltaNetOperand[] operands, usz i
    self.use(k, self.aux(operation, operands.len), level);
    self.use(h, self.aux(operation, operands.len + 1), level);
   }
-  return;
  }
- if (operands[index].value)
+ while (built)
  {
-  self.operands(operands, index + 1, descriptor, scope, resume, k, h, destination, level);
-  return;
+  DeltaNetOperandContinuation* stage = &continuations[--built];
+  operands[stage.operand].value = null;
+  if (!self.failed)
+  {
+   DeltaNetBinding next;
+   next.init(null, "", self.principal(stage.function.node), level);
+   self.expression(operands[stage.operand].expression, scope, resume, &next,
+    stage.handler, stage.destination, level);
+   self.close_binding(&next);
+  }
+  self.end_function(&stage.function);
  }
- uint signature = self.image.continuation_signature;
- String[2] names = { "", "" };
- DeltaNetFunctionBuild continuation = self.begin_function(signature, names[..], scope, level);
- if (self.failed) { self.end_function(&continuation); return; }
- operands[index].value = &continuation.bindings[0];
- self.operands(operands, index + 1, descriptor, scope, resume, k,
-  &continuation.bindings[1], continuation.body, level);
- operands[index].value = null;
- DeltaNetBinding next;
- next.init(null, "", self.principal(continuation.node), level);
- self.expression(operands[index].expression, scope, resume, &next, h, destination, level);
- self.close_binding(&next);
- self.end_function(&continuation);
 }
 
 fn NetRef DeltaNetCompileContext.body_function(&self, mitos::DeltaNodeId body,
@@ -681,6 +870,10 @@ fn void DeltaNetCompileContext.let_expression(&self, mitos::DeltaNode* node,
   names[..], scope, level);
  if (!self.failed)
  {
+  // The initializer is evaluated before this continuation. Retain only its
+  // compile-time lexical provenance, never a runtime source lookup.
+  continuation.bindings[0].source = node.inputs[0];
+  continuation.bindings[0].source_scope = scope;
   self.expression(node.inputs[1], continuation.scope, resume, k,
    &continuation.bindings[1], continuation.body, level);
   DeltaNetBinding next;
@@ -748,7 +941,7 @@ fn void DeltaNetCompileContext.match_expression(&self, mitos::DeltaNode* node,
   operands[index + 1].value = &branches[index];
  }
  uint descriptor = self.operation(metadata);
- self.operands(operands, 0, descriptor, scope, resume, k, h, destination, level);
+ self.operands(operands, descriptor, scope, resume, k, h, destination, level);
  foreach (&branch : branches) { self.close_binding(branch); }
 }
 
@@ -831,7 +1024,7 @@ fn void DeltaNetCompileContext.handler_expression(&self, mitos::DeltaNode* node,
   operands[count - 1].value = &values[count - 1];
  }
  uint descriptor = self.operation(metadata);
- self.operands(operands, 0, descriptor, scope, resume, k, h, destination, level);
+ self.operands(operands, descriptor, scope, resume, k, h, destination, level);
  foreach (index, &value : values)
  {
   if ((usz)index != count - 1 || !stateful) { self.close_binding(value); }
@@ -864,20 +1057,7 @@ fn void DeltaNetCompileContext.expression(&self, mitos::DeltaNodeId id,
   case mitos::DeltaNodeKind.DELTA_I64:
   case mitos::DeltaNodeKind.DELTA_STRING:
   case mitos::DeltaNodeKind.DELTA_TYPE_VALUE:
-   AgentType kind = node.kind == mitos::DeltaNodeKind.DELTA_STRING ? STRING_AGENT
-    : node.kind == mitos::DeltaNodeKind.DELTA_TYPE_VALUE ? TYPE_VALUE_AGENT : I64_AGENT;
-   NetRef literal = self.agent(kind, 0, node.span,
-    (uint)(node.runtime_type ? node.runtime_type : node.static_type),
-    node.kind == mitos::DeltaNodeKind.DELTA_TYPE_VALUE ? (long)node.descriptor : node.integer);
-   if (kind == STRING_AGENT && self.charge(node.string_value.len + 1, 1))
-   {
-    PracticalAgent* string = &self.net.nodes.get_ref(literal).agent.practical;
-    // Net payloads always use mem, independently of metadata's allocator.
-    string.text = node.string_value.copy(mem);
-    string.owns_text = true;
-    net_account_node_payload_allocate(self.net, self.net.nodes.get_ref(literal),
-     node.string_value.len);
-   }
+   NetRef literal = self.literal(node);
    DeltaNetBinding value;
    value.init(null, "", self.principal(literal), level);
    self.return_value(&value, k, h, destination, level, node.span);
@@ -999,7 +1179,7 @@ fn void DeltaNetCompileContext.expression(&self, mitos::DeltaNodeId id,
   || node.kind == mitos::DeltaNodeKind.DELTA_ABORT ? 1 : 0;
  if (prefix) { operands[0].value = resume; }
  foreach (index, input : node.inputs) { operands[(usz)index + prefix].expression = input; }
- self.operands(operands, 0, descriptor, scope, resume, k, h, destination, level);
+ self.operands(operands, descriptor, scope, resume, k, h, destination, level);
 }
 
 fn NetRef DeltaNetCompileContext.root(&self)
@@ -1029,6 +1209,9 @@ fn DeltaNetCompileResult compile_delta_nets(mitos::DeltaProgram* program,
  defer compiler.signatures.free();
  defer compiler.operations.free();
  defer compiler.lambdas.free();
+ if (compiler.charge((usz)program.methods.generics.len(), 1))
+ { compiler.independent_generics = alloc::new_array(allocator, char, program.methods.generics.len()); }
+ defer alloc::free(allocator, compiler.independent_generics);
  result.image.return_call = compiler.operation({ .kind = NET_CALL, .arity = 2, .internal = true });
  result.image.result_assertion = compiler.operation({ .kind = NET_ASSERT_TYPE,
   .arity = 1, .type_id = mitos::TYPE_ID_ANY });

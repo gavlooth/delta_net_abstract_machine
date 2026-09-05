@@ -1,6 +1,7 @@
 module delta_net_abstract_machine;
 
 import delta_net_abstract_machine::mitos;
+import delta_net_abstract_machine::mitos_storage;
 import std::thread;
 import std::io;
 
@@ -25,8 +26,9 @@ enum DeltaHostCallbacks : char { HOST_NO_CALLBACKS, HOST_COMPLETION_CALLBACK }
 // A conflict_domain names library/global state, not a pointer or resource handle.
 // Dedicated affinity is a stable worker index for this service's entire lifetime.
 // Coordinator affinity is rejected for blocking calls. Reentry into graph drive,
-// registration, shutdown or resource APIs from native callbacks is forbidden;
-// the only cross-thread callback entry points are complete and acknowledge_cancel.
+// registration or shutdown from native callbacks is forbidden. Thread-safe
+// callback APIs are complete, acknowledge_cancel and the resource lease APIs;
+// resource_value and graph drive remain coordinator-only.
 struct DeltaHostContract
 {
  DeltaHostObservation observation;
@@ -37,6 +39,9 @@ struct DeltaHostContract
  bool blocking;
  DeltaHostCallbacks callbacks;
  DeltaHostLifetime lifetime;
+ // Explicit adapter declaration for a newly created opaque result. The result's
+ // concrete language TypeId must already be enrolled in the type snapshot.
+ bool resource_result;
 }
 struct DeltaHostResourceToken { ulong high; ulong low; ulong generation; usz slot; }
 struct DeltaHostValue
@@ -93,7 +98,14 @@ struct DeltaHostJob
  DeltaHostBinding* binding;
  DeltaHostCall call;
  DeltaHostValue[DELTA_HOST_MAX_ARGUMENTS] arguments;
+ DeltaHostCall invocation;
+ DeltaHostValue[DELTA_HOST_MAX_ARGUMENTS] visible_arguments;
+ // Completion views never authorize frees or lease release. Zero means no lease;
+ // otherwise the resource owner records its slot plus one, independent of kind.
+ char[] owned_completion_bytes;
+ usz owned_completion_resource;
  bool cancelled;
+ bool blocked_by_external;
  bool completion_recorded;
  bool failed;
  usz bytes;
@@ -107,6 +119,7 @@ struct DeltaHostResource
  DeltaHostRelease release;
  usz leases;
  bool active;
+ bool owner_live;
 }
 struct DeltaHostCounters
 {
@@ -123,11 +136,13 @@ struct DeltaHostCounters
  usz owned_bytes;
  usz peak_owned_bytes;
 }
+struct DeltaHostType { mitos::TypeId constructor; mitos::TypeId element; }
 // Address-stable and execution-owned, not a copyable runtime manager. Registration
 // and graph-facing APIs are coordinator-only, before first drive. Bindings retain
 // their library/context once at enrollment and release after all calls retire.
 struct DeltaHostService
 {
+ DeltaHostService* owner;
  DeltaNetRuntime* runtime;
  ulong program_identity;
  ulong effect_epoch;
@@ -140,7 +155,10 @@ struct DeltaHostService
  DeltaHostJob[] jobs;
  DeltaHostWorker[] workers;
  DeltaHostResource[DELTA_HOST_MAX_RESOURCES] resources;
+ DeltaHostType[] boundary_types;
+ usz type_count;
  usz created;
+ usz binding_bytes;
  DeltaHostCounters counters;
  bool initialized;
  bool started;
@@ -171,6 +189,38 @@ fn bool delta_host_dense_operation(mitos::DeltaProgram* program, usz dense,
  return false;
 }
 
+fn bool delta_host_operation_valid(DeltaNetRuntime* runtime, DeltaNetOperation* op)
+{
+ mitos::DeltaOperationDescriptor* declared;
+ if (op.kind != NET_PERFORM || op.arity > DELTA_HOST_MAX_ARGUMENTS
+  || op.parameters.len != op.arity || !delta_host_dense_operation(runtime.program, op.target, &declared)
+  || declared.parameter_types.len != op.arity) { return false; }
+ mitos::DeltaEffectDescriptor* effect;
+ foreach (&candidate : runtime.program.effects.effects)
+ { if (candidate.id == declared.effect) { effect = candidate; break; } }
+ if (!effect || effect.parameters.len > DELTA_HOST_MAX_ARGUMENTS) { return false; }
+ mitos::TypePatternBinding[DELTA_HOST_MAX_ARGUMENTS] bindings;
+ usz count;
+ if (effect.parameters.len || op.effect != declared.effect)
+ {
+  mitos::DeltaEffectInstanceDescriptor* instance;
+  foreach (&candidate : runtime.program.effects.instances)
+  { if (candidate.id == op.effect) { instance = candidate; break; } }
+  if (!instance || instance.constructor != declared.effect || instance.arguments.len != effect.parameters.len
+   || !mitos::symbol_key_is_canonical(&instance.key)
+   || instance.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
+   || instance.key.name != effect.key.name || instance.key.arity != effect.key.arity
+   || !mitos::module_key_equal(&instance.key.owner, &effect.key.owner)) { return false; }
+  foreach (index, name : effect.parameters)
+  { bindings[count++] = { .variable = name, .type_id = instance.arguments[index] }; }
+ }
+ foreach (index, &pattern : declared.parameter_types)
+ {
+  if (!mitos::match_type_pattern(&runtime.program.types, pattern, op.parameters[index], bindings[..], &count)) { return false; }
+ }
+ return mitos::match_type_pattern(&runtime.program.types, &declared.result_type, op.type_id, bindings[..], &count);
+}
+
 fn DeltaHostBinding* delta_host_binding(DeltaHostService* service, usz dense)
 {
  if (!service || !service.initialized || service.program_identity != service.runtime.program.runtime_identity
@@ -192,9 +242,13 @@ fn bool DeltaHostService.register_handler(&self, usz dense, DeltaHostHandler han
  DeltaHostRetain retain = null, DeltaHostRelease release = null,
  uint abi_major = DELTA_HOST_ABI_MAJOR, uint abi_minor = DELTA_HOST_ABI_MINOR)
 {
- if (!self.initialized || self.started || self.stopping || !handler
+ if (!self.initialized || self.owner != self || self.started || self.stopping || !handler
   || abi_major != DELTA_HOST_ABI_MAJOR || abi_minor != DELTA_HOST_ABI_MINOR
   || (!!retain != !!release)
+  || (uint)contract.observation > (uint)DeltaHostObservation.HOST_UNORDERED
+  || (uint)contract.affinity > (uint)DeltaHostAffinity.HOST_COORDINATOR
+  || (uint)contract.callbacks > (uint)DeltaHostCallbacks.HOST_COMPLETION_CALLBACK
+  || (uint)contract.lifetime > (uint)DeltaHostLifetime.HOST_RETAINED_COMPLETION
   || contract.affinity == HOST_DEDICATED_WORKER && contract.worker >= self.workers.len
   || contract.affinity == HOST_COORDINATOR && contract.blocking
   || contract.callbacks == HOST_COMPLETION_CALLBACK && contract.lifetime != HOST_RETAINED_COMPLETION
@@ -202,53 +256,119 @@ fn bool DeltaHostService.register_handler(&self, usz dense, DeltaHostHandler han
  mitos::DeltaOperationDescriptor* op;
  if (!delta_host_dense_operation(self.runtime.program, dense, &op)
   || op.host_kind != mitos::DeltaEffectHostKind.DELTA_EFFECT_EXTERNAL
-  || op.parameter_types.len > DELTA_HOST_MAX_ARGUMENTS
-  || op.ordered && contract.observation != HOST_ORDERED) { return false; }
+  || op.parameter_types.len > DELTA_HOST_MAX_ARGUMENTS) { return false; }
+ // External descriptors carry conservative source ordering. Only an explicit
+ // binding contract may relax it; operation names never authorize speculation.
  DeltaHostBinding* destination = delta_host_binding(self, dense);
  if (!destination) { foreach (&entry : self.bindings) { if (!entry.occupied) { destination = entry; break; } } }
+ usz bytes;
+ String[3] key_parts = { op.key.owner.canonical, op.key.name, op.key.canonical_signature };
+ foreach (text : key_parts)
+ {
+  if (text.len > DELTA_HOST_MAX_BYTES - bytes) { return false; }
+  bytes += (usz)text.len;
+ }
+ usz previous;
+ if (destination && destination.occupied)
+ { previous = (usz)(destination.key.owner.canonical.len + destination.key.name.len + destination.key.canonical_signature.len); }
+ if (bytes > DELTA_HOST_MAX_BYTES - (self.binding_bytes - previous)) { return false; }
  if (!destination || retain && !retain(context)) { return false; }
  if (destination.occupied)
  {
   if (destination.release) { destination.release(destination.context); }
   destination.key.deinit(mem);
  }
+ self.binding_bytes = self.binding_bytes - previous + bytes;
  *destination = { .occupied = true, .dense_handle = dense, .key = mitos::clone_symbol_key(&op.key, mem),
   .effect = op.effect, .operation = op.id, .arity = op.parameter_types.len,
   .handler = handler, .contract = contract, .context = context, .release = release };
  return true;
 }
 
+fn usz DeltaHostService.retained_bytes(&self)
+{
+ if (!self.initialized || self.owner != self) { return 0; }
+ self.mutex.lock(); defer self.mutex.unlock();
+ return (usz)DeltaHostService::size + (usz)self.bindings.len * (usz)DeltaHostBinding::size
+  + (usz)self.jobs.len * (usz)DeltaHostJob::size
+  + (usz)self.workers.len * ((usz)DeltaHostWorker::size + 256 * 1024)
+  + (usz)self.boundary_types.len * (usz)DeltaHostType::size
+  + self.binding_bytes + self.counters.owned_bytes;
+}
+
 fn bool delta_host_token_equal(DeltaNetRequestToken a, DeltaNetRequestToken b)
 { return a.sequence == b.sequence && a.high && a.low && !((a.high ^ b.high) | (a.low ^ b.low)); }
 
-fn bool delta_host_copy_bytes(DeltaHostService* service, DeltaHostJob* job, char[] source, char[]* target)
+fn bool delta_host_allocate_bytes(DeltaHostService* service, DeltaHostJob* job, usz length, char[]* target)
 {
- if (source.len > DELTA_HOST_MAX_VALUE_BYTES || source.len > DELTA_HOST_MAX_BYTES - service.counters.owned_bytes) { return false; }
- char[]? allocation = alloc::new_array_try(mem, char, source.len);
+ if (length > DELTA_HOST_MAX_VALUE_BYTES || length > DELTA_HOST_MAX_BYTES - service.counters.owned_bytes) { return false; }
+ if (!length) { *target = {}; return true; }
+ char[]? allocation = alloc::new_array_try(mem, char, (sz)length);
  if (catch allocation) { return false; }
  *target = allocation;
- (*target)[..] = source[..];
- job.bytes += (usz)source.len;
- service.counters.owned_bytes += (usz)source.len;
+ job.bytes += length;
+ service.counters.owned_bytes += length;
  if (service.counters.owned_bytes > service.counters.peak_owned_bytes) { service.counters.peak_owned_bytes = service.counters.owned_bytes; }
+ return true;
+}
+
+fn bool delta_host_copy_bytes(DeltaHostService* service, DeltaHostJob* job, char[] source, char[]* target)
+{
+ if (source.len && !source.ptr || !delta_host_allocate_bytes(service, job, (usz)source.len, target)) { return false; }
+ if (source.len) { (*target)[..] = source[..]; }
  return true;
 }
 
 fn bool delta_host_scalar_type(mitos::TypeId type)
 { return type == mitos::TYPE_ID_I64 || type == mitos::TYPE_ID_BOOL || type == mitos::TYPE_ID_UNIT; }
 
+// Called only at a joined graph boundary under the service mutex. Native result
+// validation reads this compact immutable snapshot, never a mutating registry.
+fn bool delta_host_refresh_types(DeltaHostService* service)
+{
+ mitos::TypeRegistry* registry = &service.runtime.program.types;
+ if (registry.descriptors.len() > service.boundary_types.len) { return false; }
+ while (service.type_count < (usz)registry.descriptors.len())
+ {
+  mitos::TypeDescriptor* type = &registry.descriptors[(sz)service.type_count];
+  service.boundary_types[service.type_count++] = {
+   .constructor = type.constructor,
+   .element = type.arguments.len == 1 ? type.arguments[0] : mitos::TYPE_ID_INVALID };
+ }
+ return true;
+}
+
+fn bool delta_host_supported_result(DeltaHostService* service, mitos::TypeId type)
+{
+ if (!type || (usz)type > service.type_count) { return false; }
+ if (type == mitos::TYPE_ID_ANY || type == mitos::TYPE_ID_TYPE || type == mitos::TYPE_ID_STRING
+  || delta_host_scalar_type(type)) { return true; }
+ DeltaHostType shape = service.boundary_types[(usz)type - 1];
+ if (shape.constructor == mitos::TYPE_ID_TYPE && shape.element) { return true; }
+ if (shape.constructor == mitos::TYPE_ID_ARRAY && delta_host_scalar_type(shape.element)) { return true; }
+ foreach (&resource : service.resources) { if (resource.active && resource.type_id == type) { return true; } }
+ return false;
+}
+
 fn bool delta_host_value_valid(DeltaHostService* service, DeltaHostValue* value)
 {
+ if (!value.type_id || (usz)value.type_id > service.type_count) { return false; }
+ if ((uint)value.kind > (uint)DeltaHostValueKind.HOST_RESOURCE) { return false; }
+ DeltaHostType shape = service.boundary_types[(usz)value.type_id - 1];
  switch (value.kind)
  {
  case HOST_I64: return value.type_id == mitos::TYPE_ID_I64;
  case HOST_BOOL: return value.type_id == mitos::TYPE_ID_BOOL;
  case HOST_UNIT: return value.type_id == mitos::TYPE_ID_UNIT;
- case HOST_TYPE: return value.represented_type != mitos::TYPE_ID_INVALID;
- case HOST_STRING: return value.type_id == mitos::TYPE_ID_STRING && value.bytes.len <= DELTA_HOST_MAX_VALUE_BYTES;
+ case HOST_TYPE: return value.represented_type && (usz)value.represented_type <= service.type_count
+  && shape.constructor == mitos::TYPE_ID_TYPE && shape.element == value.represented_type;
+ case HOST_STRING: return value.type_id == mitos::TYPE_ID_STRING
+  && (!value.bytes.len || value.bytes.ptr) && value.bytes.len <= DELTA_HOST_MAX_VALUE_BYTES;
  case HOST_BUFFER:
-  if (!delta_host_scalar_type(value.element_type) || value.stride != 8 || value.alignment != 8
-   || value.count > DELTA_HOST_MAX_VALUE_BYTES / 8 || value.bytes.len != (sz)value.count * 8) { return false; }
+  if (shape.constructor != mitos::TYPE_ID_ARRAY || shape.element != value.element_type
+   || !delta_host_scalar_type(value.element_type) || value.stride != 8 || value.alignment != 8
+   || value.count > DELTA_HOST_MAX_VALUE_BYTES / 8 || value.bytes.len != (sz)value.count * 8
+   || value.bytes.len && !value.bytes.ptr) { return false; }
   for (usz i = 0; i < value.count; i++)
   {
    long element;
@@ -263,27 +383,37 @@ fn bool delta_host_value_valid(DeltaHostService* service, DeltaHostValue* value)
   return resource.active && resource.type_id == value.type_id && resource.token.generation == value.resource.generation
    && !((resource.token.high ^ value.resource.high) | (resource.token.low ^ value.resource.low));
  }
- return false;
 }
 
 fn bool delta_host_result_copy(DeltaHostService* service, DeltaHostJob* job, DeltaHostValue value, String diagnostic)
 {
- if (diagnostic.len > 65536 || !diagnostic.len && !delta_host_value_valid(service, &value)) { return false; }
- job.failed = diagnostic.len != 0;
+ if (diagnostic.len > 65536 || diagnostic.len && !diagnostic.ptr
+  || !diagnostic.len && !delta_host_value_valid(service, &value)) { return false; }
+ if (!diagnostic.len && value.type_id != job.request.result_type
+  && job.request.result_type != mitos::TYPE_ID_ANY
+  && !(job.request.result_type == mitos::TYPE_ID_TYPE && value.kind == HOST_TYPE)) { return false; }
+ char[] bytes;
  if (diagnostic.len)
  {
-  char[] bytes;
   if (!delta_host_copy_bytes(service, job, (char[])diagnostic, &bytes)) { return false; }
   job.call.diagnostic = (String)bytes;
  }
  else
  {
+  if ((value.kind == HOST_STRING || value.kind == HOST_BUFFER)
+   && !delta_host_copy_bytes(service, job, value.bytes, &bytes)) { return false; }
+  value.bytes = bytes;
+  if (value.kind == HOST_RESOURCE)
+  {
+   DeltaHostResource* resource = &service.resources[value.resource.slot];
+   if (resource.owner_live) { resource.owner_live = false; }
+   else { resource.leases++; }
+   job.owned_completion_resource = value.resource.slot + 1;
+  }
   job.call.result = value;
-  job.call.result.bytes = {};
-  if (value.kind == HOST_STRING || value.kind == HOST_BUFFER)
-  { if (!delta_host_copy_bytes(service, job, value.bytes, &job.call.result.bytes)) { return false; } }
-  if (value.kind == HOST_RESOURCE) { service.resources[value.resource.slot].leases++; }
  }
+ job.owned_completion_bytes = bytes;
+ job.failed = diagnostic.len != 0;
  job.completion_recorded = true;
  return true;
 }
@@ -293,9 +423,12 @@ fn bool delta_host_result_copy(DeltaHostService* service, DeltaHostJob* job, Del
 // and operation identity through the immutable request record. Replay never wins.
 fn bool DeltaHostService.complete(&self, DeltaNetRequestToken token, DeltaHostValue value, String diagnostic = "")
 {
- if (!self.initialized) { return false; }
+ if (!self.initialized || self.owner != self) { return false; }
  self.mutex.lock();
  defer self.mutex.unlock();
+ if (self.program_identity != self.runtime.program.runtime_identity
+  || self.effect_epoch != self.runtime.program.effects.epoch)
+ { self.counters.rejected_completions++; return false; }
  foreach (&job : self.jobs)
  {
   if ((job.state != HOST_JOB_RUNNING && job.state != HOST_JOB_RETAINED)
@@ -313,7 +446,7 @@ fn bool DeltaHostService.complete(&self, DeltaNetRequestToken token, DeltaHostVa
 
 fn bool DeltaHostService.acknowledge_cancel(&self, DeltaNetRequestToken token)
 {
- if (!self.initialized) { return false; }
+ if (!self.initialized || self.owner != self) { return false; }
  self.mutex.lock();
  defer self.mutex.unlock();
  foreach (&job : self.jobs)
@@ -331,7 +464,7 @@ fn bool DeltaHostService.acknowledge_cancel(&self, DeltaNetRequestToken token)
 
 fn bool DeltaHostService.cancel(&self, DeltaNetRequestToken token)
 {
- if (!self.initialized) { return false; }
+ if (!self.initialized || self.owner != self) { return false; }
  self.mutex.lock();
  defer self.mutex.unlock();
  foreach (&job : self.jobs)
@@ -361,7 +494,7 @@ fn DeltaHostJob* delta_host_next_job(DeltaHostService* service, usz worker, bool
  DeltaHostJob* selected;
  foreach (&job : service.jobs)
  {
-  if (job.state != HOST_JOB_QUEUED) { continue; }
+  if (job.state != HOST_JOB_QUEUED || job.blocked_by_external) { continue; }
   DeltaHostContract contract = job.binding.contract;
   if ((contract.affinity == HOST_COORDINATOR) != coordinator
    || contract.affinity == HOST_DEDICATED_WORKER && contract.worker != worker) { continue; }
@@ -369,7 +502,17 @@ fn DeltaHostJob* delta_host_next_job(DeltaHostService* service, usz worker, bool
   foreach (&other : service.jobs)
   {
    if (other == job || other.state == HOST_JOB_FREE) { continue; }
-   if (!delta_host_conflicts(job.binding, other.binding)) { continue; }
+   bool resource_conflict;
+   foreach (argument : job.call.arguments)
+   {
+    if (argument.kind != HOST_RESOURCE) { continue; }
+    foreach (operand : other.call.arguments)
+    {
+     if (operand.kind == HOST_RESOURCE && argument.resource.slot == operand.resource.slot
+      && argument.resource.generation == operand.resource.generation) { resource_conflict = true; break; }
+    }
+   }
+   if (!resource_conflict && !delta_host_conflicts(job.binding, other.binding)) { continue; }
    if (other.state == HOST_JOB_RUNNING || other.state == HOST_JOB_RETAINED
     || other.request.token.sequence < job.request.token.sequence) { conflict = true; break; }
   }
@@ -386,9 +529,12 @@ fn void delta_host_invoke(DeltaHostService* service, DeltaHostJob* job)
  if (service.counters.inflight > service.counters.peak_inflight) { service.counters.peak_inflight = service.counters.inflight; }
  if (service.counters.inflight > 1) { service.counters.overlapping_calls++; }
  service.mutex.unlock();
- // A private call view prevents callback writes from corrupting service records.
- DeltaHostCall call = job.call;
- DeltaHostDisposition disposition = job.binding.handler(&call, job.binding.context);
+ // Mutable ABI metadata lives separately from private allocation ownership, and
+ // remains address-stable through a permitted asynchronous completion.
+ job.visible_arguments[:job.request.arity] = job.arguments[:job.request.arity];
+ job.invocation = job.call;
+ job.invocation.arguments = job.visible_arguments[:job.request.arity];
+ DeltaHostDisposition disposition = job.binding.handler(&job.invocation, job.binding.context);
  service.mutex.lock();
  service.counters.inflight--;
  if (disposition == DELTA_HOST_SUSPEND && job.binding.contract.lifetime == HOST_RETAINED_COMPLETION
@@ -401,14 +547,13 @@ fn void delta_host_invoke(DeltaHostService* service, DeltaHostJob* job)
  {
   if (!job.cancelled && !job.completion_recorded)
   {
-   String diagnostic = disposition == DELTA_HOST_FAIL ? call.diagnostic : "";
+   String diagnostic = disposition == DELTA_HOST_FAIL ? job.invocation.diagnostic : "";
    if (disposition == DELTA_HOST_FAIL && !diagnostic.len) { diagnostic = "Native handler failed"; }
    if (disposition != DELTA_HOST_READY && disposition != DELTA_HOST_FAIL) { diagnostic = "Native handler violated its lifetime contract"; }
-   if (!delta_host_result_copy(service, job, call.result, diagnostic))
+   if (!delta_host_result_copy(service, job, job.invocation.result, diagnostic))
    {
     job.failed = true;
     job.completion_recorded = true;
-    job.call.diagnostic = "";
    }
   }
   job.state = HOST_JOB_COMPLETE;
@@ -442,7 +587,8 @@ fn DeltaHostDisposition delta_host_console(DeltaHostCall* call, void* context)
 
 fn bool DeltaHostService.init(&self, DeltaNetRuntime* runtime, uint workers = 4)
 {
- *self = { .runtime = runtime };
+ if (self.owner == self && self.initialized) { return false; }
+ *self = { .runtime = runtime, .owner = self };
  if (!runtime || !runtime.program || !workers || workers > DELTA_HOST_MAX_WORKERS) { return false; }
  ulong[2] secret;
  if (!mitos::fill_secure_entropy(((char*)&secret)[:ulong[2]::size]) || !secret[0] || !secret[1]) { return false; }
@@ -456,6 +602,8 @@ fn bool DeltaHostService.init(&self, DeltaNetRuntime* runtime, uint workers = 4)
  self.bindings = alloc::new_array(mem, DeltaHostBinding, (sz)DELTA_HOST_MAX_BINDINGS);
  self.jobs = alloc::new_array(mem, DeltaHostJob, (sz)DELTA_NET_REQUEST_LIMIT);
  self.workers = alloc::new_array(mem, DeltaHostWorker, (sz)workers);
+ self.boundary_types = alloc::new_array(mem, DeltaHostType, (sz)mitos::MITOS_DEFAULT_MAX_TYPES);
+ if (!delta_host_refresh_types(self)) { return false; }
  runtime.host = self;
  // Console is enrolled with precisely the same ordered binding/call lifecycle.
  foreach (&op : runtime.image.operations)
@@ -464,7 +612,7 @@ fn bool DeltaHostService.init(&self, DeltaNetRuntime* runtime, uint workers = 4)
    && delta_net_console_operation(runtime, op) && !delta_host_binding(self, op.target))
   {
    if (!self.register_handler(op.target, &delta_host_console,
-    { .observation = HOST_ORDERED, .affinity = HOST_COORDINATOR })) { return false; }
+    { .observation = HOST_ORDERED, .affinity = HOST_DEDICATED_WORKER, .worker = 0, .blocking = true })) { return false; }
   }
  }
  return true;
@@ -472,7 +620,9 @@ fn bool DeltaHostService.init(&self, DeltaNetRuntime* runtime, uint workers = 4)
 
 fn bool DeltaHostService.start(&self)
 {
- if (!self.initialized || self.stopping) { return false; }
+ if (!self.initialized || self.owner != self || self.stopping) { return false; }
+ self.mutex.lock();
+ defer self.mutex.unlock();
  if (self.started) { return true; }
  self.started = true;
  foreach (index, &worker : self.workers)
@@ -506,27 +656,30 @@ fn bool delta_host_argument(DeltaHostService* service, DeltaHostJob* job, NetRef
   return mitos::type_id_is_valid(&runtime.program.types, value.represented_type);
  case STRING_AGENT:
   value.kind = HOST_STRING;
-  char[] bytes;
-  if (!delta_net_string_bytes(runtime, reference, &bytes)) { return false; }
-  defer alloc::free(runtime.allocator, bytes);
-  return delta_host_copy_bytes(service, job, bytes, &value.bytes);
+  if (p.storage == mitos_storage::INVALID_STORAGE_HANDLE)
+  { return delta_host_copy_bytes(service, job, (char[])p.text, &value.bytes); }
+  mitos_storage::StorageMetadata metadata;
+  if (mitos_storage::storage_metadata(&net.storage, p.storage, &metadata) != mitos_storage::StorageError.STORAGE_OK
+   || metadata.copy_policy != mitos::CopyPolicy.COPY_SHARED_IMMUTABLE) { return false; }
+  usz length;
+  if (mitos_storage::byte_length(&net.storage, p.storage, &length) != mitos_storage::StorageError.STORAGE_OK
+   || !delta_host_allocate_bytes(service, job, length, &value.bytes)) { return false; }
+  return mitos_storage::copy_all(&net.storage, p.storage, value.bytes) == mitos_storage::StorageError.STORAGE_OK;
  case ARRAY_AGENT:
   mitos::TypeDescriptor* type = mitos::type_descriptor(&runtime.program.types, value.type_id);
   if (!type || type.constructor != mitos::TYPE_ID_ARRAY || type.arguments.len != 1
    || !delta_host_scalar_type(type.arguments[0]) || p.auxiliaries.len > DELTA_HOST_MAX_VALUE_BYTES / 8) { return false; }
   value.kind = HOST_BUFFER; value.element_type = type.arguments[0];
   value.count = (usz)p.auxiliaries.len; value.stride = 8; value.alignment = 8;
-  char[] bytes = alloc::new_array(mem, char, (sz)value.count * 8);
-  defer alloc::free(mem, bytes);
+  if (!delta_host_allocate_bytes(service, job, value.count * 8, &value.bytes)) { return false; }
   foreach (index, port : p.auxiliaries)
   {
    NetRef element = delta_net_unwrap(net, delta_net_value_at(net, port));
    if (!net.nodes.contains_ref(element) || net.nodes.get_ref(element).type != I64_AGENT
     || net.nodes.get_ref(element).agent.practical.type_id != (uint)value.element_type) { return false; }
    long scalar = net.nodes.get_ref(element).agent.practical.payload;
-   bytes[(usz)index * 8:8] = ((char*)&scalar)[:8];
+   value.bytes[(usz)index * 8:8] = ((char*)&scalar)[:8];
   }
-  if (!delta_host_copy_bytes(service, job, bytes, &value.bytes)) { return false; }
   return delta_host_value_valid(service, value);
  case NET_CELL_AGENT:
   DeltaNetAuthority* authority = delta_net_authority(runtime, reference);
@@ -540,20 +693,41 @@ fn bool delta_host_argument(DeltaHostService* service, DeltaHostJob* job, NetRef
  }
 }
 
-fn bool delta_host_prepare(DeltaNetRuntime* runtime, NetRef reference)
+fn bool delta_host_prepare(DeltaNetRuntime* runtime, NetRef reference, bool allow_pending = false)
 {
  if (!runtime.host || !runtime.net.nodes.contains_ref(reference)) { return false; }
  PracticalAgent* p = &runtime.net.nodes.get_ref(reference).agent.practical;
  if (p.descriptor >= runtime.image.operations.len) { return false; }
  DeltaNetOperation* op = &runtime.image.operations[p.descriptor];
  if (op.kind != NET_PERFORM || p.auxiliaries.len != (sz)op.arity + 2) { return false; }
+ if (!delta_host_operation_valid(runtime, op)) { return false; }
  DeltaHostBinding* binding = delta_host_binding(runtime.host, op.target);
  if (!binding || binding.contract.observation != HOST_PURE || !binding.contract.reentrant
   || binding.contract.affinity != HOST_ANY_WORKER || binding.contract.callbacks != HOST_NO_CALLBACKS
   || binding.contract.lifetime != HOST_BORROWED_CALL) { return false; }
+ if (allow_pending)
+ {
+  // The effect rule demands every input before validating or dispatching.
+  // Let the frontier discover those dependencies, never an unresolved call.
+  foreach (port : p.auxiliaries)
+  {
+   usz remaining = DELTA_NET_MAX_READ_NODES;
+   if (!delta_net_ready(runtime.net, delta_net_value_at(runtime.net, port), &remaining)) { return true; }
+  }
+ }
  NetRef scope = delta_net_value_at(runtime.net, p.auxiliaries[op.arity + 1]);
  if (!runtime.net.nodes.contains_ref(scope) || runtime.net.nodes.get_ref(scope).type != I64_AGENT
   || runtime.net.nodes.get_ref(scope).agent.practical.type_id != (uint)mitos::TYPE_ID_UNIT) { return false; }
+ if (op.parameters.len != op.arity || op.internal) { return false; }
+ for (usz index = 0; index < op.arity; index++)
+ {
+  NetRef argument = delta_net_value_at(runtime.net, p.auxiliaries[index]);
+  if (!runtime.net.nodes.contains_ref(argument)) { return false; }
+  Node* value = runtime.net.nodes.get_ref(argument);
+  if (value.type != I64_AGENT && value.type != STRING_AGENT && value.type != TYPE_VALUE_AGENT
+   && value.type != ARRAY_AGENT) { return false; }
+  if ((mitos::TypeId)value.agent.practical.type_id != op.parameters[index]) { return false; }
+ }
  foreach (port : p.auxiliaries)
  {
   usz remaining = DELTA_NET_MAX_READ_NODES;
@@ -575,21 +749,26 @@ fn void delta_host_release_resource(DeltaHostService* service, usz slot)
  }
 }
 
-// Coordinator-only affine resource enrollment. The owner lease is transferred to
-// a graph node using resource_value, or explicitly released using release_resource.
+// Thread-safe affine resource enrollment for an already-known type. Native code
+// may enroll a newly created handle; READY/complete transfers its owner lease.
+// Other owners transfer with resource_value or release with release_resource.
 fn bool DeltaHostService.register_resource(&self, mitos::TypeId type_id, void* context,
  DeltaHostRetain retain, DeltaHostRelease release, DeltaHostResourceToken* token)
 {
- if (!self.initialized || !token || !retain || !release
-  || !mitos::type_id_is_valid(&self.runtime.program.types, type_id)) { return false; }
+ if (!self.initialized || self.owner != self || !token || !retain || !release || !type_id) { return false; }
+ self.mutex.lock();
+ defer self.mutex.unlock();
+ if ((usz)type_id > self.type_count) { return false; }
  foreach (index, &resource : self.resources)
  {
   if (resource.active || resource.token.generation == ulong::max) { continue; }
+  ulong[2] secret;
+  if (!mitos::fill_secure_entropy(((char*)&secret)[:ulong[2]::size]) || !secret[0] || !secret[1]) { return false; }
   if (!retain(context)) { return false; }
   ulong generation = resource.token.generation + 1;
-  *resource = { .token = { .high = self.identity_high, .low = self.identity_low,
+  *resource = { .token = { .high = secret[0], .low = secret[1],
    .generation = generation, .slot = (usz)index }, .type_id = type_id, .context = context,
-   .release = release, .leases = 1, .active = true };
+   .release = release, .leases = 1, .active = true, .owner_live = true };
   *token = resource.token;
   return true;
  }
@@ -598,16 +777,21 @@ fn bool DeltaHostService.register_resource(&self, mitos::TypeId type_id, void* c
 
 fn bool DeltaHostService.release_resource(&self, DeltaHostResourceToken token)
 {
+ if (!self.initialized || self.owner != self) { return false; }
+ self.mutex.lock();
+ defer self.mutex.unlock();
  DeltaHostValue value = { .kind = HOST_RESOURCE, .resource = token };
  if (token.slot >= DELTA_HOST_MAX_RESOURCES) { return false; }
  value.type_id = self.resources[token.slot].type_id;
- if (!delta_host_value_valid(self, &value)) { return false; }
+ if (!delta_host_value_valid(self, &value) || !self.resources[token.slot].owner_live) { return false; }
+ self.resources[token.slot].owner_live = false;
  delta_host_release_resource(self, token.slot);
  return true;
 }
 
 fn void* DeltaHostService.resource_context(&self, DeltaHostResourceToken token)
 {
+ if (!self.initialized || self.owner != self) { return null; }
  self.mutex.lock();
  defer self.mutex.unlock();
  if (token.slot >= DELTA_HOST_MAX_RESOURCES) { return null; }
@@ -628,7 +812,8 @@ fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* valu
  case HOST_TYPE:
   if (!mitos::type_id_is_valid(&runtime.program.types, value.represented_type)) { return INVALID_NET_REF; }
   mitos::TypeId type;
-  if (!mitos::intern_type_value_type(&runtime.program.types, value.represented_type, &type)) { return INVALID_NET_REF; }
+  if (!mitos::intern_type_value_type(&runtime.program.types, value.represented_type, &type)
+   || value.type_id != type) { return INVALID_NET_REF; }
   return delta_net_new_agent(runtime, TYPE_VALUE_AGENT, 0, (uint)type, (long)value.represented_type);
  case HOST_STRING:
   node = delta_net_new_agent(runtime, STRING_AGENT, 0, (uint)value.type_id);
@@ -641,8 +826,9 @@ fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* valu
   mitos::TypeDescriptor* type = mitos::type_descriptor(&runtime.program.types, value.type_id);
   if (!type || type.constructor != mitos::TYPE_ID_ARRAY || type.arguments.len != 1 || type.arguments[0] != value.element_type) { return INVALID_NET_REF; }
   DeltaNetStage stage;
-  if (!stage.init(runtime, value.count + 1) || !runtime.net.wires.try_reserve(value.count)) { return INVALID_NET_REF; }
+  if (!stage.init(runtime, value.count + 1)) { return INVALID_NET_REF; }
   defer stage.deinit();
+  if (!runtime.net.wires.try_reserve(value.count)) { return INVALID_NET_REF; }
   node = stage.keep(delta_net_new_agent(runtime, ARRAY_AGENT, value.count, (uint)value.type_id));
   if (node == INVALID_NET_REF) { return node; }
   for (usz i = 0; i < value.count; i++)
@@ -663,29 +849,31 @@ fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* valu
   service.resources[value.resource.slot].leases++;
   return node;
  }
- return INVALID_NET_REF;
 }
 
 fn NetRef DeltaHostService.resource_value(&self, DeltaHostResourceToken token)
 {
- if (token.slot >= DELTA_HOST_MAX_RESOURCES) { return INVALID_NET_REF; }
+ if (!self.initialized || self.owner != self || token.slot >= DELTA_HOST_MAX_RESOURCES) { return INVALID_NET_REF; }
+ self.mutex.lock();
+ defer self.mutex.unlock();
+ if (!self.resources[token.slot].owner_live) { return INVALID_NET_REF; }
  DeltaHostValue value = { .kind = HOST_RESOURCE, .resource = token, .type_id = self.resources[token.slot].type_id };
  NetRef node = delta_host_result_node(self, &value);
- if (node != INVALID_NET_REF) { delta_host_release_resource(self, token.slot); }
+ if (node != INVALID_NET_REF)
+ { self.resources[token.slot].owner_live = false; delta_host_release_resource(self, token.slot); }
  return node;
 }
 
 fn void delta_host_retire(DeltaHostService* service, DeltaHostJob* job)
 {
- foreach (&argument : job.arguments[:job.request.arity])
+ foreach (&argument : job.call.arguments)
  {
   alloc::free(mem, argument.bytes);
   if (argument.kind == HOST_RESOURCE) { delta_host_release_resource(service, argument.resource.slot); }
  }
- alloc::free(mem, job.call.result.bytes);
- if (job.completion_recorded && !job.failed && job.call.result.kind == HOST_RESOURCE)
- { delta_host_release_resource(service, job.call.result.resource.slot); }
- alloc::free(mem, job.call.diagnostic);
+ alloc::free(mem, job.owned_completion_bytes);
+ if (job.owned_completion_resource)
+ { delta_host_release_resource(service, job.owned_completion_resource - 1); }
  service.counters.owned_bytes -= job.bytes;
  service.counters.retired++;
  *job = {};
@@ -695,9 +883,23 @@ fn void delta_host_retire(DeltaHostService* service, DeltaHostJob* job)
 // native threads never receive a NetRef or touch graph arenas/type registries.
 fn bool DeltaHostService.pump(&self)
 {
- if (!self.initialized || self.stopping) { return false; }
+ if (!self.initialized || self.owner != self || self.stopping) { return false; }
  self.mutex.lock();
  defer self.mutex.unlock();
+ if (!delta_host_refresh_types(self))
+ { delta_net_fail(self.runtime, "Native boundary type snapshot exceeds its limit"); return false; }
+ foreach (&request : self.runtime.effects.requests)
+ {
+  if (!request.active || self.runtime.net.nodes.contains_ref(request.operation_node)) { continue; }
+  request.cancelled = true;
+  if (!request.submitted) { *request = {}; self.runtime.effects.request_count--; continue; }
+  foreach (&job : self.jobs)
+  {
+   if (job.state == HOST_JOB_FREE || !delta_host_token_equal(job.request.token, request.token)) { continue; }
+   if (!job.cancelled) { job.cancelled = true; self.counters.cancelled++; }
+   if (job.state == HOST_JOB_QUEUED) { job.state = HOST_JOB_COMPLETE; }
+  }
+ }
  bool progress;
  for (;;)
  {
@@ -705,6 +907,10 @@ fn bool DeltaHostService.pump(&self)
   foreach (&job : self.jobs)
   { if (job.state != HOST_JOB_FREE && (!oldest || job.request.token.sequence < oldest.request.token.sequence)) { oldest = job; } }
   if (!oldest || oldest.state != HOST_JOB_COMPLETE) { break; }
+  bool earlier_external;
+  foreach (&pending : self.runtime.effects.requests)
+  { if (pending.active && pending.token.sequence < oldest.request.token.sequence) { earlier_external = true; break; } }
+  if (earlier_external && !self.runtime.failed) { break; }
   DeltaNetExternalRequest* request = delta_net_request_find(self.runtime, oldest.request.token, true);
   if (request && !oldest.cancelled && !self.runtime.failed)
   {
@@ -744,8 +950,12 @@ fn bool DeltaHostService.pump(&self)
    job.call = { .abi_major = DELTA_HOST_ABI_MAJOR, .abi_minor = DELTA_HOST_ABI_MINOR,
     .token = request.token, .effect = request.effect, .operation = request.operation,
     .source_order = request.source_order, .effect_epoch = request.effect_epoch,
-    .service = self, .arguments = job.arguments[:request.arity] };
+    .service = self };
    bool valid = request.arity <= DELTA_HOST_MAX_ARGUMENTS && request.arity == binding.arity;
+   PracticalAgent* operation = &self.runtime.net.nodes.get_ref(request.operation_node).agent.practical;
+   valid = valid && delta_host_operation_valid(self.runtime, &self.runtime.image.operations[operation.descriptor])
+    && (delta_host_supported_result(self, request.result_type) || binding.contract.resource_result);
+   if (valid) { job.call.arguments = job.arguments[:request.arity]; }
    for (usz i = 0; valid && i < request.arity; i++)
    { valid = delta_host_argument(self, job, delta_net_request_argument(self.runtime, request.token, i), &job.arguments[i]); }
    if (!valid)
@@ -757,15 +967,30 @@ fn bool DeltaHostService.pump(&self)
    progress = true;
   }
  }
+ foreach (&job : self.jobs)
+ {
+  if (job.state != HOST_JOB_QUEUED) { continue; }
+  if (self.runtime.failed)
+  { job.cancelled = true; job.state = HOST_JOB_COMPLETE; self.counters.cancelled++; continue; }
+  job.blocked_by_external = false;
+  if (job.binding.contract.observation != HOST_PURE)
+  {
+   foreach (&pending : self.runtime.effects.requests)
+   {
+    if (pending.active && !pending.submitted && pending.token.sequence < job.request.token.sequence)
+    { job.blocked_by_external = true; break; }
+   }
+  }
+ }
  DeltaHostJob* synchronous = delta_host_next_job(self, 0, true);
- if (synchronous) { delta_host_invoke(self, synchronous); progress = true; }
+ if (!self.runtime.failed && synchronous) { delta_host_invoke(self, synchronous); progress = true; }
  self.available.broadcast();
  return progress;
 }
 
 fn bool DeltaHostService.has_work(&self)
 {
- if (!self.initialized) { return false; }
+ if (!self.initialized || self.owner != self) { return false; }
  self.mutex.lock();
  defer self.mutex.unlock();
  foreach (&job : self.jobs) { if (job.state != HOST_JOB_FREE) { return true; } }
@@ -774,6 +999,7 @@ fn bool DeltaHostService.has_work(&self)
 
 fn DeltaHostCounters DeltaHostService.snapshot(&self)
 {
+ if (self.owner != self) { return {}; }
  if (!self.initialized) { return self.counters; }
  self.mutex.lock(); defer self.mutex.unlock();
  return self.counters;
@@ -785,6 +1011,7 @@ fn DeltaHostCounters DeltaHostService.snapshot(&self)
 fn bool DeltaHostService.shutdown(&self)
 {
  if (!self.initialized) { return true; }
+ if (self.owner != self) { return false; }
  self.mutex.lock();
  self.stopping = true;
  foreach (&job : self.jobs)
@@ -819,6 +1046,7 @@ fn bool DeltaHostService.shutdown(&self)
   binding.key.deinit(mem);
  }
  alloc::free(mem, self.bindings); alloc::free(mem, self.jobs); alloc::free(mem, self.workers);
+ alloc::free(mem, self.boundary_types);
  self.available.destroy(); self.completed.destroy(); self.mutex.destroy();
  self.runtime.host = null;
  self.initialized = false;

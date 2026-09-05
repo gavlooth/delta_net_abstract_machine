@@ -13,13 +13,16 @@
   "sources": [ "src/**" ],
   // Test sources compiled for all targets.
   "test-sources": [ "test/**" ],
-  // Vendored MIR 1.0.0 native backend and its direct GNU C11 bridge.
+  // Generated native net kernels and dynamically loaded Vulkan graph execution.
   "c-sources": [
     "lib/mir/mir.c",
     "lib/mir/mir-gen.c",
-    "csource/mitos_mir_bridge.c"
+    "csource/mitos_mir_bridge.c",
+    "csource/mitos_vulkan_bridge.c",
+    "csource/mitos_vulkan_net.c"
   ],
   "c-include-dirs": [ "lib/mir", "csource" ],
+  "linked-libraries": [ "dl" ],
   "cflags": "-std=gnu11 -D_GNU_SOURCE -include stdarg.h -include alloca.h",
   // Build location, relative to project file.
   "build-dir": "build",

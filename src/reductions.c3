@@ -42,6 +42,8 @@ left.node_id = left_eraser_id;
 left.slot.type = PRINCIPAL;
 right.node_id = right_eraser_id;
 right.slot.type = PRINCIPAL;
+net_publish_eraser(net, left_eraser_id);
+net_publish_eraser(net, right_eraser_id);
 (void)erase_redex(net, fan_id, eraser_id, wire_id, fan_port_id, eraser_port_id);
 }
 
@@ -363,13 +365,6 @@ fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
    (usz)stable_slot_arena::StableSlotPage{InterfacePort}::size,
    &component
   )
-  || !replicator_footprint_add(*bytes, component, bytes)
-  || !replicator_current_arena_bytes(
-   net.effects.continuations.pages.size,
-   net.effects.continuations.pages.capacity,
-   (usz)stable_slot_arena::StableSlotPage{EffectContinuation}::size,
-   &component
-  )
   || !replicator_footprint_add(*bytes, component, bytes)) return false;
 
  if (!net.node_payload_bytes_accounted
@@ -380,39 +375,6 @@ fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
    != mitos_storage::StorageError.STORAGE_OK
   || !replicator_footprint_add(*bytes, component, bytes)) return false;
 
- usz commit_allocation_count = net.effects.commit_allocation_count;
- if (commit_allocation_count < net.effects.commits.len)
- {
-  commit_allocation_count = net.effects.commits.len;
- }
- if (!replicator_footprint_multiply(
-   commit_allocation_count, (usz)OrderedEffectCommit::size, &component
-  )
-  || !replicator_footprint_add(*bytes, component, bytes)
-  || !replicator_footprint_multiply(
-   net.effects.continuation_index.node_heads.len,
-   (usz)SlotId::size,
-   &component
-  )
-  || !replicator_footprint_add(*bytes, component, bytes)
-  || !replicator_footprint_multiply(
-   net.effects.continuation_index.node_tails.len,
-   (usz)SlotId::size,
-   &component
-  )
-  || !replicator_footprint_add(*bytes, component, bytes)
-  || !replicator_footprint_multiply(
-   net.effects.continuation_index.links.len,
-   (usz)PracticalContinuationLink::size,
-   &component
-  )
-  || !replicator_footprint_add(*bytes, component, bytes)
-  || !replicator_footprint_multiply(
-   net.effects.continuation_index.effect_buckets.len,
-   (usz)NetRef::size,
-   &component
-  )
-  || !replicator_footprint_add(*bytes, component, bytes)) return false;
  return true;
 }
 
@@ -758,6 +720,7 @@ NetRef eraser_id)
 Port* auxiliary_port = net.ports.get_ref(auxiliary_id);
 auxiliary_port.node_id = auxiliary_eraser_id;
 auxiliary_port.slot = { .type = PRINCIPAL };
+net_publish_eraser(net, auxiliary_eraser_id);
 }
 
 // Remove the original replicator, the interacting eraser, their
@@ -771,471 +734,21 @@ replicator_principal,
 eraser_port
 );
 }
-fn bool commit_ordered_effect(Net* net, NetRef continuation_ref)
-{
-	if (!net.effects.continuations.contains_ref(continuation_ref)) return false;
-	EffectContinuation* continuation = net.effects.continuations.get_ref(continuation_ref);
-	if (!continuation.ordered || continuation.resumes_used) return true;
-	while (net.effects.committed < net.effects.commits.len)
-	{
-		OrderedEffectCommit* next =
-			&net.effects.commits[net.effects.committed];
-		if (net.effects.continuations.contains_ref(next.continuation)) break;
-		next.committed = true;
-		net.effects.committed++;
-	}
-	if (net.effects.committed >= net.effects.commits.len) return false;
-	OrderedEffectCommit* next = &net.effects.commits[net.effects.committed];
-	if (next.continuation != continuation_ref) return false;
-	next.committed = true;
-	net.effects.committed++;
-	return true;
-}
-
-fn bool resume_effect_continuation(Net* net, NetRef continuation_ref)
-{
-	if (!net.effects.continuations.contains_ref(continuation_ref)) return false;
-	EffectContinuation* continuation = net.effects.continuations.get_ref(continuation_ref);
-	if (continuation.effect_epoch != net.effects.execution_epoch
-		|| continuation.state == CONTINUATION_ERASED) return false;
-	if (!continuation.multi && continuation.resumes_used)
-	{
-		return false;
-	}
-	if (continuation.multi && continuation.resumes_used >= continuation.resume_count)
-	{
-		return false;
-	}
-	if (!commit_ordered_effect(net, continuation_ref)) return false;
-	continuation.resumes_used++;
-	continuation.state = continuation.multi
-		? CONTINUATION_REPLICATED : CONTINUATION_RESUMED;
-	return true;
-}
-
-
-fn usz practical_effect_index_capacity(usz count) @private
-{
- if (!count) return 0;
- if (count > (usz::max - 1) / 2) return 0;
- usz required = count * 2 + 1;
- usz capacity = 1;
- while (capacity < required)
- {
-  if (capacity > usz::max / 2) return 0;
-  capacity *= 2;
- }
- return capacity;
-}
-
-fn ulong practical_effect_index_hash(
- NetRef handler,
- uint effect_id,
- uint operation_id,
- ulong effect_epoch,
- NetRef hole
-) @private
-{
- ulong hash = 1469598103934665603UL;
- hash ^= handler.id;
- hash *= 1099511628211UL;
- hash ^= handler.generation;
- hash *= 1099511628211UL;
- hash ^= (ulong)effect_id;
- hash *= 1099511628211UL;
- hash ^= (ulong)operation_id;
- hash *= 1099511628211UL;
- hash ^= effect_epoch;
- hash *= 1099511628211UL;
- hash ^= hole.id;
- hash *= 1099511628211UL;
- hash ^= hole.generation;
- hash *= 1099511628211UL;
- return hash;
-}
-
-fn void practical_continuation_index_add_node(
- PracticalContinuationIndex* index,
- NetRef node,
- NetRef continuation
-) @private
-{
- if (node == INVALID_NET_REF || node.id >= (SlotId)index.node_heads.len) return;
- assert(index.links_used < index.links.len,
-  "practical continuation owner index capacity is inconsistent");
- SlotId* head = &index.node_heads[(usz)node.id];
- SlotId* tail = &index.node_tails[(usz)node.id];
- SlotId link_id = (SlotId)index.links_used++;
- index.links[(usz)link_id] = {
-  .continuation = continuation,
-  .next = stable_slot_arena::INVALID_SLOT_ID,
- };
- if (*tail == stable_slot_arena::INVALID_SLOT_ID)
- {
-  *head = link_id;
- }
- else
- {
-  index.links[(usz)*tail].next = link_id;
- }
- *tail = link_id;
-}
-
-fn bool practical_continuation_index_add_effect(
- PracticalContinuationIndex* index,
- NetRef reference,
- EffectContinuation* continuation
-) @private
-{
- usz capacity = index.effect_buckets.len;
- if (!capacity) return false;
- usz bucket = (usz)(practical_effect_index_hash(
-  continuation.handler,
-  continuation.effect_id,
-  continuation.operation_id,
-  continuation.effect_epoch,
-  continuation.hole
- ) % (ulong)capacity);
- for (usz probe = 0; probe < capacity; probe++)
- {
-  if (index.effect_buckets[bucket] == INVALID_NET_REF)
-  {
-   index.effect_buckets[bucket] = reference;
-   return true;
-  }
-  bucket++;
-  if (bucket == capacity) bucket = 0;
- }
- return false;
-}
-
-fn bool practical_continuation_index_build(
- Net* net,
- PracticalContinuationIndex* index
-) @private
-{
- index.free();
- usz live_count = net.effects.continuations.len();
- usz node_count = (usz)net.nodes.next_id;
- if (net.nodes.next_id > (SlotId)usz::max
-  || node_count > (usz)sz::max / (usz)SlotId::size
-  || live_count > (usz)sz::max / 6
-  || live_count * 6
-   > (usz)sz::max / (usz)PracticalContinuationLink::size) return false;
- usz effect_capacity = practical_effect_index_capacity(live_count);
- if (live_count && (!effect_capacity
-  || effect_capacity > (usz)sz::max / (usz)NetRef::size)) return false;
- if (live_count)
- {
-  usz index_bytes = 0;
-  usz component;
-  usz owned_bytes;
-  if (!replicator_footprint_multiply(
-    node_count, (usz)SlotId::size, &component
-   )
-   || !replicator_footprint_add(index_bytes, component, &index_bytes)
-   || !replicator_footprint_add(index_bytes, component, &index_bytes)
-   || !replicator_footprint_multiply(
-    live_count * 6, (usz)PracticalContinuationLink::size, &component
-   )
-   || !replicator_footprint_add(index_bytes, component, &index_bytes)
-   || !replicator_footprint_multiply(
-    effect_capacity, (usz)NetRef::size, &component
-   )
-   || !replicator_footprint_add(index_bytes, component, &index_bytes)
-   || !replicator_net_owned_bytes(net, &owned_bytes)
-   || owned_bytes > DELTA_MAX_MATERIALIZATION_BYTES
-   || index_bytes > DELTA_MAX_MATERIALIZATION_BYTES - owned_bytes)
-  {
-   return false;
-  }
- }
-
- index.allocator = net.effects.continuations.allocator;
- index.continuation_next_id = net.effects.continuations.next_id;
- index.continuation_live_count = live_count;
- index.shape_version = net.effects.continuation_shape_version;
- index.built = true;
- foreach (&commit : net.effects.commits)
- {
-  if (!net.effects.continuations.contains_ref(commit.continuation))
-  {
-   index.ordered_commit_tombstones++;
-  }
- }
- if (!live_count) return true;
- index.node_heads = alloc::new_array(
-  index.allocator, SlotId, (sz)node_count
- );
- index.node_tails = alloc::new_array(
-  index.allocator, SlotId, (sz)node_count
- );
- index.links = alloc::new_array(
-  index.allocator, PracticalContinuationLink, (sz)(live_count * 6)
- );
- index.effect_buckets = alloc::new_array(
-  index.allocator, NetRef, (sz)effect_capacity
- );
- foreach (&head : index.node_heads) *head = stable_slot_arena::INVALID_SLOT_ID;
- foreach (&tail : index.node_tails) *tail = stable_slot_arena::INVALID_SLOT_ID;
- foreach (&bucket : index.effect_buckets) *bucket = INVALID_NET_REF;
-
- for (SlotId id = 0; id < net.effects.continuations.next_id; id++)
- {
-  if (!net.effects.continuations.contains_id(id)) continue;
-  NetRef reference = net.effects.continuations.generation_ref(id);
-  EffectContinuation* continuation =
-   net.effects.continuations.get_ref(reference);
-  practical_continuation_index_add_node(
-   index, continuation.handler, reference
-  );
-  practical_continuation_index_add_node(
-   index, continuation.eraser, reference
-  );
-  practical_continuation_index_add_node(
-   index, continuation.first_replicator, reference
-  );
-  practical_continuation_index_add_node(
-   index, continuation.second_replicator, reference
-  );
-  if (net.ports.contains_ref(continuation.root))
-  {
-   practical_continuation_index_add_node(
-    index, net.ports.get_ref(continuation.root).node_id, reference
-   );
-  }
-  if (net.ports.contains_ref(continuation.hole))
-  {
-   practical_continuation_index_add_node(
-    index, net.ports.get_ref(continuation.hole).node_id, reference
-   );
-  }
-  if (!practical_continuation_index_add_effect(
-   index, reference, continuation
-  ))
-  {
-   index.free();
-   return false;
-  }
- }
- return true;
-}
-
-fn bool practical_continuation_index_ensure(
- Net* net,
- PracticalContinuationIndex* index
-) @private
-{
- if (!net.storage.identity || !net.effects.continuations.allocator) return false;
- return index.built
-  && index.shape_version == net.effects.continuation_shape_version
-  && index.continuation_next_id == net.effects.continuations.next_id
-  && index.continuation_live_count == net.effects.continuations.len()
-  ? true : practical_continuation_index_build(net, index);
-}
-
-fn bool practical_continuation_references_node(
- Net* net,
- EffectContinuation* continuation,
- NetRef node
-) @private
-{
- if (continuation.handler == node || continuation.eraser == node
-  || continuation.first_replicator == node
-  || continuation.second_replicator == node) return true;
- if (net.ports.contains_ref(continuation.root)
-  && net.ports.get_ref(continuation.root).node_id == node) return true;
- return net.ports.contains_ref(continuation.hole)
-  && net.ports.get_ref(continuation.hole).node_id == node;
-}
-
-// Retired continuations are tombstones until they occupy a fixed fraction of
-// the logical queue. Stable in-place compaction performs one paid scan and
-// cannot fail for lack of a second queue allocation.
-fn void practical_maybe_compact_effect_commits(
- Net* net,
- PracticalContinuationIndex* index
-) @private
-{
- usz count = net.effects.commits.len;
- if (!count)
- {
-  index.ordered_commit_tombstones = 0;
-  net.effects.committed = 0;
-  return;
- }
- usz threshold = count / 4;
- if (count % 4) threshold++;
- if (index.ordered_commit_tombstones < threshold) return;
-
- if (net.effects.commit_allocation_count < count)
- {
-  net.effects.commit_allocation_count = count;
- }
- usz retained_count = 0;
- usz retained_committed = 0;
- foreach (commit_index, &commit : net.effects.commits)
- {
-  if (!net.effects.continuations.contains_ref(commit.continuation)) continue;
-  if (retained_count != (usz)commit_index)
-  {
-   net.effects.commits[retained_count] = *commit;
-  }
-  retained_count++;
-  if ((usz)commit_index < net.effects.committed) retained_committed++;
- }
- if (!retained_count)
- {
-  mem::free(net.effects.commits);
-  net.effects.commits = { };
-  net.effects.commit_allocation_count = 0;
-  net.effects.committed = 0;
-  index.ordered_commit_tombstones = 0;
-  return;
- }
- net.effects.commits = net.effects.commits[:(sz)retained_count];
- net.effects.committed = retained_committed;
- index.ordered_commit_tombstones = 0;
-}
-
-fn bool practical_continuation_is_consumed(
- Net* net,
- EffectContinuation* continuation,
- NetRef first_id,
- NetRef second_id
-) @private
-{
- if (continuation.handler == first_id || continuation.handler == second_id
-  || continuation.eraser == first_id || continuation.eraser == second_id)
- {
-  return true;
- }
- if (net.ports.contains_ref(continuation.root))
- {
-  NetRef owner = net.ports.get_ref(continuation.root).node_id;
-  if (owner == first_id || owner == second_id) return true;
- }
- if (net.ports.contains_ref(continuation.hole))
- {
-  NetRef owner = net.ports.get_ref(continuation.hole).node_id;
-  if (owner == first_id || owner == second_id) return true;
- }
- return false;
-}
-
-fn void practical_retire_continuations_for_node(
- Net* net,
- PracticalContinuationIndex* index,
- NetRef indexed_node,
- NetRef first_id,
- NetRef second_id,
- usz* retired_ordered
-) @private
-{
- if (indexed_node.id >= (SlotId)index.node_heads.len) return;
- SlotId* cursor = &index.node_heads[(usz)indexed_node.id];
- while (*cursor != stable_slot_arena::INVALID_SLOT_ID)
- {
-  PracticalContinuationLink* link = &index.links[(usz)*cursor];
-  SlotId next = link.next;
-  if (!net.effects.continuations.contains_ref(link.continuation))
-  {
-   *cursor = next;
-   continue;
-  }
-  EffectContinuation* continuation =
-   net.effects.continuations.get_ref(link.continuation);
-  if (!practical_continuation_references_node(
-   net, continuation, indexed_node
-  ))
-  {
-   *cursor = next;
-   continue;
-  }
-  if (!practical_continuation_is_consumed(
-   net, continuation, first_id, second_id
-  ))
-  {
-   cursor = &link.next;
-   continue;
-  }
-
-  NetRef reference = link.continuation;
-  NetRef first_resource = continuation.first_replicator;
-  NetRef second_resource = continuation.second_replicator;
-  bool ordered = continuation.ordered;
-  practical_continuation_index_invalidate(net);
-  continuation.first_replicator = INVALID_NET_REF;
-  continuation.second_replicator = INVALID_NET_REF;
-  if (first_resource != first_id && first_resource != second_id
-   && net.nodes.contains_ref(first_resource))
-  {
-   destroy_node(net, first_resource);
-  }
-  if (second_resource != first_id && second_resource != second_id
-   && net.nodes.contains_ref(second_resource))
-  {
-   destroy_node(net, second_resource);
-  }
-  if (net.nodes.contains_ref(continuation.handler))
-  {
-   Node* handler = net.nodes.get_ref(continuation.handler);
-   if (handler.type == HANDLER_AGENT
-    && handler.agent.practical.continuation == reference)
-   {
-    handler.agent.practical.continuation = INVALID_NET_REF;
-   }
-  }
-  if (net.effects.continuations.erase(reference))
-  {
-   assert(index.continuation_live_count > 0,
-    "practical continuation index length underflow");
-   index.continuation_live_count--;
-   index.shape_version = net.effects.continuation_shape_version;
-   index.built = true;
-   if (ordered) (*retired_ordered)++;
-  }
-  *cursor = next;
- }
-}
-
-fn void practical_retire_continuations(
- Net* net,
- PracticalContinuationIndex* index,
- NetRef first_id,
- NetRef second_id
-) @private
-{
- usz retired_ordered = 0;
- practical_retire_continuations_for_node(
-  net, index, first_id, first_id, second_id, &retired_ordered
- );
- practical_retire_continuations_for_node(
-  net, index, second_id, first_id, second_id, &retired_ordered
- );
- if (!retired_ordered) return;
- assert(retired_ordered <= usz::max - index.ordered_commit_tombstones,
-  "ordered effect tombstone count overflow");
- index.ordered_commit_tombstones += retired_ordered;
- practical_maybe_compact_effect_commits(net, index);
-}
 
 fn bool practical_eraser_reduction(
  Net* net,
- PracticalContinuationIndex* index,
  NetRef practical_id,
  NetRef eraser_id
 )
 {
  // Storage retirement is the commit point: a stale owner leaves every graph
- // record and continuation untouched so the same redex can be diagnosed.
+ // record untouched so the same redex can be diagnosed.
  if (!practical_agent_can_drop(net, practical_id)
   || !practical_agent_retire_storage(net, practical_id)) return false;
  Node* practical = net.nodes.get_ref(practical_id);
  Node* eraser = net.nodes.get_ref(eraser_id);
  NetRef practical_principal = practical.agent.practical.principal;
  NetRef eraser_principal = eraser.agent.eraser.principal;
- practical_retire_continuations(net, index, practical_id, eraser_id);
  NetRef principal_wire = net.ports.get_ref(practical_principal).wire_id;
  NetRef[] auxiliaries = practical.agent.practical.auxiliaries;
  foreach (auxiliary : auxiliaries)
@@ -1247,23 +760,18 @@ fn bool practical_eraser_reduction(
   Port* port = net.ports.get_ref(auxiliary);
   port.node_id = auxiliary_eraser;
   port.slot = { .type = PRINCIPAL };
+  net_publish_eraser(net, auxiliary_eraser);
  }
  return erase_redex(
   net, practical_id, eraser_id, principal_wire,
   practical_principal, eraser_principal
  );
 }
-fn bool practical_value_agent(AgentType type) @private
-{
- return type == I64_AGENT || type == STRING_AGENT || type == CONSTRUCTOR_AGENT
-  || type == TYPE_VALUE_AGENT || type == LAMBDA_AGENT || type == ARRAY_AGENT;
-}
 
 
 
 fn bool practical_pair_consume(
  Net* net,
- PracticalContinuationIndex* continuation_index,
  NetRef first_id,
  NetRef second_id,
  NetRef principal_wire,
@@ -1276,9 +784,6 @@ fn bool practical_pair_consume(
  if (!practical_agent_pair_can_drop(net, first_id, second_id)) return false;
  if (!practical_agent_retire_storage(net, first_id)
   || !practical_agent_retire_storage(net, second_id)) return false;
- practical_retire_continuations(
-  net, continuation_index, first_id, second_id
- );
  Node* first = net.nodes.get_ref(first_id);
  Node* second = net.nodes.get_ref(second_id);
  NetRef[] first_auxiliaries = first.agent.practical.auxiliaries;
@@ -1299,6 +804,7 @@ fn bool practical_pair_consume(
   Port* port = net.ports.get_ref(port_ref);
   port.node_id = eraser_ref;
   port.slot = { .type = PRINCIPAL };
+  net_publish_eraser(net, eraser_ref);
  }
  for (usz index = common; index < second_auxiliaries.len; index++)
  {
@@ -1310,6 +816,7 @@ fn bool practical_pair_consume(
   Port* port = net.ports.get_ref(port_ref);
   port.node_id = eraser_ref;
   port.slot = { .type = PRINCIPAL };
+  net_publish_eraser(net, eraser_ref);
  }
  for (usz index = 0; index < common; index++)
  {
@@ -1324,45 +831,9 @@ fn bool practical_pair_consume(
  return true;
 }
 
-fn NetRef practical_effect_continuation(
- Net* net,
- PracticalContinuationIndex* index,
- NetRef handler_ref,
- PracticalAgent* effect
-) @private
-{
- usz capacity = index.effect_buckets.len;
- if (!capacity) return INVALID_NET_REF;
- usz bucket = (usz)(practical_effect_index_hash(
-  handler_ref,
-  effect.effect_id,
-  effect.operation_id,
-  effect.effect_epoch,
-  effect.principal
- ) % (ulong)capacity);
- for (usz probe = 0; probe < capacity; probe++)
- {
-  NetRef reference = index.effect_buckets[bucket];
-  if (reference == INVALID_NET_REF) return INVALID_NET_REF;
-  if (net.effects.continuations.contains_ref(reference))
-  {
-   EffectContinuation* continuation =
-    net.effects.continuations.get_ref(reference);
-   if (continuation.handler == handler_ref
-    && continuation.effect_id == effect.effect_id
-    && continuation.operation_id == effect.operation_id
-    && continuation.effect_epoch == effect.effect_epoch
-    && continuation.hole == effect.principal) return reference;
-  }
-  bucket++;
-  if (bucket == capacity) bucket = 0;
- }
- return INVALID_NET_REF;
-}
 
 fn bool practical_pair_reduction(
  Net* net,
- PracticalContinuationIndex* index,
  NetRef first_id,
  NetRef second_id,
  NetRef principal_wire,
@@ -1370,8 +841,7 @@ fn bool practical_pair_reduction(
  NetRef second_principal
 ) @private
 {
- // Reject stale storage before effect/continuation matching can mutate either
- // node or the ordered-effect state.
+ // Reject stale storage before mutating either graph-owned value.
  if (!practical_agent_pair_can_drop(net, first_id, second_id)) return false;
  Node* first_node = net.nodes.get_ref(first_id);
  Node* second_node = net.nodes.get_ref(second_id);
@@ -1389,122 +859,16 @@ fn bool practical_pair_reduction(
    && first.payload == second.payload
    && practical_agent_payload_equal(net, first_type, first, second);
  }
- else if ((first_type == APPLY_AGENT && second_type == LAMBDA_AGENT)
-  || (second_type == APPLY_AGENT && first_type == LAMBDA_AGENT)
-  || (first_type == MATCH_AGENT && second_type == CONSTRUCTOR_AGENT)
-  || (second_type == MATCH_AGENT && first_type == CONSTRUCTOR_AGENT)
-  || (first_type == PARALLEL_JOIN_AGENT && second_type == PARALLEL_ROOT_AGENT)
-  || (second_type == PARALLEL_JOIN_AGENT && first_type == PARALLEL_ROOT_AGENT))
- {
-  consume = true;
- }
- else if ((first_type == LET_AGENT && practical_value_agent(second_type))
-  || (second_type == LET_AGENT && practical_value_agent(first_type))
-  || (first_type == TYPE_ASSERTION_AGENT && practical_value_agent(second_type))
-  || (second_type == TYPE_ASSERTION_AGENT && practical_value_agent(first_type))
-  || (first_type == GENERIC_DISPATCH_AGENT && practical_value_agent(second_type))
-  || (second_type == GENERIC_DISPATCH_AGENT && practical_value_agent(first_type))
-  || (first_type == GENERIC_CALL_AGENT && practical_value_agent(second_type))
-  || (second_type == GENERIC_CALL_AGENT && practical_value_agent(first_type))
-  || (first_type == PRIMITIVE_OP_AGENT && practical_value_agent(second_type))
-  || (second_type == PRIMITIVE_OP_AGENT && practical_value_agent(first_type)))
- {
-  consume = true;
- }
- else if ((first_type == HANDLER_AGENT && second_type == EFFECT_AGENT)
-  || (second_type == HANDLER_AGENT && first_type == EFFECT_AGENT))
- {
-  NetRef handler_ref = first_type == HANDLER_AGENT ? first_id : second_id;
-  PracticalAgent* handler = first_type == HANDLER_AGENT ? first : second;
-  PracticalAgent* effect = first_type == EFFECT_AGENT ? first : second;
-  NetRef continuation = practical_effect_continuation(
-   net, index, handler_ref, effect
-  );
-  if (continuation == INVALID_NET_REF) return false;
-  handler.continuation = continuation;
-  effect.continuation = continuation;
-  consume = true;
- }
- else if ((first_type == RESUME_AGENT && second_type == HANDLER_AGENT)
-  || (second_type == RESUME_AGENT && first_type == HANDLER_AGENT))
- {
-  PracticalAgent* resume = first_type == RESUME_AGENT ? first : second;
-  PracticalAgent* handler = first_type == HANDLER_AGENT ? first : second;
-  NetRef continuation = resume.continuation != INVALID_NET_REF
-   ? resume.continuation : handler.continuation;
-  if (!resume_effect_continuation(net, continuation)) return false;
-  consume = true;
- }
- else if ((first_type == ABORT_AGENT && second_type == HANDLER_AGENT)
-  || (second_type == ABORT_AGENT && first_type == HANDLER_AGENT))
- {
-  PracticalAgent* handler = first_type == HANDLER_AGENT ? first : second;
-  PracticalAgent* abort = first_type == ABORT_AGENT ? first : second;
-  if (!net.effects.continuations.contains_ref(handler.continuation)) return false;
-  EffectContinuation* continuation =
-   net.effects.continuations.get_ref(handler.continuation);
-  practical_continuation_index_invalidate(net);
-  continuation.state = CONTINUATION_ERASED;
-  continuation.eraser = abort.auxiliaries.len
-   ? net.ports.get_ref(abort.auxiliaries[abort.auxiliaries.len - 1]).node_id
-   : INVALID_NET_REF;
-  consume = true;
- }
 
  if (!consume) return false;
  return practical_pair_consume(
-  net, index, first_id, second_id,
+  net, first_id, second_id,
   principal_wire, first_principal, second_principal
  );
 }
 
-fn bool continuation_owns_resource_node(
- Net* net,
- PracticalContinuationIndex* index,
- NetRef node
-) @private
-{
- if (node.id >= (SlotId)index.node_heads.len) return false;
- SlotId* cursor = &index.node_heads[(usz)node.id];
- while (*cursor != stable_slot_arena::INVALID_SLOT_ID)
- {
-  PracticalContinuationLink* link = &index.links[(usz)*cursor];
-  if (!net.effects.continuations.contains_ref(link.continuation))
-  {
-   *cursor = link.next;
-   continue;
-  }
-  EffectContinuation* continuation =
-   net.effects.continuations.get_ref(link.continuation);
-  if (!practical_continuation_references_node(net, continuation, node))
-  {
-   *cursor = link.next;
-   continue;
-  }
-  if (continuation.eraser == node
-   || continuation.first_replicator == node
-   || continuation.second_replicator == node) return true;
-  cursor = &link.next;
- }
- return false;
-}
 
-fn bool continuation_owns_either_resource_node(
- Net* net,
- PracticalContinuationIndex* index,
- NetRef first,
- NetRef second
-) @private
-{
- return continuation_owns_resource_node(net, index, first)
-  || continuation_owns_resource_node(net, index, second);
-}
-
-fn bool practical_interact(
- Net* net,
- PracticalContinuationIndex* index,
- NetRef wire_id
-) @private
+fn bool interact(Net* net, NetRef wire_id)
 {
  // Queued work may carry a retired generation. Reject it before dereference.
  // Practical interactions require the CPU scheduler's coordinator quiescence.
@@ -1516,9 +880,6 @@ fn bool practical_interact(
  Port* port_b = net.ports.get_ref(port_b_id);
  NetRef node_a_id = port_a.node_id;
  NetRef node_b_id = port_b.node_id;
- if (continuation_owns_either_resource_node(
-  net, index, node_a_id, node_b_id
- )) return false;
  AgentType type_a = net.nodes.get_ref(node_a_id).type;
  AgentType type_b = net.nodes.get_ref(node_b_id).type;
 
@@ -1538,7 +899,7 @@ fn bool practical_interact(
   }
   else if (is_practical_agent_type(type_b))
   {
-   return practical_eraser_reduction(net, index, node_b_id, node_a_id);
+   return practical_eraser_reduction(net, node_b_id, node_a_id);
   }
   else
   {
@@ -1558,7 +919,7 @@ fn bool practical_interact(
   }
   else if (is_practical_agent_type(type_a))
   {
-   return practical_eraser_reduction(net, index, node_a_id, node_b_id);
+   return practical_eraser_reduction(net, node_a_id, node_b_id);
   }
   else
   {
@@ -1586,7 +947,7 @@ fn bool practical_interact(
  if (is_practical_agent_type(type_a) && is_practical_agent_type(type_b))
  {
   return practical_pair_reduction(
-   net, index, node_a_id, node_b_id,
+   net, node_a_id, node_b_id,
    wire_id, port_a_id, port_b_id
   );
  }
@@ -1594,9 +955,3 @@ fn bool practical_interact(
  return false;
 }
 
-fn bool interact(Net* net, NetRef wire_id)
-{
- PracticalContinuationIndex* index = &net.effects.continuation_index;
- if (!practical_continuation_index_ensure(net, index)) return false;
- return practical_interact(net, index, wire_id);
-}

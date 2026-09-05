@@ -214,7 +214,7 @@ fn DeltaLeafResult delta_net_native_rewrite(Net* net, NetRef incoming, bool comm
  { return { .status = DELTA_LEAF_ERROR, .demand_port = delta_net_abstract_machine::INVALID_NET_REF, .diagnostic = "invalid native net context" }; }
  DeltaNetRuntime* runtime = native.runtime;
  if (net != runtime.net || runtime.failed || !net.ports.contains_ref(incoming)
-  || runtime.effects && runtime.effects.state == NET_REQUEST_SUSPENDED || !net_native_identity(native))
+  || !net_native_identity(native))
  { return delta_net_abstract_machine::delta_net_rewrite(net, incoming, commit, runtime); }
  NetRef reference = net.ports.get_ref(incoming).node_id;
  if (!net.nodes.contains_ref(reference) || net.nodes.get_ref(reference).type != NET_OPERATION_AGENT)

@@ -1,16 +1,15 @@
 # Mitos syntax
 
-Mitos source files use the `.mitos` extension. An executable source graph must provide a zero-argument `main()` in its entry module; imported libraries need no entry point. Parsing and validation produce an owned typed `DeltaProgram`; the Delta runtime, MIR JIT, REPL, and AOT consume that same semantic image.
+Mitos source files use the `.mitos` extension. An executable source graph must provide a zero-argument `main()` in its entry module; imported libraries need no entry point. Parsing and validation produce owned typed compile-time IR, then compilation produces a `DeltaExecutableImage` shared by execution routes.
 
-Surface syntax is parsed to establish declarations and ownership, then lowered to the typed Delta image that defines execution. The ordinary runtime and the MIR backend consume that image; MIR preserves Delta-first semantics and performs runtime `TypeId` dispatch whenever a call tuple is not statically concrete rather than compiling an abstract tuple as a concrete dispatch choice.
+Bindings, calls, and closures compile to finite Fan subnets. Practical language
+operations reduce on that graph; results are read from the reduced graph.
+MIR specializes eligible local net reductions, while unresolved tuples retain
+runtime `TypeId` dispatch and unspecialized regions remain ordinary graph work.
+Dynamic values, effects, State, Cells, and suspension do not select a separate
+evaluator. Native failures never restart or replay the program.
 
-MIR's dynamic dispatch does not make every dynamic value usable by every native
-primitive. For example, unannotated enum payloads returned through a match can
-remain nonconcrete at an integer operation: generic `run` evaluates the program,
-but `jit` and MIR-selected `aot-run` reject it. Concrete payload and result
-annotations enable that path. Backend selection never retries a native failure.
-
-**Runtime scope:** this reference describes current language behavior. An owned image does not imply completed net-native execution: the practical evaluator still recursively evaluates `DeltaNode`s and reifies values. The [canonical runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) targets sharing-preserving executable Delta nets with serial reference, automatic parallel CPU, and Vulkan-compute evaluation—not FFI-only GPU acceleration—without changing the eager spread/gather or deterministic effects/error contracts below.
+**Runtime scope:** this reference defines language behavior across executable-net backends. The [canonical runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) requires sharing, automatic CPU scheduling, actual Vulkan graph reduction, deterministic effects/errors, and measured acceptance. Backend implementations alone do not prove its performance or complete cross-backend coverage gates.
 
 ## Source modules
 
@@ -175,7 +174,7 @@ twice := do(f, value):
 end
 ```
 
-The Delta runtime supports closure values. MIR specializes concrete named calls and retains runtime `TypeId` dispatch whenever closure provenance is statically recoverable, including immutable bindings, returned wrappers, constructor fields, and match bindings. Distinct effectful closures selected by a branch or carried in a spread require the `DYNAMIC_EFFECT_CLOSURES` capability: `run` and `aot-run` execute them through generic Delta, while `jit` rejects them before MIR emission. This closure capability is independent of the separately unsupported `SUSPENSION` capability described below; dynamic closures are not the only reason a program can be ineligible for MIR. Both routes are explicit required-feature negotiation, not fallback after native failure.
+Closure values preserve lexical captures through bindings, returned wrappers, constructor fields, and matches. Dynamic effectful closures require `DYNAMIC_EFFECT_CLOSURES`; retained host completion separately requires `SUSPENSION`. These are capabilities of the shared graph runtime, not whole-program exclusions for `jit`. Native specialization preserves the same runtime dispatch, handlers, and ownership boundaries.
 
 ## Deterministic spreads
 
@@ -265,11 +264,10 @@ Pure iteration uses a loop, not a recursive call frame per element or a copy
 of the whole input per iteration. Callable intrinsics respect lexical shadowing;
 the block form remains the language construct even if `forEach` is locally bound.
 
-MIR supports pure and eligible external-host callbacks. Capturing an enclosing
-lexical handler requires `ITERATION_HANDLERS`, which direct `jit` rejects;
-`aot-run` chooses generic execution before native emission. State, Cells, host
-suspension, and unresolved effectful-closure provenance retain their existing
-capability restrictions. No failed native execution is retried generically.
+Native specialization applies locally inside iteration without replacing its
+graph cursor or handler semantics. Capturing an enclosing lexical handler
+requires `ITERATION_HANDLERS`; State, Cells, and suspension retain their
+ordinary graph contracts. No failed native execution is retried.
 
 ## Effects
 
@@ -288,7 +286,7 @@ main():
 end
 ```
 
-The result is deterministically `42`; the pending `+ 1` continuation is erased. Multi-shot handlers may resume the same continuation more than once. Effect requests preserve source occurrence order across parallel roots. Operations declared on `Console` or `IO` are external host effects: execution requires a compatible versioned host helper explicitly enrolled for the operation, and absence or signature mismatch is a deterministic diagnostic rather than an interpreter fallback. A ready-only helper returns `HOST_READY` (or `HOST_FAIL`) without retaining execution; its program requires `HOST`, keeps `SUSPENSION` optional, and remains MIR-eligible. The standard `jit` path explicitly enrolls the ready-only `Console.print` helper. If a helper may return `HOST_SUSPEND` and resume later, its manifest must require `SUSPENSION`; direct `jit` then rejects before MIR emission and `aot-run` chooses generic Delta.
+The result is deterministically `42`; the pending `+ 1` continuation is erased. Multi-shot handlers may resume the same continuation more than once. Effect requests preserve source occurrence order across parallel roots. External operations require an explicitly enrolled, compatible host ABI 3.0 binding. Immediate completion returns `DELTA_HOST_READY` or `DELTA_HOST_FAIL`; retained completion uses `DELTA_HOST_SUSPEND` and requires `SUSPENSION`. The bounded host service authenticates completions and never lets native workers mutate the graph. All public graph routes enroll compatible ordered `Console.print`.
 
 The representative programs are [`examples/effects_abort.mitos`](examples/effects_abort.mitos) for one-shot abort/eraser cleanup, [`examples/effects.mitos`](examples/effects.mitos) for multi-shot resumption, and [`examples/effects_parallel.mitos`](examples/effects_parallel.mitos) for parallel effects with source-ordered joins.
 
@@ -296,7 +294,7 @@ The representative programs are [`examples/effects_abort.mitos`](examples/effect
 
 `handle COMPUTATION with state := INITIAL:` creates a lexical immutable state snapshot. The state name is visible in operation and return clauses. Stateful clause resumption uses `resumeWithState(value, next_state)`, which commits that explicit next state; stateless resumption remains `resume(value)`. Each multi-shot resumption starts from its own explicit snapshot in source order. A clause that does not resume aborts the continuation without committing a new state. Nested handlers select the nearest lexical handler.
 
-[`examples/state.mitos`](examples/state.mitos) implements `State.get` and `State.put` and returns the computation result plus final state in an immutable nominal `StateResult`. Stateful handler images require `HANDLER_STATE`: `run`, the REPL, and `aot-run` execute them through generic Delta; direct `jit` rejects the unsupported capability before MIR emission.
+[`examples/state.mitos`](examples/state.mitos) implements `State.get` and `State.put` and returns the computation result plus final state in an immutable nominal `StateResult`. Stateful handler images require `HANDLER_STATE`; enabling native specialization does not replace their graph semantics.
 
 ### Affine Cells
 
@@ -313,7 +311,7 @@ end
 
 A live cell owns one runtime-local, authenticated, generation-bearing `COPY_AFFINE` storage lease. `read` and `write` validate the element type, runtime, program, generation, bounds, and lifecycle. `freeze` consumes the affine lease and returns the immutable payload. Frozen, stale, released, foreign-runtime, and foreign-program capabilities fail before access.
 
-Live cells cannot be placed in copied constructors, arrays, or spreads, passed to `gather`, captured by a multi-shot continuation, shared by simultaneous parallel roots, exposed through external host ABI 2.0, serialized, reified as a practical value, or returned from the runtime. Independently created branch-local cells may be frozen before a branch returns. There is no `var`, reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator; `:=` remains an immutable definition.
+Live cells cannot be placed in copied constructors, arrays, or spreads, passed to `gather`, captured by a multi-shot continuation, shared by simultaneous parallel roots, exposed through the external host ABI, serialized, or returned from the runtime. Independently created branch-local cells may be frozen before a branch returns. There is no `var`, reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator; `:=` remains an immutable definition.
 
 ## REPL persistence
 
@@ -338,11 +336,11 @@ select(x)
 
 ## AOT artifacts
 
-AOT container **5.0** is a canonical little-endian, manifest-first tagged-record image of Delta schema **5.0** with runtime helper ABI **2.1**. It stores canonical identities/owners, generic coherence, effect rows, typed layouts/copy policies, executable nodes and metadata, and required/optional capabilities. Every span encodes `source_id`. The bounded source-name/module-owner record is always present, including an empty table when appropriate; source contents are never embedded. Artifacts run without their original files. Operation descriptors retain multiplicity; there is no effect-level multiplicity field.
+AOT container **6.0** is a canonical little-endian, manifest-first tagged-record image of Delta schema **6.0**. It stores canonical identities/owners, generic coherence, effect rows, layouts/copy policies, finite executable graph templates/signatures/operations, and required/optional capabilities. Every span encodes `source_id`; a bounded source-name/module-owner record is always present, even when empty. Source contents and compile-time expression nodes are not embedded. Artifacts run without their original files. Multiplicity belongs to operation descriptors, not effects.
 
-All 13 current records are required, length-delimited ascending singletons. Container 5.0 and helper ABI 2.1 are required exactly. Higher schema minors within major 5 use required-capability negotiation; unknown optional records skip by bounded length, while unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or incoherent records fail closed. Unsupported versions are rejected without a compatibility decoder or upgrader. Before allocating decoded collections, the reader checks structural lengths/counts and a cumulative allocation budget; after reconstruction it validates semantic identities, owners, types, rows, layouts, source IDs, local mappings, graph references, and ABI requirements before execution. Runtime registries, handles, pointers, callbacks, refcounts, live resources, contexts, and resumption tokens are never serialized.
+All 10 current records are required, length-delimited ascending singletons. Container 6.0 and schema major 6 are required. Higher schema minors negotiate capabilities; unknown optional records skip by checked length. Unknown required, missing, duplicate, misflagged, out-of-order, truncated, overflowing, trailing, or incoherent records fail closed. Unsupported major layouts have no compatibility decoder/upgrader. Structural lengths/counts and cumulative allocation budgets are checked before allocation; semantic identities, types, layouts, source IDs, local mappings, and graph references are checked before execution. Runtime registries, handles, pointers, callbacks, live resources, contexts, and authority tokens are never serialized.
 
-`ARRAY_ITERATION` and `ITERATION_HANDLERS` are required capabilities where applicable; `SOURCE_MODULES` is required when the source table is nonempty, not merely because its record exists. After validation, `aot-run` uses MIR only when all required features are supported. MIR excludes `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`, `AFFINE_CELLS`, and `ITERATION_HANDLERS`. The external host ABI is **2.0**; the in-process MIR bridge separately negotiates its source-aware diagnostic ABI. The current built-in TypeIds, feature positions, and operation/agent identities are stable.
+`ARRAY_ITERATION` and `ITERATION_HANDLERS` are required where applicable; `SOURCE_MODULES` is required when the source table is nonempty. Validated artifacts execute on the graph runtime. Native specialization may replace eligible local reductions, without changing capability support or replaying failures. The external host ABI is **3.0**; the old runtime-helper ABI is removed.
 
 Source files are bounded to 16 MiB each, decoded string literals to 1 MiB, and AOT artifacts to 64 MiB. Source-graph limits are listed under [Source modules](#source-modules). Runtime worker counts are 1–256.
 

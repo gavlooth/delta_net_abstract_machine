@@ -12,37 +12,32 @@ net backend destination and acceptance criteria, use the
 [Delta runtime roadmap](DELTA_RUNTIME_PLAN.md). [README](../README.md) describes
 current public execution routes.
 
-## Theory, practical evaluation, and planned backends
+## Theory and executable runtime backends
 
 These are distinct layers:
 
 - **The mathematical ΔK system** translates unrestricted lambda terms to canonical
   nets, reduces them using interactions plus ordered canonicalization, and reads
   the resulting canonical net back to a lambda term.
-- **The current practical Mitos evaluator** operates on source-free `DeltaProgram`
-  nodes. In [mitos_typed_runtime.c3](../src/mitos_typed_runtime.c3),
-  `run_typed_delta_program` invokes `typed_delta_evaluate`, which dispatches on
-  node kinds and recursively evaluates inputs and bodies. Selected-root parallel
-  evaluation is handled by `typed_delta_evaluate_parallel`. After obtaining a
-  typed value, `typed_delta_finish_result` uses `typed_delta_reify_value` to build
-  a result net and `readback_practical_root` to read it. Result reification is
-  not evidence that the source computation ran as graph rewrites.
-- **The planned executable-net backends** preserve sharing during source
-  computation, with a serial reference reducer, automatic parallel CPU reduction,
-  and Vulkan-compute reduction under one semantic contract. These runtime
-  milestones remain unaccepted; the roadmap is their authority. Explicit parallel
-  roots and opaque Vulkan foreign calls do not establish those capabilities.
+- **The practical Mitos runtime** reduces instantiated `DeltaExecutableImage`
+  graph templates. [mitos_net_compile.c3](../src/mitos_net_compile.c3) compiles
+  bindings, closures, and calls into executable Fan subnets; runtime data and
+  effects use the practical rules in `mitos_net_values.c3`, `mitos_net_effects.c3`,
+  and `mitos_net_iteration.c3`. Formatting reads the resulting graph directly.
+- **The backends** share this executable image. `delta_serial.c3` supplies the
+  reference demand order. `delta_cpu.c3` uses bounded worker waves and
+  generation-checked disjoint footprints, with coordinator-owned practical
+  preparation. `mitos_jit.c3` attaches generated native kernels to eligible local
+  reductions. Vulkan uses a validated pointer-free indexed representation;
+  complete device semantics and performance remain roadmap acceptance gates.
 
-Active graph machinery is separate from that distinction.
-[net_model.c3](../src/net_model.c3) defines ports, polarity, interfaces, fans,
-replicators, and practical agents.
-[delta_translate.c3](../src/delta_translate.c3) materializes a `DeltaProgram` root
-into generation-bearing slots and validates the net.
-[reductions.c3](../src/reductions.c3) contains local interactions whose mutations
-are coordinator-serialized.
-[delta_readback.c3](../src/delta_readback.c3) provides practical result readback.
-These are current code locations, not a proof that Mitos implements the complete
-lambda-net normalization algorithm below.
+[net_model.c3](../src/net_model.c3) defines ports, interfaces, fans, replicators,
+and practical agents. [net_allocation.c3](../src/net_allocation.c3) provides
+bounded graph allocation. [reductions.c3](../src/reductions.c3)
+contains core interactions; CPU worker-owned mutations require disjoint claims,
+while coordinator-only rules run at quiescence.
+These implementations do not by themselves prove the complete
+lambda-net normalization algorithm or its optimality results below.
 
 ## Lambda terms and explicit sharing
 

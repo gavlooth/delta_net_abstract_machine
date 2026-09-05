@@ -82,7 +82,7 @@ An empty array invokes no body. No implicit Spread iteration, accumulation, muta
 or early break is provided. Pure loops do not consume a recursive call frame per
 element or copy the entire input per iteration. Lexical handlers, abort/resume, State,
 and suspension preserve completed prefixes and remaining iterations. Capturing an
-enclosing effect handler is honestly generic-only under `ITERATION_HANDLERS`.
+enclosing effect handler requires `ITERATION_HANDLERS` on the shared graph runtime.
 
 ### Deterministic alternatives
 
@@ -173,15 +173,10 @@ artifact -> validated owned DeltaProgram -> capability-selected execution
   reclamation. MIR is the only native JIT and specializes the current Delta image;
   it cannot define a competing source evaluator or silently fall back after failure.
 - Concrete call tuples specialize; unresolved tuples use runtime `TypeId` dispatch.
-  MIR supports recoverable closure provenance and eligible ready-only external calls.
-  It does **not** advertise `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`,
-  `AFFINE_CELLS`, or `ITERATION_HANDLERS`. Direct `jit` rejects required exclusions
-  before emission. After validation, `aot-run` uses the same required-feature predicate
-  to select generic Delta when needed, not as recovery from native failure.
-  Feature eligibility does not prove every value representation can be specialized:
-  unannotated enum-match results used by integer primitives can still be rejected
-  as nonconcrete by MIR, while generic execution succeeds. Concrete payload/result
-  contracts support that path; native rejection does not trigger a retry.
+  MIR replaces eligible local graph reductions, not whole programs. Effects,
+  suspension, State, Cells, and dynamic closures retain the same graph execution
+  and ownership rules when native specialization is enabled. An unspecialized
+  region is not an evaluator fallback; a failed native commit is never retried.
 - REPL retains successful source declarations/bindings and reparses/lowers a fresh
   image per successful entry. Same-name/arity/parameter-signature replacement advances
   only that generic's epoch; the next applicable call observes it without world-age
@@ -189,13 +184,13 @@ artifact -> validated owned DeltaProgram -> capability-selected execution
 
 ## Persistence and host contracts
 
-The current persistence contract is **AOT container 5.0**, **Delta schema 5.0**, and
-**runtime helper ABI 2.1**. The external host-call ABI is separately **2.0**. AOT is a
-portable source-free semantic artifact, not native object/executable/library emission.
-No other major layout is decoded or upgraded.
+The current persistence contract is **AOT container 6.0 / Delta schema 6.0**.
+The external host-call ABI is **3.0**; there is no runtime-helper ABI.
+AOT is a portable source-free executable graph artifact, not native
+object/executable/library emission. Other major layouts have no decoder/upgrader.
 
 The canonical little-endian header carries major/minor versions, header length, and
-checked artifact length. A required manifest is the first tagged record. All 13
+checked artifact length. A required manifest is the first tagged record. All 10
 current records are required ascending singletons with checked payload lengths;
 the record format distinguishes REQUIRED from OPTIONAL for capability negotiation.
 Every span encodes `source_id`. Every artifact includes the bounded source-name/module-owner
@@ -210,8 +205,8 @@ observable markers, static handler roots/signatures, and required/optional capab
 Runtime registries, storage handles, pointers, callbacks, refcounts, borrowed views,
 live resources, contexts, and suspension/resumption tokens must never be serialized.
 
-Container 5.0 and helper ABI 2.1 are required exactly. Higher schema minors within
-major 5 negotiate capabilities: every required feature/record must
+Container 6.0 and schema major 6 are required. Higher schema minors within
+major 6 negotiate capabilities: every required feature/record must
 be supported, unknown optional records skip exactly by checked length, and overlapping
 required/optional feature bits fail. Reject unknown required, missing, duplicate,
 misflagged, out-of-order, feature-incoherent, truncated, overflowing, and trailing
@@ -223,19 +218,19 @@ effect/handler/resume/abort tags 32–35. `ARRAY_ITERATION`, `SOURCE_MODULES`, a
 `ITERATION_HANDLERS` are negotiated requirements where applicable.
 
 External operations require explicit enrollment of an exact compatible versioned
-operation slot. Missing or mismatched helpers fail deterministically. Ready-only
-helpers return `HOST_READY` or `HOST_FAIL`, require `HOST`, and leave `SUSPENSION`
-optional. The standard direct JIT enrolls ready-only `Console.print`. A helper that
-may retain execution and return `HOST_SUSPEND` requires `SUSPENSION` and generic Delta.
+operation slot. Missing or mismatched bindings fail deterministically. Immediate
+completion uses `DELTA_HOST_READY` or `DELTA_HOST_FAIL`; retained completion uses
+`DELTA_HOST_SUSPEND` and requires `SUSPENSION`. All public graph routes enroll
+compatible ordered `Console.print`; native specialization uses that same service.
 Borrowed ABI views cannot outlive their call. Suspension tokens are runtime-bound,
 single-consumption capabilities; stale, duplicate, cross-runtime, and persisted-token
 use must fail before resumption. Static capability requirements never confer live
 resource authority.
 
-General native binding syntax and automatic foreign-call scheduling are planned,
-not supplied by host ABI 2.0. The runtime roadmap's INV-FFI and DR gates require exact
-signature/layout, effect/dependency, resource conflict, reentrancy/affinity, blocking,
-callback/reentry, lifetime, cancellation, and exactly-once completion contracts.
+Host ABI 3.0 provides typed scalar/buffer/resource bindings and contract-driven
+foreign-call scheduling. Its metadata records signature/layout, observation order,
+resource conflicts, reentrancy/affinity, blocking, callback/reentry, lifetime,
+cancellation, and exactly-once completion requirements.
 Independent eligible calls must overlap without explicit `parallel`; ordered native
 I/O remains ordered at its actual external observation boundary. Sorting returned
 values cannot repair reordered effects, and opaque calls do not expose their internal

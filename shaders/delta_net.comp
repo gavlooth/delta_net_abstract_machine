@@ -2,19 +2,73 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #include "mitos_vulkan_layout.h"
-layout(local_size_x=1,local_size_y=1,local_size_z=1) in;
-layout(set=0,binding=0,std430) coherent buffer NetWords { uint d[]; };
-layout(push_constant) uniform Limits { uint steps; } limits;
+#include "delta_net_kernels.h"
+#ifndef MV_KERNEL
+#error Build all specialized entries with tools/build_delta_shader.py
+#endif
+#if MV_KERNEL == MV_KERNEL_UNSUPPORTED
+#define MV_LEAF_KERNEL 26
+#elif MV_KERNEL >= MV_KERNEL_OPERATION
+#define MV_LEAF_KERNEL (MV_KERNEL - MV_KERNEL_OPERATION)
+#elif MV_KERNEL == MV_KERNEL_VALUE
+#define MV_LEAF_KERNEL 25
+#endif
+#define MV_DEVICE_SCHEDULE
+layout(local_size_x=32,local_size_y=1,local_size_z=1) in;
+// Descriptors occupy disjoint ranges. Within a phase, non-atomic writes have
+// one claimed owner; cross-phase visibility comes from Vulkan memory barriers.
+// No invocation communicates through an unbarriered non-atomic access.
+layout(set=0,binding=0,std430) restrict buffer NetWords { uint d[]; };
+layout(set=0,binding=1,std430) restrict buffer SchedulerWords { uint s[]; };
+layout(push_constant) uniform Limits { uint retirement_groups; uint reserved; } limits;
 #define CX
 #define CA
+#define INOUT inout
+#define MV_COUNT(index) atomicAdd(d[index],1u)
+// GLSL reserves these otherwise ordinary C local identifier names.
+#define input mv_input
+#define output mv_output
+#define common mv_common
 #include "mitos_vulkan_rules.inc"
+#include "mitos_vulkan_frontier.inc"
 void main() {
- /* A single coordinator claims the complete graph footprint, including shared
-  * boundary ports. Dispatch separation supplies global quiescence. No subgroup
-  * assumptions, spin locks, or inter-workgroup barriers are involved. */
- if(atomicCompSwap(d[H_CLAIM],0u,1u)!=0u) return;
- memoryBarrierBuffer();
- mv_batch(limits.steps);
- memoryBarrierBuffer();
- atomicExchange(d[H_CLAIM],0u);
+ uint index=gl_GlobalInvocationID.x,stride=gl_NumWorkGroups.x*gl_WorkGroupSize.x;
+ if(index==0u) mv_set64(H_SHADER_DISPATCHES,mv_u64(H_SHADER_DISPATCHES)+uint64_t(1));
+#if MV_KERNEL == MV_KERNEL_PREPARE
+ if(index==0u) mv_schedule_prepare(limits.retirement_groups);
+#elif MV_KERNEL == MV_KERNEL_CLAIM
+ mv_frontier_claim(index);
+#elif MV_KERNEL == MV_KERNEL_SELECT
+ mv_frontier_select(index);
+#elif MV_KERNEL == MV_KERNEL_PARALLEL
+ mv_frontier_rewrite(index);
+#elif MV_KERNEL == MV_KERNEL_RETIRE
+ mv_frontier_retire(index,stride);
+#elif MV_KERNEL == MV_KERNEL_SCAN
+ if(index==0u) mv_serial_scan();
+#elif MV_KERNEL == MV_KERNEL_MERGE
+ if(index==0u && s[S_MODE]==S_MERGE && mv_serial_valid()) {
+  uint action=mv_merge(s[S_NODE]);
+  if(action!=0u) {s[S_ACTION]=action;s[S_MODE]=S_RESULT;}
+  else s[S_MODE]=S_PAIR;
+ }
+#elif MV_KERNEL == MV_KERNEL_PAIR
+ if(index==0u && s[S_MODE]==S_PAIR && mv_serial_valid()) {
+  uint n=s[S_NODE],q=d[H_QOFF],peer=mv_p(mv_other(d[n+5u]));
+  uint action=0u;
+  if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u && mv_host_pending(d[peer+4u])==0u) action=mv_rewrite(d[q]);
+  if(action!=0u) {s[S_ACTION]=action;s[S_MODE]=S_RESULT;}
+  else if(d[n+4u]>2u || (d[n+4u]==0u && d[n+11u]!=0u)) s[S_MODE]=S_LEAF;
+  else {s[S_ACTION]=0u;s[S_MODE]=S_RESULT;}
+ }
+#elif MV_KERNEL == MV_KERNEL_FINISH
+ if(index==0u) mv_serial_finish();
+#else
+ if(index==0u && s[S_MODE]==S_LEAF && mv_serial_valid()) {
+  s[S_ACTION]=mv_leaf(s[S_NODE]);s[S_MODE]=S_RESULT;
+ }
+#endif
+#if MV_KERNEL == MV_KERNEL_SCAN || MV_KERNEL == MV_KERNEL_MERGE || MV_KERNEL == MV_KERNEL_PAIR || MV_KERNEL >= MV_KERNEL_VALUE
+ if(index==0u) mv_schedule_serial();
+#endif
 }

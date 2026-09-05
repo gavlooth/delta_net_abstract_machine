@@ -1,15 +1,15 @@
 #ifndef MITOS_VULKAN_LAYOUT_H
 #define MITOS_VULKAN_LAYOUT_H
-/* ABI 1: little-endian uint32 words, std430 scalar array, no host pointers.
+/* ABI 4: little-endian uint32 words, std430 scalar array, no host pointers.
  * Slot indices never recycle within a device lease. Original 64-bit generations
  * survive export; append-only new slots start at generation 1. A quiescent import
  * maps appended indices to fresh host SlotRefs before publishing any endpoint.
  * Offsets and capacities are words/records respectively, never bytes.
  */
 #define MV_MAGIC 0x4d564e31u
-#define MV_VERSION 1u
+#define MV_VERSION 4u
 #define MV_NONE 0xffffffffu
-#define MV_HEADER 64u
+#define MV_HEADER 80u
 #define MV_NODE_WORDS 32u
 #define MV_PORT_WORDS 16u
 #define MV_WIRE_WORDS 8u
@@ -60,18 +60,60 @@
 #define H_MERGE 49u
 #define H_TYPE_COUNT 54u
 #define H_TYPE_OFF 55u
+#define H_TEMPLATE_COUNT 56u
+#define H_TEMPLATE_OFF 57u
 #define H_DECAY 50u
 #define H_ERROR_NODE 51u
+#define H_NEXT_ORIGIN 52u
+#define H_UNARY_OFF 58u
+#define H_UNARY_COUNT 59u
+#define H_TYPE_FLAGS 60u
+#define H_RULE_ERROR 61u
+#define H_FRONTIER_COUNT 63u
+#define H_PARALLEL_STEPS 64u
+#define H_PARALLEL_ROUNDS 65u
+#define H_PEAK_CLAIMS 66u
+#define H_ACTIVE_REWRITES 67u
+#define H_PEAK_REWRITES 68u
+#define H_CLAIM_CONFLICTS 69u
+#define H_FRONTIER_COMMITTED 70u
+/* Rule error 9 carries TypeIds for host-only diagnostic formatting. */
+#define H_ERROR_ACTUAL 71u
+#define H_ERROR_EXPECTED 72u
+#define H_SHADER_DISPATCHES 74u
+#define H_ROOT_CAP 76u
+#define H_ORDERED_COMMITS 77u
+#define H_TYPE_EXT 79u
+#define MV_HOST_PENDING_PURE 5u
+#define MV_HOST_PENDING_ORDERED 6u
 #define MV_OP_WORDS 16u
 #define MV_SIG_WORDS 8u
 /* Practical node extension: type_id, descriptor, payload64, semantic span,
- * then reserved zero words. Metadata starts with op_count fixed op records,
- * sig_count fixed signature records, then exact parameter TypeIds.
+ * occurrence, closure identity64, immutable String offset/byte length, then
+ * reserved zero words. Metadata starts with op_count fixed op records and
+ * sig_count fixed signatures. All variable metadata offsets are relative to
+ * the metadata base, including String bytes packed little endian into words.
  * Op: kind, arity, internal, resolved target/opcode, type, span, origin64,
- * parameter offset/count, reserved[6].
+ * constructor field-type offset/count, generic candidate offset/count,
+ * match clause offset/count, reserved[2].
  * Signature: internal, arity, lexical captures, type-variable count,
- * exact result TypeId, parameter offset, call operation, supported flag.
+ * exact result TypeId (Any for symbolic patterns), parameter offset, call
+ * operation, explicitly-pure flag. Symbolic patterns and captured-variable
+ * ordinals live in H_TYPE_EXT. Unknown/effectful signatures are never prepared
+ * ahead of the first demanded redex.
  * Parameter offsets are relative to metadata, not live port-link storage. */
+/* Generic candidates are signature/template-index pairs. Match clauses hold
+ * constructor ID, field arity, runtime TypeId, Bool literal payload.
+ * Template table entries point at immutable compact graph headers (or NONE).
+ * These graphs have local slot indices and one ROOT, never machine pointers.
+ * Unary types are immutable constructor/argument/result triples for original
+ * TypeIds. H_TYPE_EXT adds bounded indexed descriptors, argument storage and
+ * patterns; device interning appends without modifying original records.
+ * Type flags identify concrete nullary element types. The immutable subtype
+ * matrix covers original TypeIds; appended instances use nominal traversal and
+ * invariant argument comparison, preserving all original TypeId relationships.
+ * NEXT_ORIGIN is a checked 64-bit identity allocator committed with rewrites.
+ */
 #define MV_I64 7u
 #define MV_CONSTRUCTOR 8u
 #define MV_TYPE 11u
@@ -114,7 +156,7 @@
  * claim, endpoints[2], reserved[2]. Root: port, kind, reserved[2].
  * Queue: wire, generation64, lifecycle. Boundary: node, generation64, reason.
  * Links are stable auxiliary port indices in named/source order.
- * Global claim is deliberately conservative: one shader invocation owns every
- * endpoint of each local rewrite. There is no cross-workgroup rendezvous.
+ * Parallel frontiers claim node, wire and boundary-owner/port footprints.
+ * Separate device dispatches provide global claim/commit/retirement quiescence.
  */
 #endif

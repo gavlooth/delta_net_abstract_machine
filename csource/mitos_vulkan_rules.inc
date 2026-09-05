@@ -65,9 +65,12 @@ uint mv_rewrite(CX uint wire) {
  uint w=mv_w(CA wire), ap=d[w+4u], bp=d[w+5u];
  uint a=mv_n(CA d[mv_p(CA ap)+4u]), b=mv_n(CA d[mv_p(CA bp)+4u]);
  uint ak=d[a+4u], bk=d[b+4u];
- if(ak>2u || bk>2u) return mv_practical_pair(CA a,b,wire);
+ if(ak>2u || bk>2u || (ak==0u&&d[a+11u]!=0u) || (bk==0u&&d[b+11u]!=0u)) return mv_practical_pair(CA a,b,wire,0u);
+ /* Decay either side before interpreting a core pair's arity or deltas. */
+ uint decay=mv_decay(CA a);if(decay!=0u) return decay;
+ decay=mv_decay(CA b);if(decay!=0u) return decay;
  if(ak==2u || bk==2u) {
-  if(ak==2u && bk==2u) { mv_retire_pair(CA a,b,wire); d[H_ERASER_ERASER]++; return 1u; }
+  if(ak==2u && bk==2u) { mv_retire_pair(CA a,b,wire);MV_COUNT(H_ERASER_ERASER);return 1u; }
   uint n=ak==2u?b:a, kind=d[n+4u], count=d[n+7u];
   if(!mv_space(CA count,0u,0u,0u)) return 2u;
   for(uint i=0u;i<count;i++) { uint unused=mv_node(CA 2u,mv_aux(CA n,i),0u); }
@@ -79,7 +82,7 @@ uint mv_rewrite(CX uint wire) {
    uint x=mv_aux(CA a,i), y=mv_aux(CA b,i);
    mv_splice(CA x,y); d[mv_p(CA x)+2u]=0u; d[mv_p(CA y)+2u]=0u;
   }
-  mv_retire_pair(CA a,b,wire); d[H_BETA]++; return 1u;
+  mv_retire_pair(CA a,b,wire);MV_COUNT(H_BETA);return 1u;
  }
  if(ak==1u || bk==1u) {
   uint r=ak==0u?a:b, f=ak==1u?a:b, count=d[r+7u];
@@ -113,7 +116,7 @@ uint mv_rewrite(CX uint wire) {
    uint x=mv_aux(CA a,i),y=mv_aux(CA b,i); mv_splice(CA x,y);
    d[mv_p(CA x)+2u]=0u;d[mv_p(CA y)+2u]=0u;
   }
-  mv_retire_pair(CA a,b,wire); d[H_REP_ANNIHILATION]++; return 1u;
+  mv_retire_pair(CA a,b,wire);MV_COUNT(H_REP_ANNIHILATION);return 1u;
  }
  bool higher=ao&&bo?mv_u64(CA a+12u)<mv_u64(CA b+12u):al>bl||(al==bl&&ao&&!bo);
  uint hi=higher?a:b,lo=higher?b:a, hc=d[hi+7u],lc=d[lo+7u];

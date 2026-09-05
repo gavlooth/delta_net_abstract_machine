@@ -13,33 +13,30 @@ import delta_net_abstract_machine::stable_slot_arena;
 // cross the artifact boundary.
 const usz AOT_NET_MAX_PORTS = MITOS_AOT_MAX_EDGES;
 
-fn bool aot_net_agent_kind(AgentType kind) @private
+fn bool aot_net_agent_kind(uint kind) @private
 {
  switch (kind)
  {
- case FAN:
- case ERASER:
- case REPLICATOR:
- case I64_AGENT:
- case STRING_AGENT:
- case TYPE_VALUE_AGENT:
- case NET_OPERATION_AGENT:
- case NET_DEMAND_AGENT:
- case NET_FUNCTION_AGENT: return true;
+ case (uint)AgentType.FAN:
+ case (uint)AgentType.ERASER:
+ case (uint)AgentType.REPLICATOR:
+ case (uint)AgentType.I64_AGENT:
+ case (uint)AgentType.STRING_AGENT:
+ case (uint)AgentType.TYPE_VALUE_AGENT:
+ case (uint)AgentType.NET_OPERATION_AGENT:
+ case (uint)AgentType.NET_DEMAND_AGENT:
+ case (uint)AgentType.NET_FUNCTION_AGENT: return true;
  default: return false;
  }
 }
 
 fn bool aot_net_practical_is_immutable(AgentType kind, PracticalAgent* p) @private
 {
- return aot_net_agent_kind(kind)
+ return aot_net_agent_kind((uint)kind)
   && p.storage == mitos_storage::INVALID_STORAGE_HANDLE
   && p.storage_policy == mitos::CopyPolicy.COPY_TRIVIAL
   && !p.storage_count && !p.storage_stride
-  && p.continuation == INVALID_NET_REF && !p.handler_id && !p.effect_id
-  && !p.operation_id && !p.effect_epoch && !p.resume_count
-  && p.resume_state == CONTINUATION_CAPTURED && p.host_effect == HOST_EFFECT_PURE
-  && !p.ordered_effect
+  && !p.effect_epoch
   && (kind == STRING_AGENT ? p.owns_text : (!p.owns_text && !p.text.len));
 }
 
@@ -92,8 +89,6 @@ fn void aot_net_write_graph(AotWriter* writer, Net* net, NetRef root) @private
   || net.ports.next_id > (SlotId)AOT_NET_MAX_PORTS
   || net.interfaces.live_count != 1 || !net.interfaces.contains_ref(root)
   || net.interfaces.get_ref(root).type != ROOT
-  || net.effects.continuations.live_count || net.effects.commits.len
-  || net.effects.program_epoch || net.effects.execution_epoch
   || !validate_net(net))
  { writer.failed = true; return; }
  usz nodes = net.nodes.live_count;
@@ -113,7 +108,7 @@ fn void aot_net_write_graph(AotWriter* writer, Net* net, NetRef root) @private
  {
   if (!net.nodes.contains_id(id)) continue;
   Node* node = net.nodes.get_ref_id(id);
-  if (!aot_net_agent_kind(node.type)) { writer.failed = true; return; }
+  if (!aot_net_agent_kind((uint)node.type)) { writer.failed = true; return; }
   writer.u32((uint)node.type);
   NetRef principal;
   NetRef[] auxiliaries;
@@ -198,8 +193,6 @@ fn void aot_net_init_graph(Net* net) @private
 {
  *net = {};
  net.nodes.init(); net.ports.init(); net.wires.init(); net.interfaces.init();
- net.effects.continuations.init();
- net.effects.continuation_shape_version = 1;
  net.node_payload_bytes_accounted = true;
 }
 
@@ -220,10 +213,10 @@ fn void aot_net_read_graph(AotReader* reader, Net* net, NetRef* root) @private
  { reader.fail("AOT executable graph arena reservation failed"); return; }
  for (uint index = 0; index < nodes && !reader.failed; index++)
  {
-  AgentType kind = (AgentType)reader.enum_u32((uint)AgentType.NET_ITERATION_CURSOR_AGENT,
-   "AOT executable graph agent kind is unknown");
-  if (!aot_net_agent_kind(kind))
-  { reader.fail("AOT executable graph contains a legacy agent or runtime-only authority"); return; }
+  uint encoded_kind = reader.u32();
+  if (!aot_net_agent_kind(encoded_kind))
+  { reader.fail("AOT executable graph contains an unsupported agent or runtime-only authority"); return; }
+  AgentType kind = (AgentType)encoded_kind;
   NetRef reference = net.nodes.push({ .type = kind });
   Node* node = net.nodes.get_ref(reference);
   switch (kind)
@@ -249,7 +242,6 @@ fn void aot_net_read_graph(AotReader* reader, Net* net, NetRef* root) @private
   default:
    PracticalAgent* p = &node.agent.practical;
    p.storage = mitos_storage::INVALID_STORAGE_HANDLE;
-   p.continuation = INVALID_NET_REF;
    p.semantic_id = reader.u32(); p.type_id = reader.u32(); p.payload = (long)reader.u64();
    p.descriptor = reader.usize(); p.source_order = reader.usize(); p.occurrence_order = reader.usize();
    if (kind == STRING_AGENT)
@@ -369,7 +361,7 @@ fn void aot_net_write_operation(AotWriter* writer, DeltaNetOperation* op) @priva
 
 fn void aot_net_read_operation(AotReader* reader, DeltaNetOperation* op) @private
 {
- op.kind = (DeltaNetOperationKind)reader.enum_u32((uint)DeltaNetOperationKind.NET_INVOKE,
+ op.kind = (DeltaNetOperationKind)reader.enum_u32((uint)DeltaNetOperationKind.NET_AUTO_JOIN,
   "AOT executable operation kind is invalid");
  op.span = reader.u32(); op.target = reader.u32(); op.arity = reader.u32();
  op.source_order = reader.u64(); op.origin = reader.u64();
@@ -522,9 +514,10 @@ fn bool aot_net_operation_valid(DeltaExecutableImage* image, mitos::DeltaProgram
   }
   aot_net_sort_clause_pairs(pairs[..], scratch[..], 0, op.clauses.len);
   for (usz index = 1; index < op.clauses.len; index++)
-   if (pairs[index] == pairs[index - 1]) return false;
+  { if (pairs[index] == pairs[index - 1]) return false; }
   return true;
  case NET_JOIN:
+ case NET_AUTO_JOIN:
   return op.arity > 0 && op.target < image.operations.len
    && image.operations[op.target].kind == NET_JOIN_WAIT
    && image.operations[op.target].arity == op.arity
@@ -602,7 +595,7 @@ fn bool aot_net_graph_metadata_valid(DeltaExecutableImage* image, mitos::DeltaPr
  {
   if (!net.nodes.contains_id(id)) continue;
   Node* node = net.nodes.get_ref_id(id);
-  if (!aot_net_agent_kind(node.type)) return false;
+  if (!aot_net_agent_kind((uint)node.type)) return false;
   if (!is_practical_agent_type(node.type)) continue;
   PracticalAgent* p = &node.agent.practical;
   if (!aot_net_practical_is_immutable(node.type, p) || p.semantic_id > metadata.spans.len

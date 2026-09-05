@@ -44,9 +44,6 @@ struct DeltaProgramLowerer
 	List{DeltaNode} nodes;
 	EffectRegistry* effect_registry;
 	EffectAnalysis* effect_analysis;
-	List{DeltaEdge} edges;
-	List{DeltaInterface} interfaces;
-	List{DeltaParallelRegion} parallel_regions;
 	List{MitosSpan} spans;
 	List{MitosDiagnostic} diagnostics;
 	usz parallel_order;
@@ -246,20 +243,7 @@ fn DeltaNodeId delta_append_node(DeltaProgramLowerer* lowerer, DeltaNode node) @
 	node.span = node.span ? node.span : delta_record_span(lowerer, { });
 	node.stable_id = (uint)lowerer.nodes.len() + 1;
 	lowerer.nodes.push(node);
-	DeltaNodeId id = (DeltaNodeId)lowerer.nodes.len();
-	foreach (input_index, input : node.inputs)
-	{
-		lowerer.edges.push({ .producer = input, .consumer = id, .input = (usz)input_index });
-	}
-	foreach (branch_index, &branch : node.branches)
-	{
-		lowerer.edges.push({
-			.producer = branch.body,
-			.consumer = id,
-			.input = node.inputs.len + (usz)branch_index,
-		});
-	}
-	return id;
+	return (DeltaNodeId)lowerer.nodes.len();
 }
 
 fn DeltaNodeId delta_node_with_span(
@@ -542,7 +526,6 @@ fn DeltaNodeId delta_lower_handler(
 	{
 		lowerer.program.feature_manifest.required |= DELTA_FEATURE_HANDLER_STATE;
 		lowerer.program.feature_manifest.optional &= ~DELTA_FEATURE_HANDLER_STATE;
-		lowerer.program.helper_abi.features = lowerer.program.feature_manifest;
 	}
 	usz handler_index = (usz)lowerer.handlers.len();
 	lowerer.handlers.push({ });
@@ -1180,10 +1163,6 @@ fn DeltaNodeId delta_lower_parallel(
 		.inputs = join_inputs,
 		.descriptor = region_order,
 	}, expression.span);
-	DeltaNodeId[] region_roots = alloc::clone_slice(lowerer.allocator, roots);
-	lowerer.parallel_regions.push({
-		.roots = region_roots, .join = join, .source_order = region_order,
-	});
 	alloc::free(lowerer.allocator, roots);
 	return join;
 }
@@ -1750,11 +1729,6 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 			.next_effect_id = (EffectId)1,
 			.next_operation_id = (OperationId)1,
 		},
-		.helper_abi = delta_helper_abi_current(delta_feature_manifest(
-			DELTA_CORE_REQUIRED_FEATURES,
-			DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS | DELTA_FEATURE_PARALLEL
-				| DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD | DELTA_FEATURE_SUSPENSION
-		)),
 	};
 	if (!source)
 	{
@@ -1774,7 +1748,6 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 	result.program.feature_manifest.optional |= DELTA_FEATURE_TYPED | DELTA_FEATURE_EFFECTS
 		| DELTA_FEATURE_PARALLEL | DELTA_FEATURE_HOST | DELTA_FEATURE_SPREAD
 		| DELTA_FEATURE_SUSPENSION;
-	result.program.helper_abi.features = result.program.feature_manifest;
 	result.diagnostics = validate_program(source, allocator);
 	if (result.diagnostics.len) return result;
 	alloc::free(allocator, result.diagnostics);
@@ -1840,9 +1813,6 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 	};
 	lowerer.next_source_order = source.functions.len + 1;
 	lowerer.nodes.init(allocator);
-	lowerer.edges.init(allocator);
-	lowerer.interfaces.init(allocator);
-	lowerer.parallel_regions.init(allocator);
 	lowerer.spans.init(allocator);
 	lowerer.diagnostics.init(allocator);
 	lowerer.handlers.init(allocator);
@@ -1947,13 +1917,6 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 			.effect_row = owned_effects,
 			.source_order = (usz)function_index,
 		};
-		lowerer.interfaces.push({
-			.key = clone_symbol_key(&method.key, allocator),
-			.kind = DELTA_INTERFACE_METHOD,
-			.name = function.name.copy(allocator),
-			.root = root,
-			.source_order = (usz)function_index,
-		});
 	}
 
 	sz main_generic = delta_generic_index(&result.program, "main", 0);
@@ -1972,36 +1935,20 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 			.descriptor = (usz)main_generic,
 			.name = "main".copy(allocator),
 		}, { });
-		lowerer.interfaces.push({
-			.key = clone_symbol_key(
-				&result.program.methods.generics[(usz)main_generic].key, allocator
-			),
-			.kind = DELTA_INTERFACE_ENTRY,
-			.name = "main".copy(allocator),
-			.root = result.program.entry,
-			.source_order = source.functions.len,
-		});
 	}
 
 	delta_preintern_aggregate_types(&lowerer);
 
 	result.program.image = {
 		.nodes = lowerer.nodes.to_array(allocator),
-		.edges = lowerer.edges.to_array(allocator),
-		.interfaces = lowerer.interfaces.to_array(allocator),
-		.parallel_regions = lowerer.parallel_regions.to_array(allocator),
 	};
 	result.program.effects.handlers = lowerer.handlers.to_array(allocator);
 	result.program.spans = lowerer.spans.to_array(allocator);
 	DeltaFeatureBits semantic_features = delta_program_semantic_features(&result.program);
 	result.program.feature_manifest.required |= semantic_features;
 	result.program.feature_manifest.optional &= ~result.program.feature_manifest.required;
-	result.program.helper_abi.features = result.program.feature_manifest;
 	result.diagnostics = lowerer.diagnostics.to_array(allocator);
 	lowerer.nodes.free();
-	lowerer.edges.free();
-	lowerer.interfaces.free();
-	lowerer.parallel_regions.free();
 	lowerer.spans.free();
 	lowerer.handlers.free();
 	lowerer.diagnostics.free();

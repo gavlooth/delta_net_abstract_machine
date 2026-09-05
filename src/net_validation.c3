@@ -111,34 +111,7 @@ fn bool node_is_valid(Net* net, NetRef node_ref, Node* node)
     return false;
    }
   }
-  if (node.type == GATHER_AGENT && practical.auxiliaries.len != 1) return false;
   if (node.type == ARRAY_AGENT && has_storage && practical.auxiliaries.len) return false;
-  if (node.type == ARRAY_OF_AGENT && !practical.auxiliaries.len) return false;
-  if (node.type == ARRAY_LENGTH_AGENT && practical.auxiliaries.len != 1) return false;
-  if ((node.type == ARRAY_AT_AGENT || node.type == FOR_EACH_AGENT)
-   && practical.auxiliaries.len != 2) return false;
-  if (node.type == EFFECT_AGENT
-   && (!practical.effect_id || !practical.operation_id || !practical.effect_epoch)) return false;
-  if (node.type == HANDLER_AGENT)
-  {
-   if (!practical.handler_id || !practical.effect_epoch) return false;
-   if (practical.continuation != INVALID_NET_REF)
-   {
-    if (!net.effects.continuations.contains_ref(practical.continuation))
-    {
-     return false;
-    }
-    EffectContinuation* continuation =
-     net.effects.continuations.get_ref(practical.continuation);
-    if (continuation.handler != node_ref) return false;
-   }
-  }
-  if (node.type == RESUME_AGENT
-   && (!practical.handler_id || !practical.effect_epoch
-    || practical.resume_state != CONTINUATION_CAPTURED)) return false;
-  if (node.type == ABORT_AGENT
-   && (!practical.handler_id || !practical.operation_id
-    || !practical.effect_epoch || practical.resume_state != CONTINUATION_ERASED)) return false;
   return true;
  }
 }
@@ -417,87 +390,6 @@ fn bool practical_storage_owners_are_unique(Net* net) @private
  return true;
 }
 
-fn bool effect_continuations_are_valid(Net* net)
-{
- if (net.effects.continuations.next_id > (SlotId)sz::max) return false;
- char[]? pending_live_commit_counts = alloc::new_array_try(
-  mem, char, (sz)net.effects.continuations.next_id
- );
- if (catch pending_live_commit_counts) { return false; }
- char[] live_commit_counts = pending_live_commit_counts;
- defer alloc::free(mem, live_commit_counts);
- foreach (&count : live_commit_counts) *count = 0;
- for (SlotId id = 0; id < net.effects.continuations.next_id; id++)
- {
-  if (!net.effects.continuations.contains_id(id)) continue;
-  NetRef continuation_ref = net.effects.continuations.generation_ref(id);
-  EffectContinuation* continuation = net.effects.continuations.get_ref(continuation_ref);
-  if (!net.ports.contains_ref(continuation.root)
-   || !net.ports.contains_ref(continuation.hole)
-   || !net.nodes.contains_ref(continuation.handler)
-   || net.nodes.get_ref(continuation.handler).type != HANDLER_AGENT
-   || !continuation.effect_id
-   || !continuation.operation_id
-   || !continuation.effect_epoch) return false;
-  if (!continuation.resume_count)
-  {
-   if (continuation.state != CONTINUATION_ERASED
-    || !net.nodes.contains_ref(continuation.eraser)
-    || net.nodes.get_ref(continuation.eraser).type != ERASER) return false;
-  }
-  if (continuation.multi && continuation.resume_count > 1)
-  {
-   if (continuation.state != CONTINUATION_REPLICATED
-    || !net.nodes.contains_ref(continuation.first_replicator)
-    || !net.nodes.contains_ref(continuation.second_replicator)
-    || net.nodes.get_ref(continuation.first_replicator).type != REPLICATOR
-    || net.nodes.get_ref(continuation.second_replicator).type != REPLICATOR) return false;
-  }
-  else if (continuation.first_replicator != INVALID_NET_REF
-   || continuation.second_replicator != INVALID_NET_REF)
-  {
-   return false;
-  }
- }
- if (net.effects.committed > net.effects.commits.len) return false;
- for (usz index = 0; index < net.effects.commits.len; index++)
- {
-  OrderedEffectCommit* commit = &net.effects.commits[index];
-  // Retired ordered continuations intentionally remain as tombstones until
-  // amortized compaction. Their immutable ordering metadata and prefix bit
-  // remain valid even though their generation reference is no longer live.
-  if (net.effects.continuations.contains_ref(commit.continuation))
-  {
-   if (live_commit_counts[(usz)commit.continuation.id]) return false;
-   live_commit_counts[(usz)commit.continuation.id] = 1;
-   EffectContinuation* continuation =
-    net.effects.continuations.get_ref(commit.continuation);
-   if (!continuation.ordered
-    || continuation.source_order != commit.source_root_order
-    || continuation.occurrence_order != commit.operation_order) return false;
-  }
-  if (commit.committed != (index < net.effects.committed)) return false;
-  if (index)
-  {
-   OrderedEffectCommit* previous = &net.effects.commits[index - 1];
-   if (previous.source_root_order > commit.source_root_order
-    || (previous.source_root_order == commit.source_root_order
-     && previous.operation_order > commit.operation_order)) return false;
-  }
- }
- for (SlotId id = 0; id < net.effects.continuations.next_id; id++)
- {
-  if (!net.effects.continuations.contains_id(id)) continue;
-  EffectContinuation* continuation = net.effects.continuations.get_ref(
-   net.effects.continuations.generation_ref(id)
-  );
-  if (live_commit_counts[(usz)id] != (continuation.ordered ? 1 : 0))
-  {
-   return false;
-  }
- }
- return true;
-}
 
 fn bool validate_net(Net* net)
 {
@@ -507,6 +399,5 @@ fn bool validate_net(Net* net)
   && ports_have_exactly_one_owner(net)
   && practical_storage_owners_are_unique(net)
   && wires_are_valid(net)
-  && ports_have_live_wires(net)
-  && effect_continuations_are_valid(net);
+  && ports_have_live_wires(net);
 }

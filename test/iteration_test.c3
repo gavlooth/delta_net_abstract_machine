@@ -127,7 +127,7 @@ end
 	{
 		assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
 		DeltaNetExternalRequest request;
-		assert(delta_net_request_peek(&execution.runtime, &request));
+		assert(delta_net_abstract_machine::delta_net_request_peek(&execution.runtime, &request));
 		assert(request.token.sequence == host.token.sequence);
 		assert(host.calls == index + 1);
 		assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
@@ -142,6 +142,6 @@ end
 	assert(execution.drive() == DELTA_REDUCTION_DONE);
 	assert(execution.formatted == "42");
 	assert(host.calls == 3);
-	assert(delta_net_request_count(&execution.runtime) == 0);
+	assert(delta_net_abstract_machine::delta_net_request_count(&execution.runtime) == 0);
 	assert(execution.deinit());
 }

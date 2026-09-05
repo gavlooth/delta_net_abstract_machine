@@ -6,8 +6,6 @@ import std::core::mem;
 /** Schema 6.0 stores executable Delta-net templates, never source evaluator bodies. */
 const uint DELTA_PROGRAM_SCHEMA_MAJOR = 6;
 const uint DELTA_PROGRAM_SCHEMA_MINOR = 0;
-const uint DELTA_HELPER_ABI_MAJOR = 2;
-const uint DELTA_HELPER_ABI_MINOR = 1;
 const uint DELTA_AOT_CONTAINER_MAJOR = 6;
 const uint DELTA_AOT_CONTAINER_MINOR = 0;
 
@@ -46,15 +44,11 @@ const DeltaFeatureBits DELTA_FEATURE_ALL_KNOWN =
 	| DELTA_FEATURE_SOURCE_MODULES
 	| DELTA_FEATURE_ITERATION_HANDLERS;
 
-const uint DELTA_EFFECT_AGENT_TAG = 32;
 const DeltaFeatureBits DELTA_CORE_REQUIRED_FEATURES =
 	DELTA_FEATURE_IDENTITY_KEYS
 	| DELTA_FEATURE_EFFECT_ROWS
 	| DELTA_FEATURE_LAYOUTS
 	| DELTA_FEATURE_TAGGED_RECORDS;
-const uint DELTA_HANDLER_AGENT_TAG = 33;
-const uint DELTA_RESUME_AGENT_TAG = 34;
-const uint DELTA_ABORT_AGENT_TAG = 35;
 
 struct DeltaSchemaVersion
 {
@@ -195,12 +189,6 @@ enum DeltaPrimitiveOp : char
 	DELTA_PRIMITIVE_GREATER_EQUAL,
 }
 
-enum DeltaInterfaceKind : char
-{
-	DELTA_INTERFACE_ENTRY,
-	DELTA_INTERFACE_METHOD,
-}
-
 enum DeltaEffectHostKind : char
 {
 	DELTA_EFFECT_PURE,
@@ -208,13 +196,6 @@ enum DeltaEffectHostKind : char
 	DELTA_EFFECT_EXTERNAL,
 }
 
-enum DeltaResumeState : char
-{
-	DELTA_CONTINUATION_CAPTURED,
-	DELTA_CONTINUATION_RESUMED,
-	DELTA_CONTINUATION_ERASED,
-	DELTA_CONTINUATION_REPLICATED,
-}
 
 struct DeltaPrimitiveDescriptor
 {
@@ -250,7 +231,7 @@ struct DeltaMatchBranch
 	uint span;
 }
 
-/** A source-free executable node. All references are stable array identities. */
+/** Compile-time typed expression. References are stable source-array identities. */
 struct DeltaNode
 {
 	SymbolKey key;
@@ -271,36 +252,10 @@ struct DeltaNode
 	DeltaMatchBranch[] branches;
 }
 
-struct DeltaEdge
-{
-	DeltaNodeId producer;
-	DeltaNodeId consumer;
-	usz input;
-}
-
-struct DeltaInterface
-{
-	SymbolKey key;
-	DeltaInterfaceKind kind;
-	String name;
-	DeltaNodeId root;
-	usz source_order;
-}
-
-struct DeltaParallelRegion
-{
-	DeltaNodeId[] roots;
-	DeltaNodeId join;
-	usz source_order;
-}
-
-/** Serializable practical graph image embedded in a DeltaProgram. */
-struct NetImage
+/** Owned compile-time IR; executable topology lives in DeltaExecutableImage. */
+struct DeltaSourceIR
 {
 	DeltaNode[] nodes;
-	DeltaEdge[] edges;
-	DeltaInterface[] interfaces;
-	DeltaParallelRegion[] parallel_regions;
 }
 
 struct DeltaMethodRoot
@@ -403,49 +358,9 @@ struct DeltaEffectSection
 	DeltaHandlerDescriptor[] handlers;
 }
 
-struct DeltaHelperAbi
-{
-	uint major;
-	uint minor;
-	DeltaFeatureManifest features;
-	uint effect_tag;
-	uint handler_tag;
-	uint resume_tag;
-	uint abort_tag;
-}
 
-fn bool delta_helper_abi_is_supported(
-	DeltaHelperAbi* abi,
-	DeltaFeatureBits supported
-)
-{
-	return abi
-		&& abi.major == DELTA_HELPER_ABI_MAJOR
-		&& abi.minor == DELTA_HELPER_ABI_MINOR
-		&& delta_feature_manifest_is_supported(abi.features, supported)
-		&& abi.effect_tag == DELTA_EFFECT_AGENT_TAG
-		&& abi.handler_tag == DELTA_HANDLER_AGENT_TAG
-		&& abi.resume_tag == DELTA_RESUME_AGENT_TAG
-		&& abi.abort_tag == DELTA_ABORT_AGENT_TAG;
-}
-
-fn DeltaHelperAbi delta_helper_abi_current(DeltaFeatureManifest features)
-{
-	return {
-		.major = DELTA_HELPER_ABI_MAJOR,
-		.minor = DELTA_HELPER_ABI_MINOR,
-		.features = features,
-		.effect_tag = DELTA_EFFECT_AGENT_TAG,
-		.handler_tag = DELTA_HANDLER_AGENT_TAG,
-		.resume_tag = DELTA_RESUME_AGENT_TAG,
-		.abort_tag = DELTA_ABORT_AGENT_TAG,
-	};
-}
-
-/** Sole executable semantic IR. It owns every referenced string and slice. */
-/**
- * Host suspension tokens and execution contexts are runtime-only. They are
- * deliberately absent from this persistent schema.
+/** Typed compiler staging plus owned runtime metadata. Only executable nets run;
+ * source-node bodies and compiler routing are omitted from executable artifacts.
  */
 struct DeltaProgram
 {
@@ -461,12 +376,11 @@ struct DeltaProgram
 	GenericFunctionTable methods;
 	DeltaConstructorDescriptor[] constructors;
 	DeltaPrimitiveDescriptor[] primitives;
-	NetImage image;
+	DeltaSourceIR image;
 	DeltaMethodRoot[] method_roots;
 	DeltaNodeId entry;
 	MitosSpan[] spans;
 	DeltaEffectSection effects;
-	DeltaHelperAbi helper_abi;
 }
 
 const usz DELTA_PROVENANCE_MIN_WORK = 64;
@@ -2515,10 +2429,6 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 	{
 		required |= DELTA_FEATURE_EFFECTS;
 	}
-	if (program.image.parallel_regions.len)
-	{
-		required |= DELTA_FEATURE_PARALLEL;
-	}
 	foreach (&operation : program.effects.operations)
 	{
 		if (operation.host_kind == DELTA_EFFECT_EXTERNAL)
@@ -2562,34 +2472,6 @@ fn DeltaFeatureBits delta_program_semantic_features(DeltaProgram* program)
 	return required;
 }
 
-fn bool delta_program_feature_coherence(DeltaProgram* program)
-{
-	if (!program
-		|| !delta_feature_manifest_is_valid(program.feature_manifest)
-		|| !delta_feature_manifest_is_valid(program.helper_abi.features)
-		|| (program.feature_manifest.required & DELTA_CORE_REQUIRED_FEATURES)
-			!= DELTA_CORE_REQUIRED_FEATURES
-		|| program.feature_manifest.required != program.helper_abi.features.required
-		|| program.feature_manifest.optional != program.helper_abi.features.optional)
-	{
-		return false;
-	}
-	DeltaFeatureBits semantic = delta_program_semantic_features(program);
-	return !(semantic & ~program.feature_manifest.required);
-}
-
-/** One compatibility gate shared by every Delta consumer. */
-fn bool delta_program_is_compatible(
-	DeltaProgram* program,
-	DeltaFeatureBits supported = DELTA_FEATURE_ALL_KNOWN
-)
-{
-	return program
-		&& program.runtime_identity
-		&& delta_schema_is_supported(program.schema, program.feature_manifest, supported)
-		&& delta_helper_abi_is_supported(&program.helper_abi, supported)
-		&& delta_program_feature_coherence(program);
-}
 
 struct DeltaProgramBuildResult
 {
@@ -2693,19 +2575,10 @@ fn void DeltaEffectSection.deinit(&self, Allocator allocator)
 	*self = { };
 }
 
-fn void NetImage.deinit(&self, Allocator allocator)
+fn void DeltaSourceIR.deinit(&self, Allocator allocator)
 {
 	foreach (&node : self.nodes) node.deinit(allocator);
 	alloc::free(allocator, self.nodes);
-	alloc::free(allocator, self.edges);
-	foreach (&boundary : self.interfaces)
-	{
-		boundary.key.deinit(allocator);
-		alloc::free(allocator, boundary.name);
-	}
-	alloc::free(allocator, self.interfaces);
-	foreach (&region : self.parallel_regions) alloc::free(allocator, region.roots);
-	alloc::free(allocator, self.parallel_regions);
 	*self = { };
 }
 

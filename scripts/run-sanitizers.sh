@@ -24,9 +24,8 @@ Options:
   MIR-generated JIT code is not compiled with C3's memory or thread
   instrumentation. Memory and thread modes nevertheless run the full C3 suite
   after instrumenting the MIR backend and bridge; generated MIR loads and
-  stores remain outside the direct MSan/TSan instrumentation claim. The
-  POSIX bridge uses pthread synchronization so TSan observes worker ownership
-  barriers. Address mode exercises the JIT and AOT commands as sanitized
+  stores remain outside the direct MSan/TSan instrumentation claim. Address
+  mode exercises graph execution, JIT, and AOT commands as sanitized
   host/runtime boundaries, not as instrumented MIR code.
   Sanitizer shadow memory requires a large virtual address space, so this
   launcher applies a time limit but no virtual-memory ulimit.

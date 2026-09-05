@@ -11,6 +11,7 @@ const usz MAX_THREADS = 256;
 const String CLI_USAGE = `usage:
   mitos run FILE [--threads N]
   mitos jit FILE
+  mitos vulkan FILE KERNELS
   mitos check FILE
   mitos eval SOURCE
   mitos repl
@@ -64,6 +65,7 @@ enum CliMode : char
 	CLI_JIT,
 	CLI_CHECK,
 	CLI_AOT,
+ CLI_VULKAN,
 }
 
 fn int usage()
@@ -115,11 +117,12 @@ fn void print_diagnostics(String source_name, MitosDiagnostic[] diagnostics, Str
 }
 
 fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage* image,
- usz threads, bool specialize = false)
+ usz threads, bool specialize = false, uint[] vulkan_shader = {})
 {
  DeltaNetExecution execution;
  defer execution.deinit();
- if (!execution.init(program, image, mem))
+ if (!execution.init(program, image, mem)
+  || (vulkan_shader.len && !execution.init_vulkan(vulkan_shader)))
  {
   print_diagnostic(source_name, execution.runtime.diagnostic.message.len
    ? execution.runtime.diagnostic.message : "executable net initialization failed",
@@ -137,6 +140,7 @@ fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage
    return 1;
   }
   execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
+  execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
   execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
   execution.config.leaf_context = &native;
  }
@@ -199,7 +203,8 @@ fn int process_parsed_source(
 	String source_name,
 	MitosParseResult* parsed,
 	usz threads = 0,
-	String output = ""
+ String output = "",
+ uint[] vulkan_shader = {}
 )
 {
 	if (!parsed.ok())
@@ -225,7 +230,9 @@ fn int process_parsed_source(
 	switch (mode)
 	{
   case CLI_RUN:
-  case CLI_JIT: return run_delta(source_name, &lowered.program, &compiled.image, threads, mode == CLI_JIT);
+  case CLI_JIT:
+  case CLI_VULKAN: return run_delta(source_name, &lowered.program, &compiled.image,
+   threads, mode == CLI_JIT, vulkan_shader);
   case CLI_AOT: return write_aot_program(source_name, &lowered.program, &compiled.image, output);
 		default: return 1;
 	}
@@ -236,6 +243,30 @@ fn int process_file(CliMode mode, String path, usz threads = 0, String output = 
 	MitosParseResult parsed = mitos::load_source_program(path, mem);
 	defer parsed.deinit();
 	return process_parsed_source(mode, path, &parsed, threads, output);
+}
+
+fn int process_vulkan_file(String path, String kernels)
+{
+ long? size_result = file::get_size(kernels);
+ if (catch size_result)
+ { print_diagnostic(kernels, "unable to inspect Vulkan kernel module"); return 1; }
+ long size = size_result;
+ if (size < 20 || size > 64 * 1024 * 1024 || size % 4)
+ { print_diagnostic(kernels, "Vulkan kernel module must contain 20 bytes to 64 MiB of aligned SPIR-V"); return 1; }
+ uint[]? allocation = alloc::new_array_try(mem, uint, (usz)size / 4 + 1);
+ if (catch allocation)
+ { print_diagnostic(kernels, "unable to allocate bounded Vulkan kernel module"); return 1; }
+ uint[] words = allocation;
+ defer alloc::free(mem, words);
+ char[]? loaded = file::load_buffer(kernels, ((char*)words.ptr)[:(usz)words.len * 4]);
+ if (catch loaded)
+ { print_diagnostic(kernels, "unable to read bounded Vulkan kernel module"); return 1; }
+ char[] bytes = loaded;
+ if (bytes.len != (usz)size || words[0] != 0x07230203)
+ { print_diagnostic(kernels, "Vulkan kernel module changed while loading or is not SPIR-V"); return 1; }
+ MitosParseResult parsed = mitos::load_source_program(path, mem);
+ defer parsed.deinit();
+ return process_parsed_source(CLI_VULKAN, path, &parsed, 0, "", words[:(usz)size / 4]);
 }
 
 fn int eval_expression(String source)
@@ -285,6 +316,11 @@ fn int main(String[] args)
 		if (args.len != 3) return usage();
 		return process_file(CLI_JIT, args[2]);
 	}
+ if (command == "vulkan")
+ {
+  if (args.len != 4) { return usage(); }
+  return process_vulkan_file(args[2], args[3]);
+ }
 	if (command == "check")
 	{
 		if (args.len != 3) return usage();

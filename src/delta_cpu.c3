@@ -34,20 +34,18 @@ struct DeltaCpuJob @private
  Node*[6] node_values;
  Port*[10] port_values;
  Wire*[5] wire_values;
- Node[2] agents;
+ Fan[2] agents;
+ AgentType type;
  Port[10] port_snapshot;
  Wire[5] wire_snapshot;
- bool[10] dead_ports;
  bool[5] dead_wires;
  usz node_count;
  usz port_count;
  usz wire_count;
+ usz internal_ports;
  usz claimed_nodes;
  usz claimed_ports;
  usz claimed_wires;
- NetRef principal;
- bool claimed;
- bool committed;
 }
 
 struct DeltaCpuWorker @private
@@ -75,6 +73,7 @@ struct DeltaCpuPool @private
  uint frontier_transactions;
  ulong epoch;
  bool commit;
+ bool valid;
  bool stopping;
  Atomic{uint} active;
  Atomic{uint} peak;
@@ -95,9 +94,8 @@ fn bool delta_cpu_add_ref(NetRef[] refs, usz* count, NetRef ref) @private
  return true;
 }
 
-fn bool delta_cpu_job(Net* net, NetRef reference, DeltaCpuJob* job) @private
+fn bool delta_cpu_job(Net* net, NetRef reference, Node* first, DeltaCpuJob* job) @private
 {
- Node* first = net.nodes.get_ref(reference);
  if (first.type != FAN && first.type != ERASER) return false;
  NetRef principal = delta_serial_principal(first);
  NetRef peer = delta_serial_peer(net, principal);
@@ -106,56 +104,62 @@ fn bool delta_cpu_job(Net* net, NetRef reference, DeltaCpuJob* job) @private
   || endpoint.node_id == reference) return false;
  Node* second = net.nodes.get_ref(endpoint.node_id);
  if (first.type != second.type) return false;
- // Effect continuation bookkeeping remains exclusively coordinator-owned.
- for (SlotId id = 0; id < net.effects.continuations.next_id; id++)
- {
-  if (!net.effects.continuations.contains_id(id)) continue;
-  EffectContinuation* c = net.effects.continuations.get_ref_id(id);
-  if (c.eraser == reference || c.eraser == endpoint.node_id) return false;
- }
- *job = {};
- job.principal = principal;
+ // Only the populated prefixes are read. Reusing a candidate must reset its
+ // counters/death marks, not clear every reference, pointer and snapshot.
+ job.port_count = job.wire_count = 0;
+ job.claimed_nodes = job.claimed_ports = job.claimed_wires = 0;
+ job.dead_wires = {};
+ job.type = first.type;
  job.nodes[0] = reference;
  job.nodes[1] = endpoint.node_id;
  job.node_count = 2;
- job.agents[0] = *first;
- job.agents[1] = *second;
- foreach (agent : job.agents)
+ if (first.type == FAN)
  {
-  if (!delta_cpu_add_ref(job.ports[..], &job.port_count, delta_serial_principal(&agent))) return false;
-  if (agent.type == FAN)
+  job.agents[0] = first.agent.fan;
+  job.agents[1] = second.agent.fan;
+ }
+ else
+ {
+  job.agents[0].principal = principal;
+  job.agents[1].principal = second.agent.eraser.principal;
+ }
+ foreach (&agent : job.agents)
+ {
+  if (!delta_cpu_add_ref(job.ports[..], &job.port_count, agent.principal)) return false;
+  if (job.type == FAN)
   {
-   if (!delta_cpu_add_ref(job.ports[..], &job.port_count, agent.agent.fan.left)
-    || !delta_cpu_add_ref(job.ports[..], &job.port_count, agent.agent.fan.right)) return false;
+   if (!delta_cpu_add_ref(job.ports[..], &job.port_count, agent.left)
+    || !delta_cpu_add_ref(job.ports[..], &job.port_count, agent.right)) return false;
   }
  }
- usz internal_ports = job.port_count;
- for (usz i = 0; i < internal_ports; i++)
+ job.internal_ports = job.port_count;
+ for (usz i = 0; i < job.internal_ports; i++)
  {
-  NetRef wire = net.ports.get_ref(job.ports[i]).wire_id;
-  if (!delta_cpu_add_ref(job.wires[..], &job.wire_count, wire)) return false;
+  job.port_snapshot[i] = net.ports.get(job.ports[i]);
+  if (!delta_cpu_add_ref(job.wires[..], &job.wire_count, job.port_snapshot[i].wire_id)) return false;
  }
- foreach (wire_ref : job.wires[:job.wire_count])
+ for (usz i = 0; i < job.wire_count; i++)
  {
-  Wire wire = net.wires.get(wire_ref);
+  Wire* wire = &job.wire_snapshot[i];
+  *wire = net.wires.get(job.wires[i]);
   if (!delta_cpu_add_ref(job.ports[..], &job.port_count, wire.a)
    || !delta_cpu_add_ref(job.ports[..], &job.port_count, wire.b)) return false;
  }
  for (usz i = 0; i < job.port_count; i++)
  {
-  job.port_snapshot[i] = net.ports.get(job.ports[i]);
+  if (i >= job.internal_ports) job.port_snapshot[i] = net.ports.get(job.ports[i]);
   if (!delta_cpu_add_ref(job.nodes[..], &job.node_count, job.port_snapshot[i].node_id)) return false;
-  job.dead_ports[i] = i < internal_ports;
  }
- for (usz i = 0; i < job.wire_count; i++) job.wire_snapshot[i] = net.wires.get(job.wires[i]);
  return true;
 }
 
 fn bool delta_cpu_conflict(DeltaCpuJob* a, DeltaCpuJob* b) @private
 {
+ // Every incident-wire endpoint owner is in nodes. Shared owned ports
+ // therefore imply a shared node; an unowned interface endpoint can only
+ // overlap through its single wire, whose agent owners are also in nodes.
  foreach (x : a.nodes[:a.node_count]) foreach (y : b.nodes[:b.node_count]) if (x == y) return true;
- foreach (x : a.ports[:a.port_count]) foreach (y : b.ports[:b.port_count]) if (x == y) return true;
- foreach (x : a.wires[:a.wire_count]) foreach (y : b.wires[:b.wire_count]) if (x == y) return true;
+ // Comparing ports and wires again cannot find another conflict.
  return false;
 }
 
@@ -171,20 +175,35 @@ fn bool delta_cpu_claim(Net* net, DeltaCpuJob* job) @private
 {
  // Nonblocking claims and all-or-release eliminate lock-order deadlock. The
  // coordinator already excluded overlaps; a failure is stale external work.
- foreach (ref : job.nodes[:job.node_count])
+ // Batch each arena's slot bookkeeping under its existing thread-local
+ // lease. Leases never overlap and end before snapshot checks or mutation;
+ // workers still acquire every generation-bearing footprint claim.
  {
-  if (!net.nodes.claim(ref)) return false;
-  job.node_values[job.claimed_nodes++] = net.nodes.get_ref(ref);
+  net.nodes.begin_coordinator();
+  defer net.nodes.end_coordinator();
+  foreach (ref : job.nodes[:job.node_count])
+  {
+   if (!net.nodes.claim(ref)) return false;
+   job.node_values[job.claimed_nodes++] = net.nodes.get_ref(ref);
+  }
  }
- foreach (ref : job.ports[:job.port_count])
  {
-  if (!net.ports.claim(ref)) return false;
-  job.port_values[job.claimed_ports++] = net.ports.get_ref(ref);
+  net.ports.begin_coordinator();
+  defer net.ports.end_coordinator();
+  foreach (ref : job.ports[:job.port_count])
+  {
+   if (!net.ports.claim(ref)) return false;
+   job.port_values[job.claimed_ports++] = net.ports.get_ref(ref);
+  }
  }
- foreach (ref : job.wires[:job.wire_count])
  {
-  if (!net.wires.claim(ref)) return false;
-  job.wire_values[job.claimed_wires++] = net.wires.get_ref(ref);
+  net.wires.begin_coordinator();
+  defer net.wires.end_coordinator();
+  foreach (ref : job.wires[:job.wire_count])
+  {
+   if (!net.wires.claim(ref)) return false;
+   job.wire_values[job.claimed_wires++] = net.wires.get_ref(ref);
+  }
  }
  for (usz i = 0; i < job.port_count; i++)
  {
@@ -201,10 +220,10 @@ fn bool delta_cpu_claim(Net* net, DeltaCpuJob* job) @private
  for (usz i = 0; i < 2; i++)
  {
   Node* n = job.node_values[i];
-  Node* old = &job.agents[i];
-  if (n.type != old.type || delta_serial_principal(n) != delta_serial_principal(old)) return false;
-  if (n.type == FAN && (n.agent.fan.left != old.agent.fan.left
-   || n.agent.fan.right != old.agent.fan.right)) return false;
+  Fan* old = &job.agents[i];
+  if (n.type != job.type || delta_serial_principal(n) != old.principal) return false;
+  if (n.type == FAN && (n.agent.fan.left != old.left
+   || n.agent.fan.right != old.right)) return false;
  }
  return true;
 }
@@ -238,8 +257,8 @@ fn void delta_cpu_splice(DeltaCpuJob* job, NetRef a_ref, NetRef b_ref) @private
  }
  NetRef external_a = aw.a == a_ref ? aw.b : aw.a;
  NetRef external_b = bw.a == b_ref ? bw.b : bw.a;
- if (aw.a == a_ref) aw.a = external_b;
- else aw.b = external_b;
+ if (aw.a == a_ref) { aw.a = external_b; }
+ else { aw.b = external_b; }
  job.port_values[delta_cpu_port_index(job, external_a)].wire_id = a_wire;
  job.port_values[delta_cpu_port_index(job, external_b)].wire_id = a_wire;
  a.wire_id = b.wire_id = INVALID_NET_REF;
@@ -248,17 +267,16 @@ fn void delta_cpu_splice(DeltaCpuJob* job, NetRef a_ref, NetRef b_ref) @private
 
 fn void delta_cpu_commit(DeltaCpuJob* job) @private
 {
- NetRef principal_wire = job.port_values[delta_cpu_port_index(job, job.principal)].wire_id;
- if (job.agents[0].type == FAN)
+ NetRef principal_wire = job.port_values[0].wire_id;
+ if (job.type == FAN)
  {
-  bool parent_first = job.port_values[delta_cpu_port_index(job, job.principal)].polarity == PARENT;
-  Fan a = job.agents[parent_first ? 0 : 1].agent.fan;
-  Fan b = job.agents[parent_first ? 1 : 0].agent.fan;
+  bool parent_first = job.port_values[0].polarity == PARENT;
+  Fan a = job.agents[parent_first ? 0 : 1];
+  Fan b = job.agents[parent_first ? 1 : 0];
   delta_cpu_splice(job, a.left, b.left);
   delta_cpu_splice(job, a.right, b.right);
  }
  job.dead_wires[delta_cpu_wire_index(job, principal_wire)] = true;
- job.committed = true;
 }
 
 fn int delta_cpu_worker(void* argument) @private
@@ -274,14 +292,21 @@ fn int delta_cpu_worker(void* argument) @private
   if (worker.index >= pool.count) continue;
   DeltaCpuJob* job = &pool.jobs[worker.index];
   pool.mutex.unlock();
-  job.claimed = delta_cpu_claim(pool.net, job);
+  bool claimed = delta_cpu_claim(pool.net, job);
   delta_cpu_lock(pool);
-  pool.ready++;
-  pool.completed.signal();
+  if (!claimed) pool.valid = false;
+  if (++pool.ready == pool.count)
+  {
+   // The last claimant owns the admission barrier. Every snapshot check has
+   // published through this mutex; no coordinator round trip is needed.
+   pool.commit = true;
+   pool.available.broadcast();
+  }
   while (!pool.commit && !pool.stopping) pool.available.wait(&pool.mutex);
   if (pool.stopping) { pool.mutex.unlock(); return 0; }
+  bool valid = pool.valid;
   pool.mutex.unlock();
-  if (job.claimed)
+  if (valid)
   {
    uint active = pool.active.add(1) + 1;
    uint peak = pool.peak.load();
@@ -292,8 +317,7 @@ fn int delta_cpu_worker(void* argument) @private
    worker.used = true;
   }
   delta_cpu_lock(pool);
-  pool.finished++;
-  pool.completed.signal();
+  if (++pool.finished == pool.count) pool.completed.signal();
  }
 }
 
@@ -343,34 +367,32 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
  // All aggregate resource acquisition precedes worker claims/commits. These
  // annihilation rules allocate zero records and zero payload bytes.
  if (!delta_serial_reserve(pool.net, config, result, scratch, 0, 0, 0, 0)) return -1;
+ // Publish all coordinator writes through the arena mutexes before waking
+ // workers. Their thread-local access path always retains normal locking.
+ bool coordinator = pool.net.nodes.has_coordinator();
+ if (coordinator) delta_serial_coordinator_end(pool.net);
  delta_cpu_lock(pool);
  pool.ready = pool.finished = 0;
  pool.commit = false;
+ pool.valid = true;
  pool.epoch++;
  pool.available.broadcast();
- while (pool.ready < pool.count) pool.completed.wait(&pool.mutex);
- bool valid = true;
- foreach (&job : pool.jobs[:pool.count]) if (!job.claimed) valid = false;
- if (!valid)
- {
-  // Quiescent workers own no graph mutation yet. Abort the entire wave.
-  foreach (&job : pool.jobs[:pool.count]) job.claimed = false;
- }
- pool.commit = true;
- pool.available.broadcast();
  while (pool.finished < pool.count) pool.completed.wait(&pool.mutex);
+ bool valid = pool.valid;
  pool.mutex.unlock();
+ // The join barrier has retired every worker's graph observation.
+ if (coordinator) delta_serial_coordinator_begin(pool.net);
  foreach (&job : pool.jobs[:pool.count])
  {
   delta_cpu_release(pool.net, job);
-  if (!job.committed) continue;
+  if (!valid) continue;
   // Retirement/reuse happens only after every observer has joined.
   for (usz i = 0; i < job.wire_count; i++) if (job.dead_wires[i]) pool.net.wires.erase(job.wires[i]);
-  for (usz i = 0; i < job.port_count; i++) if (job.dead_ports[i]) pool.net.ports.erase(job.ports[i]);
+  for (usz i = 0; i < job.internal_ports; i++) pool.net.ports.erase(job.ports[i]);
   pool.net.nodes.erase(job.nodes[0]);
   pool.net.nodes.erase(job.nodes[1]);
-  if (job.agents[0].type == FAN) result.counters.beta++;
-  else result.counters.eraser_eraser++;
+  if (job.type == FAN) { result.counters.beta++; }
+  else { result.counters.eraser_eraser++; }
   result.steps++;
   result.cpu.rewrites++;
  }
@@ -401,6 +423,7 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
   return 0;
  }
  bool off_order = false;
+ bool speculative_job = false;
  NetRef prepare = INVALID_NET_REF;
  DeltaLeafResult preparation;
  NetRef root_port = net.interfaces.get_ref(root).port;
@@ -409,29 +432,66 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
  while (walk.used && pool.count < pool.jobs.len)
  {
   NetRef incoming = walk.pending[--walk.used].port;
-  if (walk.ports_seen[(usz)incoming.id]) continue;
-  walk.ports_seen[(usz)incoming.id] = 1;
+  if (walk.ports_seen[(usz)incoming.id] == walk.epoch) continue;
+  walk.ports_seen[(usz)incoming.id] = walk.epoch;
   Port* port = net.ports.get_ref(incoming);
   if (port.node_id == INVALID_NET_REF) continue;
   NetRef reference = port.node_id;
   Node* node = net.nodes.get_ref(reference);
-  DeltaCpuJob candidate;
-  if (delta_cpu_job(net, reference, &candidate))
+  DeltaCpuJob* candidate = &pool.jobs[pool.count];
+  if (delta_cpu_job(net, reference, node, candidate))
   {
    bool conflict = false;
-   foreach (&job : pool.jobs[:pool.count]) if (delta_cpu_conflict(&candidate, job)) { conflict = true; break; }
-   if (!conflict) pool.jobs[pool.count++] = candidate;
-   else result.cpu.footprint_conflicts++;
+   foreach (&job : pool.jobs[:pool.count]) if (delta_cpu_conflict(candidate, job)) { conflict = true; break; }
+   if (!conflict)
+   {
+    if (!pool.count) speculative_job = off_order;
+    pool.count++;
+   }
+   else { result.cpu.footprint_conflicts++; }
    off_order = true;
    continue;
   }
   bool practical = is_practical_agent_type(node.type)
    || node.type == REPLICATOR && node.agent.replicator.observable;
+  // Administrative sharing can expose a later pure/native dependency without
+  // executing its source operation. No workers or prepared leaf may hold a
+  // footprint while the coordinator changes these wires.
+  if (!config.normalize_lambda && off_order && !pool.count
+   && prepare == INVALID_NET_REF && !practical)
+  {
+   DeltaReductionResult administrative = { .allocator = result.allocator,
+    .steps = result.steps, .counters = result.counters };
+   int rewritten = delta_serial_merge(net, reference, config, &administrative, walk.bytes);
+   if (!rewritten) { rewritten = delta_serial_pair(net, reference, config, &administrative, walk.bytes); }
+   if (rewritten > 0)
+   {
+    result.steps = administrative.steps;
+    result.counters = administrative.counters;
+    pool.frontier_transactions++;
+    administrative.deinit();
+    return 1;
+   }
+   administrative.deinit();
+   if (rewritten < 0) { return 0; }
+  }
   if (practical)
   {
    if (!config.leaf) continue;
-   if (off_order && (!config.prepare_leaf || !config.prepare_leaf(net, incoming, config.leaf_context))) continue;
+   if (off_order)
+   {
+    if (!config.prepare_leaf) continue;
+    bool coordinator = net.nodes.has_coordinator();
+    if (coordinator) delta_serial_coordinator_end(net);
+    bool prepared = config.prepare_leaf(net, incoming, config.leaf_context);
+    if (coordinator) delta_serial_coordinator_begin(net);
+    if (!delta_serial_trusted(config)
+     && !delta_serial_checkpoint(net, root, config, result, walk.bytes)) return -1;
+    if (!prepared) continue;
+   }
    DeltaLeafResult leaf = config.leaf(net, incoming, false, config.leaf_context);
+   if (!delta_serial_trusted(config)
+    && !delta_serial_checkpoint(net, root, config, result, walk.bytes)) return -1;
    if (leaf.status == DELTA_LEAF_ERROR)
    {
     delta_serial_error(result, DELTA_REDUCTION_RULE_ERROR, leaf.diagnostic);
@@ -468,15 +528,22 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
   NetRef principal = delta_serial_principal(node);
   Port* peer = net.ports.get_ref(delta_serial_peer(net, principal));
   if (peer.slot.type == PRINCIPAL && net.nodes.contains_ref(peer.node_id))
-  { off_order = true; continue; }
+  {
+   // Inspect a mixed redex from its practical endpoint. In particular a
+   // demanded immutable scope may still be shared by a core Replicator.
+   if (is_practical_agent_type(net.nodes.get_ref(peer.node_id).type))
+   { delta_serial_push(net, walk, principal); continue; }
+   off_order = true;
+   continue;
+  }
   if (node.type == FAN)
   {
    Fan* fan = &node.agent.fan;
    Polarity polarity = net.ports.get_ref(fan.principal).polarity;
    if (incoming == fan.principal && polarity == PARENT)
    {
-    if (config.normalize_lambda) delta_serial_push(net, walk, fan.left);
-    else if (incoming == target) return 0;
+    if (config.normalize_lambda) { delta_serial_push(net, walk, fan.left); }
+    else if (incoming == target) { return 0; }
    }
    else if (incoming == fan.left && polarity == CHILD)
    {
@@ -487,11 +554,12 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
   else if (node.type == REPLICATOR)
   {
    Replicator* rep = &node.agent.replicator;
-   if (net.ports.get_ref(rep.principal).polarity == CHILD) delta_serial_push(net, walk, rep.principal);
-   else for (sz i = rep.auxiliaries.len; i > 0; i--) delta_serial_push(net, walk, rep.auxiliaries[i - 1]);
+   if (net.ports.get_ref(rep.principal).polarity == CHILD) { delta_serial_push(net, walk, rep.principal); }
+   else { for (sz i = rep.auxiliaries.len; i > 0; i--) delta_serial_push(net, walk, rep.auxiliaries[i - 1]); }
   }
  }
- if (pool.count > 1) return delta_cpu_wave(pool, config, result, walk.bytes);
+ if (pool.count > 1 || pool.count && speculative_job)
+ { return delta_cpu_wave(pool, config, result, walk.bytes); }
  if (prepare != INVALID_NET_REF)
  {
   if (!delta_serial_reserve(net, config, result, walk.bytes, preparation.nodes,
@@ -525,19 +593,19 @@ fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
  if (workers == 1) return delta_reduce_net(net, root_interface, config, allocator);
  uint capacity = config.cpu_batch_size ? config.cpu_batch_size : workers;
  if (workers > DELTA_CPU_MAX_WORKERS || capacity < 2 || capacity > workers)
-  return { .status = DELTA_REDUCTION_RULE_ERROR,
-   .diagnostic = "CPU workers must be 2..256 and batch size must be 2..workers" };
+ { return { .status = DELTA_REDUCTION_RULE_ERROR,
+   .diagnostic = "CPU workers must be 2..256 and batch size must be 2..workers" }; }
  usz bytes = (usz)workers * ((usz)DeltaCpuWorker::size + DELTA_CPU_STACK_BYTES)
-  + ((usz)capacity + 1) * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size;
+  + (usz)capacity * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size;
  if (bytes > config.max_metadata_bytes)
-  return { .status = DELTA_REDUCTION_METADATA_LIMIT,
-   .diagnostic = "CPU worker stacks and scheduler records exceed the metadata budget" };
+ { return { .status = DELTA_REDUCTION_METADATA_LIMIT,
+   .diagnostic = "CPU worker stacks and scheduler records exceed the metadata budget" }; }
  if (!allocator) return { .status = DELTA_REDUCTION_ALLOCATION_FAILED,
   .diagnostic = "CPU reduction requires an allocator" };
  DeltaCpuPool pool;
  if (!delta_cpu_start(&pool, workers, capacity, allocator))
-  return { .status = DELTA_REDUCTION_ALLOCATION_FAILED,
-   .diagnostic = "Could not create the requested bounded CPU worker pool" };
+ { return { .status = DELTA_REDUCTION_ALLOCATION_FAILED,
+   .diagnostic = "Could not create the requested bounded CPU worker pool" }; }
  defer delta_cpu_stop(&pool);
  // Retained worker/job allocations are charged on every serial/practical
  // reserve as well as every worker wave, by reducing the available budget.

@@ -1,8 +1,8 @@
 # Mitos executable Delta runtime roadmap
 
-Status: approved direction. Source modules, immutable collections, and ordered
-iteration are current language features with explicit backend capability exclusions.
-**DR-00 through DR-08 are planned and unaccepted; DR-00 is the next runtime milestone.**
+Status: executable-net cutover in progress. The serial, CPU, native, and Vulkan
+implementations below replace the former evaluators. Milestone acceptance still
+requires the complete evidence and performance gates; implementation is not acceptance.
 
 ## Authority and scope
 
@@ -52,39 +52,39 @@ interference, amplitudes, and measurement would require separate future semantic
 source, executable nets, automatic parallelism, and compiled execution. Their rules,
 CUDA implementation, and published claims do not prove Mitos optimality or speedups.
 
-## Evidence-based starting point
+## Current implementation boundary
 
-- `src/mitos_delta_program.c3`: `DeltaNodeKind`, `DeltaNode`, `NetImage`, and
-  `DeltaMethodRoot` encode practical source-free nodes, identities, and signatures.
-  The name `NetImage` alone does not establish net-native operational semantics.
-- `src/delta_translate.c3`: `translate_delta_program_with_budget` materializes an
-  immutable program root, builds effect metadata, and calls `validate_net`.
-- `src/mitos_typed_runtime.c3`: `typed_delta_evaluate` switches on `DeltaNode.kind`
-  and recursively evaluates inputs/bodies; `run_typed_delta_program` invokes it.
-  `typed_delta_evaluate_parallel` orchestrates typed evaluation of selected roots.
-- In that file, `typed_delta_finish_result` calls `typed_delta_reify_value` into a
-  fresh result net and performs practical readback after obtaining a typed value.
-  This is evidence of reification, not proof the source computation ran as rewrites.
-- `src/net_model.c3`: `Net` uses generation-bearing slot arenas; `Fan`, `Replicator`,
-  and `PracticalAgent` carry polarity-related ports, levels, origins, and resources.
-- `src/reductions.c3`: the opening comment explicitly says local interactions are
-  coordinator-serialized and future parallel scheduling must replace quiescence
-  with slot claims; `practical_interact` rejects stale queued generations.
-- Existing lambda/method call paths in `mitos_typed_runtime.c3` consult result types
-  and assert runtime compatibility. Complete known-contradiction validation and
-  cross-backend preservation remain DR-00/DR-02 obligations, not assumptions.
-- `src/delta_runtime.c3` already defines host ABI 2.0, registered handler entries,
-  borrowed call/value views, and READY/SUSPEND/FAIL outcomes. The external invocation
-  path in `src/mitos_typed_runtime.c3` calls the registered handler and validates its
-  result; `Console.print` has a built-in adapter. These non-Vulkan effect adapters
-  are an interoperability starting point, not proof of general C bindings or
-  automatic concurrent foreign-call scheduling. ABI 2.0 entries do not currently
-  describe purity, resource conflicts, reentrancy, or thread affinity.
-- Existing assurance infrastructure is described in [README](../README.md#assurance)
-  and lives under `tools/fuzz/` and `scripts/`. Bounded assurance results do not
-  establish executable-net semantics, automatic CPU scaling, or Vulkan benefit.
-- Neither an automatic CPU net scheduler nor a Vulkan net backend is accepted here.
-  No runtime execution, benchmark, or new test result is claimed by this document.
+- `src/mitos_delta_program.c3` is compile-time typed IR and semantic metadata.
+  `src/mitos_net_compile.c3` produces finite executable Fan subnets, not recursive
+  source-node evaluation callbacks.
+- `src/mitos_net_runtime.c3`, `mitos_net_values.c3`, `mitos_net_effects.c3`, and
+  `mitos_net_iteration.c3` implement practical graph reductions and graph readback.
+  Calls, captures, handlers, resumptions, State, Cells, and iteration remain nets.
+- `src/delta_serial.c3` supplies reference demand order; `src/delta_cpu.c3`
+  schedules bounded, generation-checked worker waves over disjoint footprints.
+  Practical preparation and publication remain coordinator-owned.
+- `src/mitos_net_host.c3` supplies host ABI 3.0: bounded native workers, explicit
+  observation/reentrancy/affinity/conflict contracts, authenticated completion,
+  and retained resource lifetimes. Unknown contracts remain ordered.
+- `src/delta_vulkan*.c3`, the shared indexed C/GLSL rules in `csource/`, and
+  `shaders/delta_net.comp` execute device graph rewrites. The portable indexed
+  reference and validator are not a CPU fallback for device execution.
+- `src/mitos_jit.c3` and `csource/mitos_mir_bridge.c` specialize eligible local
+  graph reductions. Unspecialized work stays on the same graph runtime.
+- REPL and source-free AOT use executable graph images. The old recursive
+  evaluators, result-reification path, and runtime-helper ABI have been removed.
+- Bounded CPU/Vulkan execution now demonstrates an independent computed operand
+  reaching a pure native call while another pure call is blocked. An earlier
+  native failure still wins over a later division failure. Retained-completion
+  probes separately cover authentication, cancellation acknowledgement, exactly-once
+  release, and conservative ordering for unknown conflict domains.
+- DR-08 remains unaccepted. The recursive 16-by-depth-4 control still loses to
+  serial execution on both CPU4 and Vulkan. Reducing device dependency-discovery
+  dispatches from 424,276 to 102,516 preserved its 5,405 rewrites and result; that
+  improvement is not CPU scaling or a Vulkan end-to-end benefit.
+- Assurance tools under `tools/fuzz/` and `scripts/` remain bounded checks.
+  Neither code presence nor a small passing corpus establishes DR-08 scaling,
+  cross-backend lifecycle coverage, or universal optimality.
 
 ## Current language and persistence boundary
 
@@ -108,23 +108,21 @@ on resumption, and remaining iterations are not lost. Pure loops use neither a
 recursive call frame per element nor a whole-input copy per iteration.
 
 Loops capturing enclosing lexical effect handlers require `ITERATION_HANDLERS`.
-Generic Delta preserves abort, one-/multi-shot resumption, State, and suspended host
-execution; direct `jit` rejects this capability, and `aot-run` selects generic
-execution before native emission. Pure loops and eligible external Console loops
-remain native. MIR also excludes `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`,
-`HANDLER_STATE`, and `AFFINE_CELLS`. Ordered iteration observations do not authorize
-a permanent ban on scheduling independent pure work in the target net backend.
+That capability describes language semantics, not a whole-program JIT exclusion:
+native specialization handles eligible local reductions while other operations
+remain graph reductions. State, Cells, dynamic closures, and suspension do not
+select a second evaluator or replay work after native failure.
 
-The current image is **AOT container 5.0 / Delta schema 5.0 / helper ABI 2.1**;
-the separate external host-call ABI is **2.0**. All 13 current records are required
-ascending singletons. Every span encodes `source_id`; every artifact includes the
-bounded source-name/module-owner record, even for an empty table. `SOURCE_MODULES`
-is required when that table is nonempty. Multiplicity belongs only to operation
-descriptors, not effects. Container 5.0 and helper ABI 2.1 are required exactly;
-other schema majors are rejected without a decoder/upgrader.
-Higher schema minors within major 5 negotiate required/optional capabilities and records;
-malformed or unsupported required data fails closed before execution. See the
-[artifact contract](../mitos_syntax.md#aot-artifacts) for bounds and ownership rules.
+The current image is **AOT container 6.0 / Delta schema 6.0**; the external
+host-call ABI is **3.0**. All 10 current records are required ascending singletons.
+Every span encodes `source_id`; every artifact includes the bounded
+source-name/module-owner record, even for an empty table. `SOURCE_MODULES` is
+required when that table is nonempty. Multiplicity belongs only to operation
+descriptors. No source contents, compile-time expression nodes, or live runtime
+authority are embedded. Container 6.0 and schema major 6 are required; higher
+schema minors negotiate required/optional capabilities and records. Unsupported
+major layouts have no decoder/upgrader. Malformed required data fails closed.
+See the [artifact contract](../mitos_syntax.md#aot-artifacts) for bounds and ownership rules.
 
 These language interfaces do not complete any DR milestone or general parallel FFI.
 The minimal foreign binding/data/ownership surface and real native-library concurrency
@@ -204,7 +202,7 @@ Include general foreign-call bindings and scheduling contracts: supported native
 signatures/layouts, purity/effect ordering, resource alias/conflict domains, reentrancy,
 thread affinity, blocking behavior, callbacks/reentry, and borrowed/retained lifetimes.
 Resolve these before scheduler implementation; version/negotiate added requirements
-instead of treating existing host ABI 2.0 handlers as implicitly concurrency-safe.
+instead of treating a registered host binding as implicitly concurrency-safe.
 Gate: reviewed rule/ownership matrix covers every current `DeltaNodeKind`, identifies
 recursive host-evaluation escape hatches, and has no unexplained semantic boundary.
 
@@ -216,7 +214,7 @@ of captured environments instead of substituting copied trees or whole programs.
 Read the answer from the reduced net, not from a separately computed host value.
 Gate: source-to-net traces show beta/sharing/erasure and recursive progress; repeated
 use of an expensive shared value avoids repeated semantic work. Reduced-net readback
-matches the existing evaluator and small independent semantic witnesses.
+matches preserved language contracts and independent semantic witnesses.
 This is an early vertical slice only; arithmetic success cannot accept DR-02 or DR-08.
 
 ### DR-02 — full practical serial reference and differential corpus
@@ -364,7 +362,7 @@ Binding metadata is an explicit trust contract, not a proof about arbitrary C. D
 infer purity or thread safety from a symbol name, C signature, or Vulkan association.
 Validate supported calling conventions, layouts/lengths, result contracts, and resource
 access before invocation; ordinary in-process FFI is not a native-code sandbox.
-Do not retain ABI 2.0 borrowed views across return or asynchronous submission. Retained
+Do not retain borrowed ABI views across return or asynchronous submission. Retained
 buffers, callbacks, handler contexts, and library code need explicit lifetime ownership
 until work and permitted callbacks have retired. Define cancellation honestly: dropping
 a continuation does not stop an in-flight native call, undo an external effect, or allow

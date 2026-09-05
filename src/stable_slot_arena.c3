@@ -58,18 +58,44 @@ struct StableSlotArena
 	usz free_count;
 }
 
+// The owning thread keeps the actual mutex locked for an exclusive coordinator
+// phase. Other threads still take the ordinary mutex path; no shared bypass
+// flag can accidentally grant them unsynchronized slot access.
+tlocal StableSlotArena* coordinator_arena @private;
+
+fn void StableSlotArena.begin_coordinator(&self)
+{
+	assert(!coordinator_arena, "stable slot coordinator lease cannot nest");
+	if (catch self.mutex.lock()) unreachable("failed to lock stable slot arena");
+	coordinator_arena = self;
+}
+
+fn void StableSlotArena.end_coordinator(&self)
+{
+	assert(coordinator_arena == self, "stable slot coordinator lease owner mismatch");
+	coordinator_arena = null;
+	self.mutex.unlock();
+}
+
+fn bool StableSlotArena.has_coordinator(&self) @inline
+{
+	return coordinator_arena == self;
+}
+
 fn bool slot_state_is_active(SlotState state) @private
 {
 	return state == SLOT_STATE_LIVE || state == SLOT_STATE_CLAIMED;
 }
 
-fn void lock_arena(StableSlotArena* self) @private
+fn void lock_arena(StableSlotArena* self) @private @inline
 {
+	if (coordinator_arena == self) return;
 	if (catch self.mutex.lock()) unreachable("failed to lock stable slot arena");
 }
 
-fn void unlock_arena(StableSlotArena* self) @private
+fn void unlock_arena(StableSlotArena* self) @private @inline
 {
+	if (coordinator_arena == self) return;
 	self.mutex.unlock();
 }
 

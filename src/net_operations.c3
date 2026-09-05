@@ -323,25 +323,6 @@ fn bool practical_agent_storage_copy(
 // Stable slot addresses therefore may be used across arena pushes here; worker
 // rewrites must claim every retained slot before parallel execution is enabled.
 
-fn void PracticalContinuationIndex.free(&self)
-{
- if (self.allocator)
- {
-  alloc::free(self.allocator, self.node_heads);
-  alloc::free(self.allocator, self.node_tails);
-  alloc::free(self.allocator, self.links);
-  alloc::free(self.allocator, self.effect_buckets);
- }
- *self = { };
-}
-
-fn void practical_continuation_index_invalidate(Net* net) @private
-{
- ulong version = net.effects.continuation_shape_version;
- net.effects.continuation_shape_version = version == ulong::max
-  ? 1 : version + 1;
- net.effects.continuation_index.built = false;
-}
 
 fn Net* Net.init(&self)
 {
@@ -350,10 +331,7 @@ fn Net* Net.init(&self)
  self.wires.init();
  self.nodes.init();
  self.interfaces.init();
- self.effects.continuations.init();
- self.effects.continuation_index = { };
  self.node_payload_bytes_accounted = true;
- self.effects.continuation_shape_version = 1;
  self.storage.init();
  return self;
 }
@@ -385,10 +363,6 @@ fn void Net.free(&self)
  self.wires.free();
  self.nodes.free();
  self.interfaces.free();
- self.effects.continuation_index.free();
- self.effects.continuations.free();
- mem::free(self.effects.commits);
- self.effects = { };
  self.storage.free();
  self.node_payload_bytes = 0;
  self.node_payload_bytes_accounted = false;
@@ -468,6 +442,27 @@ fn NetRef new_fan(Net* net, Polarity principal_polarity = PARENT)
  return node_id;
 }
 
+fn void net_publish_eraser(Net* net, NetRef reference) @private
+{
+ DeltaEraserWork* work = net.eraser_work;
+ if (!work) return;
+ if (reference.id >= (SlotId)work.positions.len)
+ {
+  // The next quiescent traversal grows its charged scratch and reseeds.
+  // Publication itself cannot allocate or fail after a rewrite commits.
+  work.rebuild = true;
+  return;
+ }
+ usz position = work.positions[(usz)reference.id];
+ if (position)
+ {
+  work.references[position - 1] = reference;
+  return;
+ }
+ work.references[work.used] = reference;
+ work.positions[(usz)reference.id] = ++work.used;
+}
+
 fn NetRef new_eraser(Net* net, Polarity principal_polarity = CHILD)
 {
  NetRef principal = net.ports.push({
@@ -481,6 +476,7 @@ fn NetRef new_eraser(Net* net, Polarity principal_polarity = CHILD)
   .type = ERASER
  });
  net.ports.get_ref(principal).node_id = node_id;
+ net_publish_eraser(net, node_id);
  return node_id;
 }
 
@@ -565,7 +561,6 @@ fn NetRef new_practical_agent(
    .storage = mitos_storage::INVALID_STORAGE_HANDLE,
    .storage_policy = mitos::CopyPolicy.COPY_TRIVIAL,
    .occurrence_order = 0,
-   .continuation = INVALID_NET_REF,
   }},
   .type = type
  });
@@ -591,67 +586,6 @@ fn NetRef new_practical_agent(
  return node_id;
 }
 
-fn NetRef new_effect_continuation(
- Net* net,
- NetRef root,
- NetRef hole,
- NetRef handler,
- uint handler_id,
- uint effect_id,
- uint operation_id,
- ulong effect_epoch,
- usz resume_count,
- usz source_order,
- usz occurrence_order,
- bool multi,
- HostEffectKind host_effect,
- bool ordered,
- NetRef eraser = INVALID_NET_REF
-)
-{
- EffectContinuation continuation = {
-  .root = root,
-  .hole = hole,
-  .handler = handler,
-  .eraser = eraser,
-  .first_replicator = INVALID_NET_REF,
-  .second_replicator = INVALID_NET_REF,
-  .handler_id = handler_id,
-  .effect_id = effect_id,
-  .operation_id = operation_id,
-  .effect_epoch = effect_epoch,
-  .resume_count = resume_count,
-  .source_order = source_order,
-  .occurrence_order = occurrence_order,
-  .state = resume_count ? CONTINUATION_CAPTURED : CONTINUATION_ERASED,
-  .host_effect = host_effect,
-  .multi = multi,
-  .ordered = ordered,
- };
- if (multi && resume_count > 1)
- {
-  long[] deltas = mem::alloc_array(long, (sz)resume_count);
-  foreach (index, &delta : deltas) *delta = (long)index;
-  continuation.first_replicator = new_replicator(
-   net, effect_epoch, deltas, UNKNOWN, PARENT
-  );
-  continuation.second_replicator = new_replicator(
-   net, effect_epoch, deltas, UNKNOWN, CHILD
-  );
-  mem::free(deltas);
-  Node* first = net.nodes.get_ref(continuation.first_replicator);
-  Node* second = net.nodes.get_ref(continuation.second_replicator);
-  (void)connect(net, first.agent.replicator.principal, second.agent.replicator.principal);
-  foreach (index, auxiliary : first.agent.replicator.auxiliaries)
-  {
-   (void)connect(net, auxiliary, second.agent.replicator.auxiliaries[index]);
-  }
-  continuation.state = CONTINUATION_REPLICATED;
- }
- NetRef reference = net.effects.continuations.push(continuation);
- practical_continuation_index_invalidate(net);
- return reference;
-}
 
 fn NetRef new_interface(Net* net, InterfacePortType type, String name)
 {

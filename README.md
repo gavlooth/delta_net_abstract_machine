@@ -1,16 +1,16 @@
 # Mitos
 
-Mitos is a small typed expression language whose sole executable semantic image is an owned `DeltaProgram`. The project is implemented in C3 and vendors MIR as its only native JIT backend.
+Mitos is a small typed expression language implemented in C3. Computation runs on executable Delta nets; MIR specializes eligible local net reductions.
 
 ## Runtime direction and architecture advisor
 
-**Implemented today:** the owned `DeltaProgram` is the shared executable image, not proof of a completed net-native evaluator. The practical runtime recursively evaluates `DeltaNode`s in `typed_delta_evaluate` and reifies values in `typed_delta_finish_result`; local interactions in `src/reductions.c3` are coordinator-serialized. Explicit `parallel` bindings and MIR specialization do not establish an automatic parallel net scheduler.
+**Implemented today:** source lowering produces typed compile-time IR and a `DeltaExecutableImage` of finite graph templates, signatures, and practical operations. `DeltaNetExecution` instantiates and reduces that graph directly. Serial execution, CPU scheduling, native specialization, REPL, and source-free AOT share these net semantics; there is no recursive source-node evaluator or result-reification execution path.
 
 **Target:** the canonical [Delta runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) governs the next runtime work: ordinary Mitos source → sharing-preserving executable Delta nets → serial reference, automatic parallel CPU, and capability-validated Vulkan-compute evaluation. This means evaluating the nets themselves, not merely a CPU evaluator calling opaque Vulkan FFI, limiting parallelism to explicit roots, or cloning the whole program for each spread alternative. Native code and SPIR-V net-region specialization must preserve Delta sharing rules, polarity, levels, origins, eager spread/gather, and deterministic effects/errors. Foreign libraries and tuned ML kernels are complementary leaf operations, not substitutes for this execution backend.
 
 The read-only `MitosArchitecture` advisor is declared in root [`WATCHDOG.yml`](WATCHDOG.yml), with project advisor enablement in [`.omp/config.yml`](.omp/config.yml). Use `/advisor status` to discover the active session state and `/advisor on` to enable it when needed; repository configuration alone does not promise that an already-running session has refreshed its roster.
 
-**General FFI target:** non-Vulkan native-library calls are also schedulable runtime work. The roadmap requires independent calls to overlap automatically on CPU under explicit effect, dependency, reentrancy/affinity, and ownership contracts—not only through Vulkan or explicit `parallel` blocks. Existing host ABI 2.0 effect adapters are the starting point, not completed general parallel FFI. Ordered native I/O must remain ordered at its external observation boundary; sorting returned results is insufficient.
+**Native interoperability:** graph-attached host ABI **3.0** describes observation order, reentrancy, affinity, conflicts, callbacks, and ownership. Default bindings remain ordered. Only an explicit positive binding contract permits speculative foreign-call preparation; operation names do not imply purity. Ordered native I/O must remain ordered at its external observation boundary, not merely in returned results.
 
 ## Build
 
@@ -18,7 +18,21 @@ The read-only `MitosArchitecture` advisor is declared in root [`WATCHDOG.yml`](W
 c3c build
 ```
 
-The executable is `build/mitos`. MIR is vendored under `lib/mir`; both generic execution and native specialization consume the owned Delta image.
+The executable is `build/mitos`. MIR is vendored under `lib/mir`; its generated kernels replace eligible checked graph reductions, not the graph executor.
+
+Build the complete Vulkan kernel module with Vulkan SDK tools installed:
+
+```sh
+python3 tools/build_delta_shader.py -o build/delta_net.spv
+build/mitos vulkan examples/iteration.mitos build/delta_net.spv
+```
+
+The builder links and validates all specialized entries before publishing the
+indexed ABI **4** module. Rebuild older modules; mismatched entry sets fail before
+device execution. Vulkan requires a supported Vulkan 1.2 device with `shaderInt64`.
+One execution retains its device and pipelines across native host boundaries.
+The device selects indirect dispatches; explicit phase barriers publish rewrites.
+Device failure never switches to CPU interpretation.
 
 ## Modules and ordered iteration
 
@@ -43,11 +57,10 @@ It does not mutate `values`. `arrayOf(Type)` makes a typed empty array;
 The callable form is `forEach(values, do(value): BODY end)`. Use `gather`
 explicitly before iterating a Spread.
 
-Pure loops and supported external-host loops execute natively. Callbacks capturing
-enclosing lexical effect handlers require `ITERATION_HANDLERS`: `run` executes
-them, `aot-run` selects generic Delta before emission, and direct `jit` rejects
-that capability. State, affine Cells, and suspension retain their existing
-backend restrictions. [`examples/iteration.mitos`](examples/iteration.mitos)
+Ordered iteration, lexical handlers, State, affine Cells, and suspension use the same
+graph rules in `run`, `jit`, REPL, and `aot-run`. Native specialization is local:
+an unspecialized iteration or effect remains a graph operation rather than selecting
+a second evaluator. [`examples/iteration.mitos`](examples/iteration.mitos)
 demonstrates ordered Console output.
 
 ## Command line
@@ -55,6 +68,7 @@ demonstrates ordered Console output.
 ```text
 build/mitos run FILE [--threads N]
 build/mitos jit FILE
+build/mitos vulkan FILE KERNELS
 build/mitos check FILE
 build/mitos eval SOURCE
 build/mitos repl
@@ -62,22 +76,23 @@ build/mitos aot FILE OUTPUT
 build/mitos aot-run ARTIFACT
 ```
 
-- `run` parses and validates a `.mitos` program, lowers it once to an owned typed `DeltaProgram`, and executes that image on the Delta runtime.
-- `jit` consumes and specializes the same Delta image for MIR; it never re-lowers source or silently falls back to `run`. Concrete call tuples specialize; dynamic tuples use runtime `TypeId` dispatch. Required capabilities are checked before emission. MIR omits `SUSPENSION`, `DYNAMIC_EFFECT_CLOSURES`, `HANDLER_STATE`, `AFFINE_CELLS`, and `ITERATION_HANDLERS`.
+- `run` parses and validates a `.mitos` program, compiles executable Delta nets, and reduces them. `--threads 1` selects the serial reference; the default discovers CPU capacity, and explicit counts bound CPU workers.
+- `jit` uses the same executor with MIR-generated kernels attached to eligible scalar primitive redexes. Graph ownership, sharing, result checks, effects, and errors remain authoritative; unsupported regions continue as net reductions, without recompiling or replaying source.
+- `vulkan` compiles ordinary source to the same executable nets and reduces a validated indexed graph on the device. `KERNELS` is the trusted module from `tools/build_delta_shader.py`; external effects use the graph-attached host service.
 - `check` parses, validates, and lowers a program without executing it.
 - `eval` wraps one source expression in `main()` and runs the resulting Delta image.
-- `repl` retains single-line nominal declarations such as `abstract Number` and `type I64 is Number`, annotated bindings such as `x of I64 := 20`, strings, effects, and methods. Effect rows use `effect`, and operation multiplicity is written on each declaration as `multi operation(...)`; stateful handlers use `resumeWithState(value, next_state)`. Every successful entry reparses the retained source and lowers the current program into a fresh `DeltaProgram`; any MIR execution specializes that program image. A same-name, same-arity, same-parameter-signature method replaces its prior declaration in place and advances that generic's epoch, which participates in semantic method dispatch so the next call observes the replacement.
-- `aot FILE OUTPUT` atomically writes portable AOT **5.0** over Delta schema **5.0** and helper ABI **2.1**. The external host-call ABI is separately **2.0**. A fixed little-endian header carries container major/minor, header length, and checked artifact length. A required manifest is first; all 13 current records are required ascending singletons with checked payload lengths.
-- The image persists canonical program/symbol identities and owners, generic/method coherence, effect rows, typed layouts/copy policies, constructors, primitives, graph/effect/spread metadata, and required/optional capabilities. Every span encodes `source_id`, and every artifact includes the bounded source-name/module-owner record, even for an empty table; the `SOURCE_MODULES` capability is required when the table is nonempty. Source contents are not embedded. Multiplicity belongs to operation descriptors only. Runtime registries, handles, pointers, callbacks, refcounts, views, live resources, contexts, and suspension/resumption tokens are never serialized.
-- `aot-run ARTIFACT` requires container **5.0** and helper ABI **2.1**. Within Delta schema major **5**, higher schema minors load when every required feature and record is supported; unknown OPTIONAL records are skipped by their checked length, while unknown REQUIRED records and missing, duplicate, misflagged, out-of-order, or feature-incoherent records fail closed. After validation, `aot-run` uses the same required-feature predicate as `jit`: an image requiring a capability MIR does not advertise deliberately selects generic Delta; an image whose required bits are all MIR-supported uses MIR specialization. This selection happens before native emission and is not recovery from native failure. Other container or helper ABI versions and other schema majors are rejected; there is no compatibility decoder or upgrader.
+- `repl` retains declarations, bindings, effects, and methods. Each successful entry reparses retained source and compiles a fresh executable net image. Same-name, same-arity, same-parameter-signature method replacement advances that generic's epoch; the next applicable graph call observes it.
+- `aot FILE OUTPUT` atomically writes portable AOT **6.0** over Delta schema **6.0**. A fixed little-endian header carries container versions, header length, and checked artifact length. The manifest is first; all 10 current records are required ascending singletons with checked payload lengths.
+- The artifact persists canonical identities and owners, generic coherence, types and copy policies, constructors, primitives, effects, source spans, capabilities, and executable graph templates/signatures/operations. Source contents and compile-time expression nodes are not embedded. Runtime pointers, callbacks, registries, live resources, borrowed views, and authority tokens are never serialized.
+- `aot-run ARTIFACT` validates and executes those graph templates without source files. Container **6.0** and schema major **6** are required; supported higher schema minors negotiate capabilities and records. Unknown optional records skip by checked length; unknown required, missing, duplicate, misflagged, out-of-order, or incoherent records fail closed. There is no legacy evaluator decoder, helper ABI, or compatibility execution path.
 
 `run` accepts simultaneous `parallel` bindings and uses `--threads N` to bound parallel work while preserving source-order joins and deterministic error precedence. Thread counts must be from 1 through 256. Source input is limited to 16 MiB; decoded string literals are limited to 1 MiB; and AOT artifacts are limited to 64 MiB. Before allocating decoded collections, the AOT reader proves structural bounds using checked lengths, count ceilings, bounded record readers, and one cumulative allocation budget. After reconstruction it validates all semantic identities, owners, rows, layouts, local-ID mappings, and graph references before execution.
 
-External `Console` and `IO` operations are host effects. Execution requires a compatible versioned helper explicitly enrolled for the operation; a missing helper or mismatched operation signature is a deterministic diagnostic. An ordinary helper that completes with `HOST_READY` (or fails with `HOST_FAIL`) requires `HOST` but keeps `SUSPENSION` optional, so the manifest remains MIR-eligible; the standard `jit` path explicitly enrolls its ready-only `Console.print` helper. A helper contract that may return `HOST_SUSPEND` must instead make `SUSPENSION` required and therefore uses generic Delta (`jit` rejects it before MIR emission, while `aot-run` selects generic execution). One-shot handlers may abort without `resume`, multi-shot handlers may resume repeatedly, and parallel effect commits retain source occurrence order.
+External `Console` and `IO` operations require explicit compatible host bindings; missing bindings or mismatched signatures produce deterministic diagnostics. `DELTA_HOST_READY` and `DELTA_HOST_FAIL` finish a call; retained completion uses `DELTA_HOST_SUSPEND`, authenticated request tokens, and the required `SUSPENSION` capability. The bounded host service never lets native workers mutate the graph. All public graph routes enroll ordered `Console.print`. One-shot handlers may abort without `resume`; multi-shot handlers may resume repeatedly, with source-order observation and result precedence.
 
-`handle COMPUTATION with state := INITIAL:` provides lexical logical state without mutable language bindings. Stateful operation clauses resume with `resumeWithState(value, next_state)`, committing that explicit next state; stateless clauses use `resume(value)`. Every multi-shot path receives its explicit immutable snapshot, abort commits nothing, and nested handlers select the nearest boundary. [`examples/state.mitos`](examples/state.mitos) returns both result and final state as a nominal value. `run`, REPL, and `aot-run` use generic Delta for `HANDLER_STATE`; direct `jit` reports the unsupported capability.
+`handle COMPUTATION with state := INITIAL:` provides lexical logical state without mutable language bindings. Stateful operation clauses resume with `resumeWithState(value, next_state)`, committing that explicit next state; stateless clauses use `resume(value)`. Every multi-shot path receives its explicit immutable snapshot, abort commits nothing, and nested handlers select the nearest boundary. [`examples/state.mitos`](examples/state.mitos) returns both result and final state as a nominal value.
 
-`Cell of T` is the opaque affine value type. `Cells of T` is its privileged effect adapter, and only that adapter can create live cells. Each live cell owns a runtime-local authenticated generation-bearing `COPY_AFFINE` storage lease. Checked `create`, `read`, `write`, and consuming `freeze` operations never expose a raw address or serialize live state. Implicit constructor/array embedding, inclusion in spreads, multi-shot capture, external ABI crossing, practical reification, final-result escape, and sharing one cell across simultaneous parallel roots are rejected deterministically. Independently created branch-local cells may be frozen before returning. `:=` remains immutable definition syntax; there is no reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator.
+`Cell of T` is opaque and affine; only its privileged `Cells of T` adapter creates live cells. A live cell owns a runtime-local authenticated generation-bearing authority and a graph-owned resource root. Checked `create`, `read`, `write`, and consuming `freeze` never expose addresses or serialize live state. Constructor/array embedding, spreads, multi-shot capture, host crossing, final-result escape, and shared capture by simultaneous parallel roots are rejected. Independently created branch-local cells may be frozen before returning. `:=` remains immutable definition syntax; there is no reassignment, mutable field, `SharedCell`, lock, transaction, or mutation operator.
 
 A spread carries alternatives through shared computation: references to the same spread stay aligned, while independent spreads combine. `spread(a, b, ...)` is nonempty and eager. Its recursively flattened alternatives must share one concrete runtime `TypeId`, and it produces `Spread of T`. Operations, constructors, generic calls, lambdas/applications, and matches lift over compatible alternatives. Repeated uses of the same source origin correlate their branch indexes; distinct origins form a lexicographic Cartesian product ordered by origin encounter and branch position. Effect operations remain explicit branch boundaries: use `spread(Effect.op(a), Effect.op(b))` rather than passing a spread as one scalar effect argument. Ungathered values format as `spread(a, b)`. `gather(value)` strictly requires a spread and preserves its ordered individual results in an `Array of T`, formatted `[a, b]`.
 
@@ -85,7 +100,7 @@ The physical boundary is an observable, origin-marked core `REPLICATOR`: its pri
 
 Diagnostics go to stderr. Method errors print the concrete argument tuple and ambiguity candidates; type assertions print the actual and required types with their source span. Reflected values use canonical nominal syntax—`typeOf(42)` prints `Type of I64`. Successful `run`, `jit`, `eval`, and `aot-run` invocations print the resulting value; `Console` effects may emit additional output during execution.
 
-The AOT output is a portable source-free Delta artifact, **not a native executable, object file, or linkable library**. Native code generation occurs after validation and reconstruction. Imported source files are not needed to run it. No source text, surface AST, or runtime-only state is embedded. Package/network resolution and cross-artifact linking are not supported; general native-library bindings and automatic foreign-call scheduling are planned in the runtime roadmap.
+The AOT output is a portable source-free Delta artifact, **not a native executable, object file, or linkable library**. Imported source files are unnecessary after validation and graph reconstruction. Package/network resolution and cross-artifact linking are not supported. Full cross-backend coverage, automatic CPU scaling, and Vulkan performance acceptance remain governed by the runtime roadmap, not implied by the presence of backend code.
 
 ```sh
 ./build/mitos check examples/typed_dispatch.mitos

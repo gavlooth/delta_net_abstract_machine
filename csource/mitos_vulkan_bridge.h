@@ -151,15 +151,16 @@ int mitos_vulkan_probe(uint32_t device_index, MitosVulkanCapabilities *out,
  * exists. The reference entry must be requested explicitly by its caller. */
 typedef struct MitosVulkanNetLimits {
     uint32_t node_capacity, port_capacity, wire_capacity, link_capacity;
-    uint32_t root_count, queue_capacity, host_capacity;
+    uint32_t root_capacity, queue_capacity, host_capacity;
     uint32_t metadata_words;
 } MitosVulkanNetLimits;
 
 typedef struct MitosVulkanRunConfig {
-    uint32_t device_index;
     uint32_t steps_per_dispatch;
     uint32_t max_dispatches;
     uint32_t max_steps;
+    /* Hard cap for graph, scheduler scratch and Vulkan allocation padding. */
+    uint64_t max_buffer_bytes;
     /* Called only between completed dispatches. Nonzero requests cancellation.
      * It must not mutate the graph or perform language effects. */
     int (*cancel)(void *);
@@ -169,17 +170,34 @@ typedef struct MitosVulkanRunConfig {
 uint32_t *mitos_vulkan_net_create(const MitosVulkanNetLimits *limits,
                                  size_t *word_count);
 void mitos_vulkan_net_free(uint32_t *words);
+/* Scheduler storage size, before device-specific buffer alignment/padding. */
+size_t mitos_vulkan_net_scratch_bytes(void);
 int mitos_vulkan_net_validate(const uint32_t *words, size_t word_count,
                               char *diagnostic, size_t capacity);
 int mitos_vulkan_net_reference(uint32_t *words, size_t word_count,
                                uint32_t steps, char *diagnostic, size_t capacity);
-/* spirv must be the compiled shaders/delta_net.comp, not untrusted bytecode.
- * Compile: glslangValidator -V --target-env vulkan1.2 -Icsource
- *          shaders/delta_net.comp -o build/delta_net.spv
+/* An exclusive, address-stable session owns one validated device and immutable
+ * shader/pipeline set. Initialize a NULL pointer once; deinit consumes and NULLs
+ * it, including after cancellation or errors. No concurrent/reentrant use.
+ * The shader is borrowed only during init, and must be the trusted module from:
+ * python3 tools/build_delta_shader.py -o build/delta_net.spv
  * Runtime requires Vulkan >=1.2 and shaderInt64, not any 64-bit atomics.
- * Compile bridge + mitos_vulkan_net.c as C11 and link -ldl. */
-int mitos_vulkan_net_reduce(uint32_t *words, size_t word_count,
-                            const uint32_t *spirv, size_t spirv_bytes,
+ * Compile bridge + mitos_vulkan_net.c as C11 and link -ldl.
+ *
+ * Configuration has no shader/device mutation: use a new execution/session to
+ * change either identity. Initialization failure leaves the pointer NULL.
+ * Each reduce call releases its graph/scratch/padding allocation before return.
+ * Driver/lease errors and cancellation poison the session, which rejects
+ * further reduction until deinit. Never retry unpublished work after an error.
+ * Shut down any host workers before destroying graph/session owners; deinit
+ * releases retained device resources exactly once, also for poisoned sessions. */
+typedef struct MitosVulkanSession MitosVulkanSession;
+int mitos_vulkan_session_init(MitosVulkanSession **session,
+                              const uint32_t *spirv, size_t spirv_bytes,
+                              uint32_t device_index, char *diagnostic, size_t capacity);
+void mitos_vulkan_session_deinit(MitosVulkanSession **session);
+int mitos_vulkan_net_reduce(MitosVulkanSession *session,
+                            uint32_t *words, size_t word_count,
                             const MitosVulkanRunConfig *config,
                             char *diagnostic, size_t capacity);
 

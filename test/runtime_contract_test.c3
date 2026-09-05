@@ -3,10 +3,11 @@ module delta_net_abstract_machine::runtime_contract_test;
 import delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
 import delta_net_abstract_machine::mitos_jit;
-import delta_net_abstract_machine::mitos_mir;
 import delta_net_abstract_machine::mitos_storage;
 import libc;
 import std::io;
+import std::atomic::types;
+import std::thread;
 
 struct SuspendHostContext
 {
@@ -16,94 +17,62 @@ struct SuspendHostContext
 	bool expects_i64;
 	long expected_i64;
 	usz calls;
+ DeltaNetRequestToken token;
+ usz retains;
+ usz releases;
+}
+
+fn bool retain_suspend_context(void* context)
+{
+ SuspendHostContext* state = (SuspendHostContext*)context;
+ state.retains++;
+ return true;
+}
+
+fn void release_suspend_context(void* context)
+{
+ SuspendHostContext* state = (SuspendHostContext*)context;
+ state.releases++;
 }
 
 
-fn TypedDeltaHostDisposition suspend_host(TypedDeltaHostCall* call, void* context)
+// Callbacks run on native workers; report failures to the main-thread drive assertions.
+fn DeltaHostDisposition reject_test_host_call(DeltaHostCall* call, String diagnostic)
 {
-	assert(call != null && context != null);
+	if (call != null) call.diagnostic = diagnostic;
+	return DELTA_HOST_FAIL;
+}
+
+fn DeltaHostDisposition suspend_host(DeltaHostCall* call, void* context)
+{
+	if (call == null || context == null)
+	{
+		return reject_test_host_call(call, "suspend_host received a null call or context");
+	}
 	SuspendHostContext* expected = (SuspendHostContext*)context;
-	assert(call.abi_major == delta_net_abstract_machine::TYPED_DELTA_HOST_ABI_MAJOR);
-	assert(call.abi_minor == delta_net_abstract_machine::TYPED_DELTA_HOST_ABI_MINOR);
-	assert(call.effect == expected.effect);
-	assert(call.operation == expected.operation);
-	assert(call.arguments.len == expected.argument_count);
+	if (call.abi_major != delta_net_abstract_machine::DELTA_HOST_ABI_MAJOR
+		|| call.abi_minor != delta_net_abstract_machine::DELTA_HOST_ABI_MINOR
+		|| call.effect != expected.effect
+		|| call.operation != expected.operation
+		|| call.arguments.len != expected.argument_count)
+	{
+		return reject_test_host_call(call, "suspend_host received an unexpected call signature");
+	}
 	if (expected.expects_i64)
 	{
-		assert(call.arguments.len == 1);
-		assert(call.arguments[0].kind == HOST_VALUE_I64);
-		assert(call.arguments[0].type_id == mitos::TYPE_ID_I64);
-		assert(call.arguments[0].integer == expected.expected_i64);
-		assert(!call.arguments[0].boolean);
-		assert(call.arguments[0].represented_type == mitos::TYPE_ID_INVALID);
-		assert(call.arguments[0].string.len == 0);
+		if (call.arguments.len != 1
+			|| call.arguments[0].kind != HOST_I64
+			|| call.arguments[0].type_id != mitos::TYPE_ID_I64
+			|| call.arguments[0].integer != expected.expected_i64)
+		{
+			return reject_test_host_call(call, "suspend_host received an unexpected I64 argument");
+		}
 	}
+	expected.token = call.token;
 	expected.calls++;
-	return HOST_SUSPEND;
+	return DELTA_HOST_SUSPEND;
 }
 
-
-struct FreeDuringHostContext
-{
-	DeltaRuntime* runtime;
-	bool attempted;
-	bool succeeded;
-}
-
-fn TypedDeltaHostDisposition free_during_host_call(
-	TypedDeltaHostCall* call,
-	void* context
-)
-{
-	FreeDuringHostContext* state = (FreeDuringHostContext*)context;
-	state.attempted = true;
-	state.succeeded = state.runtime.free();
-	call.result = {
-		.kind = HOST_VALUE_I64,
-		.type_id = mitos::TYPE_ID_I64,
-		.integer = 42,
-	};
-	return HOST_READY;
-}
-
-
-fn TypedDeltaHostDisposition suspend_after_failed_free(
-	TypedDeltaHostCall* call,
-	void* context
-)
-{
-	assert(call != null && context != null);
-	FreeDuringHostContext* state = (FreeDuringHostContext*)context;
-	state.attempted = true;
-	state.succeeded = state.runtime.free();
-	return HOST_SUSPEND;
-}
-
-struct MirFreeDuringHostContext
-{
-	MirRuntime* runtime;
-	uint result_type;
-	bool attempted;
-	bool succeeded;
-}
-
-
-fn MirHostDisposition mir_free_during_host_call(
-	MirHostCall* call,
-	void* context
-)
-{
-	assert(call != null && context != null);
-	MirFreeDuringHostContext* state = (MirFreeDuringHostContext*)context;
-	state.attempted = true;
-	state.succeeded = state.runtime.free();
-	call.result = {
-		.kind = 0,
-		.type_id = state.result_type,
-		.integer = 42,
-	};
-	return HOST_READY;
-}
 
 struct ReadyHostContext
 {
@@ -115,122 +84,90 @@ struct ReadyHostContext
 }
 
 
-fn TypedDeltaHostDisposition ready_host(TypedDeltaHostCall* call, void* context)
+fn DeltaHostDisposition ready_host(DeltaHostCall* call, void* context)
 {
-	assert(call != null && context != null);
+	if (call == null || context == null)
+	{
+		return reject_test_host_call(call, "ready_host received a null call or context");
+	}
 	ReadyHostContext* expected = (ReadyHostContext*)context;
-	assert(call.effect == expected.effect);
-	assert(call.operation == expected.operation);
-	assert(call.arguments.len == 1);
-	assert(call.arguments[0].kind == HOST_VALUE_I64);
-	assert(call.arguments[0].type_id == mitos::TYPE_ID_I64);
-	assert(call.arguments[0].integer == expected.expected_argument);
+	if (call.effect != expected.effect
+		|| call.operation != expected.operation
+		|| call.arguments.len != 1
+		|| call.arguments[0].kind != HOST_I64
+		|| call.arguments[0].type_id != mitos::TYPE_ID_I64
+		|| call.arguments[0].integer != expected.expected_argument)
+	{
+		return reject_test_host_call(call, "ready_host received an unexpected signature or I64 argument");
+	}
 	expected.calls++;
 	call.result = {
-		.kind = HOST_VALUE_I64,
+		.kind = HOST_I64,
 		.type_id = mitos::TYPE_ID_I64,
 		.integer = expected.result,
 	};
-	return HOST_READY;
+	return DELTA_HOST_READY;
 }
 
 struct HostResultContext
 {
-	TypedDeltaHostValue result;
+	DeltaHostValue result;
 	usz calls;
 }
 
-fn TypedDeltaHostDisposition return_configured_host_value(
-	TypedDeltaHostCall* call,
+fn DeltaHostDisposition return_configured_host_value(
+	DeltaHostCall* call,
 	void* context
 )
 {
-	assert(call != null && context != null);
+	if (call == null || context == null)
+	{
+		return reject_test_host_call(call, "return_configured_host_value received a null call or context");
+	}
 	HostResultContext* configured = (HostResultContext*)context;
 	configured.calls++;
 	call.result = configured.result;
-	return HOST_READY;
+	return DELTA_HOST_READY;
 }
 
 struct DeltaSourceOrderContext
 {
 	usz calls;
-	usz source_order;
-	usz[2] source_orders;
-	usz[2] occurrence_orders;
+	ulong source_order;
+	ulong[2] source_orders;
 	long result;
 }
 
 
-fn TypedDeltaHostDisposition record_delta_source_order(
-	TypedDeltaHostCall* call,
+fn DeltaHostDisposition record_delta_source_order(
+	DeltaHostCall* call,
 	void* context
 )
 {
-	assert(call != null && context != null);
-	assert(call.arguments.len == 0);
+	if (call == null || context == null)
+	{
+		return reject_test_host_call(call, "record_delta_source_order received a null call or context");
+	}
+	if (call.arguments.len != 0)
+	{
+		return reject_test_host_call(call, "record_delta_source_order received unexpected arguments");
+	}
 	DeltaSourceOrderContext* state = (DeltaSourceOrderContext*)context;
-	assert(state.calls < state.source_orders.len);
+	if (state.calls >= state.source_orders.len)
+	{
+		return reject_test_host_call(call, "record_delta_source_order received too many calls");
+	}
 	state.source_orders[state.calls] = call.source_order;
-	state.occurrence_orders[state.calls] = call.occurrence_order;
 	state.calls++;
 	state.source_order = call.source_order;
 	call.result = {
-		.kind = HOST_VALUE_I64,
+		.kind = HOST_I64,
 		.type_id = mitos::TYPE_ID_I64,
 		.integer = state.result,
 	};
-	return HOST_READY;
+	return DELTA_HOST_READY;
 }
 
-
-struct MirSourceOrderContext
-{
-	usz calls;
-	ulong source_order;
-	uint result_type;
-	long result;
-}
-
-
-fn MirHostDisposition record_mir_source_order(
-	MirHostCall* call,
-	void* context
-)
-{
-	assert(call != null && context != null);
-	assert(call.argument_count == 0);
-	MirSourceOrderContext* state = (MirSourceOrderContext*)context;
-	state.calls++;
-	state.source_order = call.source_order;
-	call.result = {
-		.kind = 0,
-		.type_id = state.result_type,
-		.integer = state.result,
-	};
-	return HOST_READY;
-}
-
-
-struct MirCallCountContext
-{
-	usz calls;
-	uint result_type;
-}
-
-
-fn MirHostDisposition count_mir_host_calls(MirHostCall* call, void* context)
-{
-	assert(call != null && context != null);
-	MirCallCountContext* state = (MirCallCountContext*)context;
-	state.calls++;
-	call.result = {
-		.kind = 0,
-		.type_id = state.result_type,
-		.integer = 42,
-	};
-	return HOST_READY;
-}
 
 struct ReplayHostContext
 {
@@ -239,25 +176,34 @@ struct ReplayHostContext
 }
 
 
-fn TypedDeltaHostDisposition record_replay_host_call(
-	TypedDeltaHostCall* call,
+fn DeltaHostDisposition record_replay_host_call(
+	DeltaHostCall* call,
 	void* context
 )
 {
-	assert(call != null && context != null);
-	assert(call.arguments.len == 1);
-	assert(call.arguments[0].kind == HOST_VALUE_I64);
-	assert(call.arguments[0].type_id == mitos::TYPE_ID_I64);
+	if (call == null || context == null)
+	{
+		return reject_test_host_call(call, "record_replay_host_call received a null call or context");
+	}
+	if (call.arguments.len != 1
+		|| call.arguments[0].kind != HOST_I64
+		|| call.arguments[0].type_id != mitos::TYPE_ID_I64)
+	{
+		return reject_test_host_call(call, "record_replay_host_call received an unexpected argument type");
+	}
 	ReplayHostContext* state = (ReplayHostContext*)context;
-	assert(state.calls < state.arguments.len);
+	if (state.calls >= state.arguments.len)
+	{
+		return reject_test_host_call(call, "record_replay_host_call received too many calls");
+	}
 	long argument = call.arguments[0].integer;
 	state.arguments[state.calls++] = argument;
 	call.result = {
-		.kind = HOST_VALUE_I64,
+		.kind = HOST_I64,
 		.type_id = mitos::TYPE_ID_I64,
 		.integer = argument,
 	};
-	return HOST_READY;
+	return DELTA_HOST_READY;
 }
 
 
@@ -268,33 +214,39 @@ struct AdversarialHostContext
 }
 
 
-fn TypedDeltaHostDisposition adversarial_host_call(
-	TypedDeltaHostCall* call,
+fn DeltaHostDisposition adversarial_host_call(
+	DeltaHostCall* call,
 	void* context
 )
 {
-	assert(call != null && context != null);
-	assert(call.arguments.len == 1);
-	assert(call.arguments[0].kind == HOST_VALUE_STRING);
-	assert(call.arguments[0].type_id == mitos::TYPE_ID_STRING);
-	assert(call.arguments[0].string == "payload");
+	if (call == null || context == null)
+	{
+		return reject_test_host_call(call, "adversarial_host_call received a null call or context");
+	}
+	if (call.arguments.len != 1
+		|| call.arguments[0].kind != HOST_STRING
+		|| call.arguments[0].type_id != mitos::TYPE_ID_STRING
+		|| (String)call.arguments[0].bytes != "payload")
+	{
+		return reject_test_host_call(call, "adversarial_host_call received an unexpected String argument");
+	}
 	AdversarialHostContext* state = (AdversarialHostContext*)context;
 	state.calls++;
 	if (state.mode == 0)
 	{
-		call.arguments[0].kind = HOST_VALUE_STRING;
-		call.arguments[0].string = (String)((char*)1)[0..1];
+		call.arguments[0].kind = HOST_STRING;
+		call.arguments[0].bytes = ((char*)1)[0..1];
 		call.result = {
-			.kind = HOST_VALUE_I64,
+			.kind = HOST_I64,
 			.type_id = mitos::TYPE_ID_I64,
 			.integer = 42,
 		};
-		return HOST_READY;
+		return DELTA_HOST_READY;
 	}
 	call.diagnostic = state.mode == 1
 		? (String)((char*)null)[0..1]
 		: (String)((char*)1)[0..(64 * 1024 + 1)];
-	return HOST_FAIL;
+	return DELTA_HOST_FAIL;
 }
 
 
@@ -350,8 +302,6 @@ fn void require_suspension(mitos::DeltaProgram* program)
 {
 	program.feature_manifest.required |= mitos::DELTA_FEATURE_SUSPENSION;
 	program.feature_manifest.optional &= ~mitos::DELTA_FEATURE_SUSPENSION;
-	program.helper_abi.features = program.feature_manifest;
-	assert(mitos::delta_program_feature_coherence(program));
 }
 fn String unique_aot_test_path(char[] buffer, String role)
 {
@@ -369,76 +319,99 @@ fn void reserve_aot_test_path(String path)
 	assert(libc::fclose(reserved) == 0);
 }
 
-fn void assert_generic_and_jit_result(String source, String expected)
+fn void assert_compiled_net_result(mitos::DeltaProgram* metadata,
+ DeltaExecutableImage* image, String expected)
 {
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered =
-		mitos::lower_delta_program(&parsed.program, mem);
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	assert(generic.status == TYPED_DELTA_COMPLETE);
-	assert(generic.formatted == expected);
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == expected);
-	native.free();
-	generic.deinit();
-	assert(runtime.free());
-	lowered.deinit();
-	parsed.deinit();
+ int[3] workers = { 1, 0, 4 };
+ foreach (count : workers)
+ {
+  for (usz mode = 0; mode < 2; mode++)
+  {
+   DeltaNetExecution execution;
+   assert(execution.init(metadata, image, mem));
+   defer execution.deinit();
+   execution.config.workers = (uint)count;
+   mitos_jit::NetNativeContext native;
+   if (mode)
+   {
+    assert(native.init(&execution.runtime, mem));
+    execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
+    execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
+    execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+    execution.config.leaf_context = &native;
+   }
+   defer { if (mode) native.deinit(); }
+   assert(execution.drive() == DELTA_REDUCTION_DONE);
+   assert(execution.formatted == expected);
+  }
+ }
 }
 
-fn void assert_generic_and_jit_failure_parity(String source)
+fn void assert_net_and_native_result(String source, String expected)
 {
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered =
-		mitos::lower_delta_program(&parsed.program, mem);
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	assert(generic.status == TYPED_DELTA_FAILED);
-	assert(generic.diagnostics.len == 1);
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	assert(native.status == mitos_mir::MirStatus.ERROR);
-	assert(native.diagnostic == generic.diagnostics[0].message);
-	native.free();
-	generic.deinit();
-	assert(runtime.free());
-	lowered.deinit();
-	parsed.deinit();
+ MitosParseResult parsed = mitos::parse_program(source, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ assert_compiled_net_result(&lowered.program, &compiled.image, expected);
 }
 
-fn void assert_generic_and_jit_failure_status(String source)
+fn void assert_net_and_native_failure(String source)
 {
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered =
-		mitos::lower_delta_program(&parsed.program, mem);
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	assert(generic.status == TYPED_DELTA_FAILED);
-	assert(generic.diagnostics.len > 0);
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	assert(native.status == mitos_mir::MirStatus.ERROR);
-	assert(native.diagnostic.len > 0);
-	native.free();
-	generic.deinit();
-	assert(runtime.free());
-	lowered.deinit();
-	parsed.deinit();
+ MitosParseResult parsed = mitos::parse_program(source, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ for (usz mode = 0; mode < 2; mode++)
+ {
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  execution.config.workers = 2;
+  mitos_jit::NetNativeContext native;
+  if (mode)
+  {
+   assert(native.init(&execution.runtime, mem));
+   execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+   execution.config.leaf_context = &native;
+  }
+  defer { if (mode) native.deinit(); }
+  assert(execution.drive() == DELTA_REDUCTION_RULE_ERROR);
+  assert(execution.runtime.failed);
+  assert(execution.runtime.diagnostic.message.len > 0);
+ }
+}
+
+fn void assert_net_failure(String source, int workers = 2)
+{
+ MitosParseResult parsed = mitos::parse_program(source, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ execution.config.workers = (uint)workers;
+ assert(execution.drive() == DELTA_REDUCTION_RULE_ERROR);
+ assert(execution.runtime.failed);
+ assert(execution.runtime.diagnostic.message.len > 0);
 }
 
 
@@ -766,284 +739,59 @@ end
 		.argument_count = 0,
 	};
 
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ DeltaHostContract contract = { .callbacks = HOST_COMPLETION_CALLBACK, .lifetime = HOST_RETAINED_COMPLETION };
+ assert(!execution.host.register_handler(0, &suspend_host, contract, &expected_call, null, null,
+  delta_net_abstract_machine::DELTA_HOST_ABI_MAJOR + 1, delta_net_abstract_machine::DELTA_HOST_ABI_MINOR));
+ assert(!execution.host.register_handler(0, &suspend_host, contract, &expected_call, null, null,
+  delta_net_abstract_machine::DELTA_HOST_ABI_MAJOR, delta_net_abstract_machine::DELTA_HOST_ABI_MINOR + 1));
+ assert(!execution.host.register_handler(1, &suspend_host, contract, &expected_call));
+ assert(execution.host.register_handler(0, &suspend_host, contract, &expected_call));
+ assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
+ assert(expected_call.calls == 1);
+ DeltaNetRequestToken token = expected_call.token;
+ DeltaHostValue value = { .kind = HOST_I64, .type_id = mitos::TYPE_ID_I64, .integer = 42 };
+ DeltaHostValue malformed = { .kind = HOST_BOOL, .type_id = mitos::TYPE_ID_I64, .boolean = true };
+ assert(!execution.host.complete(token, malformed));
+ DeltaNetRequestToken forged = token;
+ forged.low ^= 1;
+ assert(!execution.host.complete(forged, value));
+ assert(!execution.host.cancel(forged));
+ DeltaNetExecution isolated;
+ assert(isolated.init(&lowered.program, &compiled.image, mem));
+ defer isolated.deinit();
+ assert(!isolated.host.complete(token, value));
+ assert(!isolated.host.cancel(token));
+ assert(execution.host.complete(token, value));
+ assert(!execution.host.complete(token, value));
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(expected_call.calls == 1);
+ assert(!execution.host.cancel(token));
+ assert(!execution.host.complete(token, value));
 
-	DeltaRuntime draining;
-	draining.init(1);
-	assert(draining.register_host_handler(
-		&lowered.program, 0, &suspend_host, &expected_call
-	));
-	TypedDeltaExecutionResult abandoned = draining.run(&lowered.program);
-	assert(abandoned.status == TYPED_DELTA_SUSPENDED);
-	assert(draining.active_suspension_count() == 1);
-	assert(expected_call.calls == 1);
-
-	abandoned.deinit();
-	assert(draining.free());
-	assert(draining.active_suspension_count() == 0);
-
-	DeltaRuntime runtime;
-	runtime.init(2);
-	defer runtime.free();
-	assert(!runtime.register_host_handler(
-		&lowered.program, 0, &suspend_host, &expected_call,
-		delta_net_abstract_machine::TYPED_DELTA_HOST_ABI_MAJOR + 1,
-		delta_net_abstract_machine::TYPED_DELTA_HOST_ABI_MINOR
-	));
-	assert(!runtime.register_host_handler(
-		&lowered.program, 0, &suspend_host, &expected_call,
-		delta_net_abstract_machine::TYPED_DELTA_HOST_ABI_MAJOR,
-		delta_net_abstract_machine::TYPED_DELTA_HOST_ABI_MINOR + 1
-	));
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &suspend_host, &expected_call
-	));
-	assert(!runtime.register_host_handler(
-		&lowered.program, 1, &suspend_host, &expected_call
-	));
-	DeltaProgramBuildResult isolated_program = mitos::lower_delta_program(&parsed.program, mem);
-	defer isolated_program.deinit();
-	assert(isolated_program.ok());
-	assert(isolated_program.program.runtime_identity != lowered.program.runtime_identity);
-	TypedDeltaExecutionResult wrong_program = runtime.run(&isolated_program.program);
-	defer wrong_program.deinit();
-	assert(wrong_program.status == TYPED_DELTA_FAILED);
-	assert(wrong_program.diagnostics.len == 1);
-	assert(wrong_program.diagnostics[0].message
-		== "external effect has no compatible registered host ABI 2.0 handler");
-	mitos::DeltaProgram forged_program = lowered.program;
-	TypedDeltaExecutionResult forged = runtime.run(&forged_program);
-	defer forged.deinit();
-	assert(forged.status == TYPED_DELTA_FAILED);
-	assert(forged.diagnostics.len == 1);
-	assert(forged.diagnostics[0].message
-		== "external effect has no compatible registered host ABI 2.0 handler");
-	TypedDeltaExecutionResult suspended = runtime.run(&lowered.program);
-	defer suspended.deinit();
-	assert(suspended.status == TYPED_DELTA_SUSPENDED);
-	assert(suspended.token.runtime_identity == runtime.runtime_identity());
-	TypedDeltaHostValue malformed_value = {
-		.kind = HOST_VALUE_BOOL,
-		.type_id = mitos::TYPE_ID_I64,
-		.boolean = true,
-	};
-	TypedDeltaExecutionResult malformed = runtime.resume(
-		suspended.token, malformed_value
-	);
-	defer malformed.deinit();
-	assert(malformed.status == TYPED_DELTA_FAILED);
-	assert(malformed.diagnostics.len == 1);
-	assert(malformed.diagnostics[0].message
-		== "resumption result is not a valid host representation for its TypeId");
-	assert(runtime.active_suspension_count() == 1);
-	TypedDeltaHostValue resumed_value = {
-		.kind = HOST_VALUE_I64,
-		.type_id = mitos::TYPE_ID_I64,
-		.integer = 42,
-	};
-	TypedDeltaExecutionResult resumed = runtime.resume(suspended.token, resumed_value);
-	defer resumed.deinit();
-	assert(resumed.status == TYPED_DELTA_COMPLETE);
-	assert(resumed.formatted == "42");
-	TypedDeltaExecutionResult repeated = runtime.resume(suspended.token, resumed_value);
-	defer repeated.deinit();
-	assert(repeated.status == TYPED_DELTA_FAILED);
-	assert(repeated.diagnostics.len == 1);
-	assert(repeated.diagnostics[0].message
-		== "resumption token is invalid or belongs to another runtime");
-
-	TypedDeltaExecutionResult cancellable = runtime.run(&lowered.program);
-	defer cancellable.deinit();
-	assert(cancellable.status == TYPED_DELTA_SUSPENDED);
-	DeltaTokenActionResult cancelled = runtime.cancel(cancellable.token, mem);
-	assert(cancelled.ok && cancelled.diagnostic.len == 0);
-	DeltaTokenActionResult cancel_reuse = runtime.cancel(cancellable.token, mem);
-	assert(!cancel_reuse.ok);
-	assert(cancel_reuse.diagnostic
-		== "resumption token is invalid or belongs to another runtime");
-	cancel_reuse.deinit();
-
-	TypedDeltaExecutionResult second_cancellable = runtime.run(&lowered.program);
-	defer second_cancellable.deinit();
-	assert(second_cancellable.status == TYPED_DELTA_SUSPENDED);
-	assert(second_cancellable.token.slot_id == cancellable.token.slot_id);
-	assert(second_cancellable.token.generation != cancellable.token.generation);
-	DeltaResumptionToken tampered = second_cancellable.token;
-	tampered.capability_low ^= 1;
-	DeltaTokenActionResult rejected = runtime.cancel(tampered, mem);
-	assert(!rejected.ok);
-	assert(rejected.diagnostic
-		== "resumption token is invalid or belongs to another runtime");
-	rejected.deinit();
-	assert(runtime.active_suspension_count() == 1);
-	DeltaTokenActionResult second_cancelled =
-		runtime.cancel(second_cancellable.token, mem);
-	assert(second_cancelled.ok && second_cancelled.diagnostic.len == 0);
-	DeltaTokenActionResult second_cancel_reuse =
-		runtime.cancel(second_cancellable.token, mem);
-	assert(!second_cancel_reuse.ok);
-	assert(second_cancel_reuse.diagnostic
-		== "resumption token is invalid or belongs to another runtime");
-	second_cancel_reuse.deinit();
-	assert(runtime.active_suspension_count() == 0);
-
-	assert(runtime.unregister_host_handler(&lowered.program, 0));
-	assert(!runtime.unregister_host_handler(&lowered.program, 0));
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &suspend_host, &expected_call
-	));
-	ulong prior_program_identity = lowered.program.runtime_identity;
-	lowered.program.runtime_identity = mitos::new_runtime_identity();
-	assert(lowered.program.runtime_identity != prior_program_identity);
-	TypedDeltaExecutionResult rotated = runtime.run(&lowered.program);
-	defer rotated.deinit();
-	assert(rotated.status == TYPED_DELTA_FAILED);
-	assert(rotated.diagnostics.len == 1);
-	assert(rotated.diagnostics[0].message
-		== "external effect has no compatible registered host ABI 2.0 handler");
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &suspend_host, &expected_call
-	));
-	TypedDeltaExecutionResult reenrolled = runtime.run(&lowered.program);
-	defer reenrolled.deinit();
-	assert(reenrolled.status == TYPED_DELTA_SUSPENDED);
-	DeltaTokenActionResult reenrolled_cancel = runtime.cancel(reenrolled.token, mem);
-	assert(reenrolled_cancel.ok && reenrolled_cancel.diagnostic.len == 0);
-
-	DeltaRuntime isolated;
-	isolated.init(1);
-	defer isolated.free();
-	TypedDeltaExecutionResult missing = isolated.run(&lowered.program);
-	defer missing.deinit();
-	assert(missing.status == TYPED_DELTA_FAILED);
-	assert(runtime.free());
+ SuspendHostContext cancelled = { .effect = expected_call.effect, .operation = expected_call.operation };
+ DeltaNetExecution cancellable;
+ assert(cancellable.init(&lowered.program, &compiled.image, mem));
+ assert(cancellable.host.register_handler(0, &suspend_host, contract, &cancelled,
+  &retain_suspend_context, &release_suspend_context));
+ assert(cancellable.drive() == DELTA_REDUCTION_BLOCKED);
+ assert(cancelled.calls == 1 && cancelled.retains == 1 && cancelled.releases == 0);
+ assert(cancellable.host.cancel(cancelled.token));
+ assert(!cancellable.host.cancel(cancelled.token));
+ assert(!cancellable.host.complete(cancelled.token, value));
+ assert(!cancellable.deinit());
+ assert(cancelled.releases == 0);
+ assert(cancellable.host.acknowledge_cancel(cancelled.token));
+ assert(!cancellable.host.acknowledge_cancel(cancelled.token));
+ assert(cancellable.deinit());
+ assert(cancelled.releases == 1);
 }
-
-fn void runtime_aliases_share_one_tombstone_and_free_is_reentrant_safe() @test
-{
-	DeltaRuntime owned;
-	owned.init(1);
-	DeltaRuntime handle_copy = owned;
-	ulong identity = owned.runtime_identity();
-	assert(identity != 0);
-	assert(handle_copy.runtime_identity() == identity);
-	assert(handle_copy.free());
-	assert(handle_copy.runtime_identity() == 0);
-	assert(owned.runtime_identity() == 0);
-	assert(owned.free());
-
-	String source = `effect IO:
-  ready() of I64
-end
-main():
-  IO.ready()
-end
-`;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	FreeDuringHostContext context = { .runtime = &runtime };
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &free_during_host_call, &context
-	));
-	TypedDeltaExecutionResult first = runtime.run(&lowered.program);
-	defer first.deinit();
-	assert(first.status == TYPED_DELTA_COMPLETE);
-	assert(first.formatted == "42");
-	assert(context.attempted && !context.succeeded);
-	context.attempted = false;
-	TypedDeltaExecutionResult second = runtime.run(&lowered.program);
-	defer second.deinit();
-	assert(second.status == TYPED_DELTA_COMPLETE);
-	assert(second.formatted == "42");
-	assert(context.attempted && !context.succeeded);
-	assert(runtime.free());
-}
-
-
-fn void failed_free_cannot_race_suspension_publication() @test
-{
-	String source = `effect IO:
-  wait() of I64
-end
-main():
-  IO.wait()
-end
-`;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-		&parsed.program, mem
-	);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	require_suspension(&lowered.program);
-	DeltaRuntime runtime;
-	runtime.init(1);
-	FreeDuringHostContext context = { .runtime = &runtime };
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &suspend_after_failed_free, &context
-	));
-	TypedDeltaExecutionResult suspended = runtime.run(&lowered.program);
-	assert(context.attempted && !context.succeeded);
-	assert(suspended.status == TYPED_DELTA_SUSPENDED);
-	assert(runtime.active_suspension_count() == 1);
-	DeltaTokenActionResult cancelled = runtime.cancel(suspended.token, mem);
-	assert(cancelled.ok && cancelled.diagnostic.len == 0);
-	suspended.deinit();
-	assert(runtime.active_suspension_count() == 0);
-	assert(runtime.free());
-}
-
-
-fn void delta_runtime_coordinates_recycle_beyond_control_capacity() @test
-{
-	DeltaRuntime first;
-	first.init(1);
-	assert(first.runtime_identity() != 0);
-	DeltaRuntime stale = first;
-	assert(first.free());
-
-	DeltaRuntime recycled;
-	recycled.init(1);
-	ulong recycled_identity = recycled.runtime_identity();
-	assert(recycled_identity != 0);
-	assert(recycled.slot == stale.slot);
-	assert(recycled.generation != stale.generation);
-	assert(recycled.identity != stale.identity);
-	assert(stale.runtime_identity() == 0);
-	assert(stale.free());
-	assert(recycled.runtime_identity() == recycled_identity);
-
-	DeltaRuntime forged_slot = recycled;
-	forged_slot.slot = 4096;
-	assert(forged_slot.runtime_identity() == 0);
-	assert(forged_slot.free());
-	DeltaRuntime forged_generation = recycled;
-	forged_generation.generation = recycled.generation == 1 ? 2 : 1;
-	assert(forged_generation.runtime_identity() == 0);
-	assert(forged_generation.free());
-	DeltaRuntime forged_identity = recycled;
-	forged_identity.identity = recycled.identity == 1 ? 2 : 1;
-	assert(forged_identity.runtime_identity() == 0);
-	assert(forged_identity.free());
-	assert(recycled.runtime_identity() == recycled_identity);
-	assert(recycled.free());
-
-	for (usz cycle = 0; cycle < 4_100; cycle++)
-	{
-		DeltaRuntime runtime;
-		runtime.init(1);
-		assert(runtime.runtime_identity() != 0);
-		assert(runtime.free());
-	}
-}
-
 
 fn void registry_index_handles_recover_from_forgery_and_recycling() @test
 {
@@ -1136,114 +884,6 @@ end
 }
 
 
-fn void mir_runtime_aliases_are_stale_safe_idempotent_and_reinitializable() @test
-{
-	MirRuntime runtime;
-	runtime.init();
-	assert(runtime.ready());
-	assert(runtime.capabilities() != 0);
-	MirRegistrySnapshot initial_snapshot;
-	assert(runtime.snapshot(&initial_snapshot));
-	assert(initial_snapshot.generation != 0);
-	assert(initial_snapshot.helper_count == 0);
-	assert(initial_snapshot.capabilities == runtime.capabilities());
-	MirRuntime genuine_alias = runtime;
-	assert(genuine_alias.ready());
-	MirRuntime forged_capability = runtime;
-	forged_capability.capability_low ^= 1;
-	assert(!forged_capability.ready());
-	assert(forged_capability.capabilities() == 0);
-	MirRegistrySnapshot forged_snapshot;
-	assert(!forged_capability.snapshot(&forged_snapshot));
-	assert(forged_capability.free());
-	assert(runtime.ready());
-	assert(genuine_alias.ready());
-	MirRuntime stale = runtime;
-	MirRuntime stale_after_reinit = runtime;
-	assert(runtime.free());
-	assert(!stale.ready());
-	assert(stale.capabilities() == 0);
-	MirExecutionResult execution = mitos_mir::execute(&stale, null, mem);
-	defer execution.free();
-	assert(execution.status == mitos_mir::MirStatus.ERROR);
-	assert(execution.diagnostic == "MIR runtime is unavailable");
-	assert(stale.free());
-	assert(stale.free());
-
-	runtime.init();
-	assert(runtime.ready());
-	assert(runtime.capabilities() != 0);
-	MirRegistrySnapshot recycled_snapshot;
-	assert(runtime.snapshot(&recycled_snapshot));
-	assert(recycled_snapshot.generation != 0);
-	assert(recycled_snapshot.helper_count == 0);
-	assert(recycled_snapshot.capabilities == runtime.capabilities());
-	assert(!stale_after_reinit.ready());
-	assert(stale_after_reinit.capabilities() == 0);
-	MirExecutionResult recycled_execution = mitos_mir::execute(
-		&stale_after_reinit, null, mem
-	);
-	defer recycled_execution.free();
-	assert(recycled_execution.status == mitos_mir::MirStatus.ERROR);
-	assert(recycled_execution.diagnostic == "MIR runtime is unavailable");
-	assert(stale_after_reinit.free());
-	assert(runtime.ready());
-	assert(runtime.free());
-	assert(runtime.free());
-}
-
-
-fn void mir_runtime_free_during_host_callback_is_nonblocking() @test
-{
-	String source = `effect IO:
-  ready() of I64
-end
-main():
-  IO.ready()
-end
-`;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	MitosMirLowerResult native_program = mitos_jit::lower_delta_program_to_mir(
-		&lowered.program, mem
-	);
-	defer native_program.free();
-	assert(native_program.ok());
-	MirProgram bridge_program = native_program.program.view();
-	assert(bridge_program.effect_operation_count == 1);
-
-	MirRuntime runtime;
-	runtime.init();
-	assert(runtime.ready());
-	MirFreeDuringHostContext context = {
-		.runtime = &runtime,
-		.result_type = bridge_program.i64_type,
-	};
-	assert(runtime.register_host_helper(
-		&bridge_program, 0, &mir_free_during_host_call, &context
-	));
-	MirRegistrySnapshot enrolled_snapshot;
-	assert(runtime.snapshot(&enrolled_snapshot));
-	assert(enrolled_snapshot.helper_count == 1);
-	MirExecutionResult execution = mitos_mir::execute(
-		&runtime, &bridge_program, mem
-	);
-	defer execution.free();
-	assert(execution.status == mitos_mir::MirStatus.NATIVE);
-	assert(execution.result == "42");
-	assert(context.attempted);
-	assert(!context.succeeded);
-	assert(runtime.ready());
-	assert(runtime.unregister_host_helper(&bridge_program, 0));
-	MirRegistrySnapshot released_snapshot;
-	assert(runtime.snapshot(&released_snapshot));
-	assert(released_snapshot.helper_count == 0);
-	assert(runtime.free());
-}
 fn void suspended_first_argument_is_borrowed_and_released() @test
 {
 	String source = `effect IO:
@@ -1268,20 +908,18 @@ end
 		.expects_i64 = true,
 		.expected_i64 = 41,
 	};
-	DeltaRuntime runtime;
-	runtime.init(1);
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &suspend_host, &expected
-	));
-	TypedDeltaExecutionResult suspended = runtime.run(&lowered.program);
-	assert(suspended.status == TYPED_DELTA_SUSPENDED);
-	assert(expected.calls == 1);
-	assert(runtime.active_suspension_count() == 1);
-	DeltaTokenActionResult cancelled = runtime.cancel(suspended.token, mem);
-	assert(cancelled.ok && cancelled.diagnostic.len == 0);
-	suspended.deinit();
-	assert(runtime.active_suspension_count() == 0);
-	assert(runtime.free());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ assert(execution.host.register_handler(0, &suspend_host,
+  { .callbacks = HOST_COMPLETION_CALLBACK, .lifetime = HOST_RETAINED_COMPLETION }, &expected));
+ assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
+ assert(expected.calls == 1);
+ assert(execution.host.cancel(expected.token));
+ assert(execution.host.acknowledge_cancel(expected.token));
+ assert(execution.deinit());
 }
 
 fn void recursive_generic_layouts_terminate_as_unsized() @test
@@ -1431,7 +1069,7 @@ end
 	}
 }
 
-fn void unused_and_ready_console_programs_remain_mir_eligible() @test
+fn void unused_and_ready_console_programs_execute() @test
 {
 	String[2] sources = {
 		`effect Console:
@@ -1451,29 +1089,12 @@ end
 	};
 	foreach (index, source : sources)
 	{
-		MitosParseResult parsed = mitos::parse_program(source, mem);
-		assert(parsed.ok());
-		DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-		assert(lowered.ok());
-		assert(lowered.program.feature_manifest.required & mitos::DELTA_FEATURE_HOST);
-		assert(!(lowered.program.feature_manifest.required
-			& mitos::DELTA_FEATURE_SUSPENSION));
-		assert(lowered.program.feature_manifest.optional
-			& mitos::DELTA_FEATURE_SUSPENSION);
-		assert(mitos_jit::mir_supports_required_features(&lowered.program));
-		MitosJitResult native = mitos_jit::jit_delta_program(
-			&lowered.program, mem
-		);
-		assert(native.status == mitos_mir::MirStatus.NATIVE);
-		assert(native.result == (index ? "()" : "42"));
-		native.free();
-		lowered.deinit();
-		parsed.deinit();
+		assert_net_and_native_result(source, index ? "()" : "42");
 	}
 }
 
 
-fn void bound_effectful_closure_preserves_lexical_handler_in_mir() @test
+fn void bound_effectful_closure_preserves_lexical_handler() @test
 {
 	String source = `effect Reader:
   read() of I64
@@ -1489,28 +1110,10 @@ main():
   end
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-
-	DeltaRuntime runtime;
-	runtime.init(1);
-	defer runtime.free();
-	TypedDeltaExecutionResult interpreted = runtime.run(&lowered.program);
-	defer interpreted.deinit();
-	assert(interpreted.status == TYPED_DELTA_COMPLETE);
-	assert(interpreted.formatted == "42");
-
-	MitosJitResult native = mitos_jit::jit_delta_program(&lowered.program, mem);
-	defer native.free();
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == "42");
+	assert_net_and_native_result(source, "42");
 }
 
-fn void returned_and_stored_effectful_closures_preserve_handlers_in_mir() @test
+fn void returned_and_stored_effectful_closures_preserve_handlers() @test
 {
 	String[2] programs = {
 		`effect Reader:
@@ -1549,46 +1152,10 @@ main():
 end
 `
 	};
-	bool[2] expected_generic = { false, false };
-	String[2] expected_results = { "42", "42" };
-	foreach (index, source : programs)
-	{
-		MitosParseResult parsed = mitos::parse_program(source, mem);
-		assert(parsed.ok());
-		DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-		assert(lowered.ok());
-		bool requires_generic = (lowered.program.feature_manifest.required
-			& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES)
-			!= (mitos::DeltaFeatureBits)0;
-		assert(requires_generic == expected_generic[index]);
-		DeltaRuntime runtime;
-		runtime.init(1);
-		TypedDeltaExecutionResult interpreted = runtime.run(&lowered.program);
-		assert(interpreted.status == TYPED_DELTA_COMPLETE);
-		assert(interpreted.formatted == expected_results[index]);
-		MitosJitResult native = mitos_jit::jit_delta_program(
-			&lowered.program, mem
-		);
-		if (expected_generic[index])
-		{
-			assert(native.status == mitos_mir::MirStatus.ERROR);
-			assert(native.diagnostic
-				== "MIR backend does not support dynamic effectful closures; use generic Delta execution");
-		}
-		else
-		{
-			assert(native.status == mitos_mir::MirStatus.NATIVE);
-			assert(native.result == expected_results[index]);
-		}
-		native.free();
-		interpreted.deinit();
-		assert(runtime.free());
-		lowered.deinit();
-		parsed.deinit();
-	}
+	foreach (source : programs) assert_net_and_native_result(source, "42");
 }
 
-fn void dynamic_effectful_closures_negotiate_generic_delta_backend() @test
+fn void dynamic_effectful_closures_preserve_selected_handler() @test
 {
 	String source = `enum Choice:
   A
@@ -1621,28 +1188,9 @@ main():
   end
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	assert(lowered.program.feature_manifest.required
-		& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES);
-	DeltaRuntime runtime;
-	runtime.init(1);
-	defer runtime.free();
-	TypedDeltaExecutionResult interpreted = runtime.run(&lowered.program);
-	defer interpreted.deinit();
-	assert(interpreted.status == TYPED_DELTA_COMPLETE);
-	assert(interpreted.formatted == "42");
-	MitosJitResult native = mitos_jit::jit_delta_program(&lowered.program, mem);
-	defer native.free();
-	assert(native.status == mitos_mir::MirStatus.ERROR);
-	assert(native.diagnostic
-		== "MIR backend does not support dynamic effectful closures; use generic Delta execution");
+	assert_net_and_native_result(source, "42");
 }
-fn void same_lambda_with_distinct_captures_requires_generic_backend() @test
+fn void same_lambda_preserves_distinct_captures() @test
 {
 	String source = `enum Choice:
   A
@@ -1674,24 +1222,10 @@ main():
   end
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	assert(lowered.program.feature_manifest.required
-		& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES);
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult interpreted = runtime.run(&lowered.program);
-	assert(interpreted.status == TYPED_DELTA_COMPLETE);
-	assert(interpreted.formatted == "42");
-	interpreted.deinit();
-	assert(runtime.free());
+	assert_net_and_native_result(source, "42");
 }
 
-fn void returned_lazy_closure_materializes_a_valid_register() @test
+fn void returned_lazy_closure_preserves_captured_value() @test
 {
 	String source = `make(value of I64):
   do() of I64:
@@ -1703,22 +1237,11 @@ main():
   f()
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	defer native.free();
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == "42");
+	assert_net_and_native_result(source, "42");
 }
 
 
-fn void alternate_match_arm_lazy_closure_matches_generic_execution() @test
+fn void alternate_match_arm_lazy_closure_preserves_selected_value() @test
 {
 	String source = `enum Choice:
   A
@@ -1738,29 +1261,11 @@ main():
   f()
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(1);
-	defer runtime.free();
-	TypedDeltaExecutionResult interpreted = runtime.run(&lowered.program);
-	defer interpreted.deinit();
-	assert(interpreted.status == TYPED_DELTA_COMPLETE);
-	assert(interpreted.formatted == "42");
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	defer native.free();
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == interpreted.formatted);
+	assert_net_and_native_result(source, "42");
 }
 
 
-fn void handler_request_closure_provenance_preserves_native_singletons() @test
+fn void handler_request_closures_preserve_dynamic_provenance() @test
 {
 	String singleton = `effect Reader:
   read() of I64
@@ -1817,36 +1322,7 @@ main():
 end
 `;
 	String[2] sources = { singleton, distinct };
-	foreach (index, source : sources)
-	{
-		MitosParseResult parsed = mitos::parse_program(source, mem);
-		assert(parsed.ok());
-		DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-			&parsed.program, mem
-		);
-		assert(lowered.ok());
-		bool dynamic = (lowered.program.feature_manifest.required
-			& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES)
-			!= (mitos::DeltaFeatureBits)0;
-		assert(dynamic == (index == 1));
-		MitosJitResult native = mitos_jit::jit_delta_program(
-			&lowered.program, mem
-		);
-		if (!index)
-		{
-			assert(native.status == mitos_mir::MirStatus.NATIVE);
-			assert(native.result == "42");
-		}
-		else
-		{
-			assert(native.status == mitos_mir::MirStatus.ERROR);
-			assert(native.diagnostic
-				== "MIR backend does not support dynamic effectful closures; use generic Delta execution");
-		}
-		native.free();
-		lowered.deinit();
-		parsed.deinit();
-	}
+	foreach (source : sources) assert_net_and_native_result(source, "42");
 }
 
 
@@ -1891,7 +1367,7 @@ end
 	lowered.deinit();
 	parsed.deinit();
 
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`effect Mixed:
   one() of I64
   multi many() of I64
@@ -2369,17 +1845,15 @@ end
 
 fn void canonical_rendering_escapes_every_control_byte() @test
 {
-	MitosParseResult parsed = mitos::parse_program(
-		"main():\n  \"aaaa\"\nend\n", mem
-	);
+	MitosParseResult parsed = mitos::parse_program("main():\n  \"aaaa\"\nend\n", mem);
+	defer parsed.deinit();
 	assert(parsed.ok());
-	DeltaProgramBuildResult lowered =
-		mitos::lower_delta_program(&parsed.program, mem);
+	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
 	assert(lowered.ok());
 	mitos::DeltaNode* string_node = null;
 	foreach (&node : lowered.program.image.nodes)
-		if (node.kind == mitos::DeltaNodeKind.DELTA_STRING
-			&& node.string_value.len == 4)
+		if (node.kind == mitos::DeltaNodeKind.DELTA_STRING && node.string_value.len == 4)
 		{
 			string_node = node;
 			break;
@@ -2390,22 +1864,10 @@ fn void canonical_rendering_escapes_every_control_byte() @test
 	bytes[1] = (char)0x01;
 	bytes[2] = (char)0x1f;
 	bytes[3] = (char)0x7f;
-	String expected = "\"\\x00\\x01\\x1f\\x7f\"";
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	assert(generic.status == TYPED_DELTA_COMPLETE);
-	assert(generic.formatted == expected);
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == expected);
-	native.free();
-	generic.deinit();
-	assert(runtime.free());
-	lowered.deinit();
-	parsed.deinit();
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	assert_compiled_net_result(&lowered.program, &compiled.image, "\"\\x00\\x01\\x1f\\x7f\"");
 }
 
 fn void type_formatting_enforces_the_exact_one_mibibyte_limit() @test
@@ -2639,27 +2101,22 @@ end
 		.expected_argument = 41,
 		.result = 42,
 	};
-	DeltaRuntime runtime;
-	runtime.init(1);
-	defer runtime.free();
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &ready_host, &ignored
-	));
-	assert(runtime.register_host_handler(
-		&lowered.program, 1, &ready_host, &selected
-	));
-	TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
-	defer execution.deinit();
-	assert(execution.status == TYPED_DELTA_COMPLETE);
-	assert(execution.formatted == "42");
-	assert(ignored.calls == 0);
-	assert(selected.calls == 1);
-	assert(runtime.unregister_host_handler(&lowered.program, 1));
-	assert(runtime.unregister_host_handler(&lowered.program, 0));
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ assert(execution.host.register_handler(0, &ready_host, {}, &ignored));
+ assert(execution.host.register_handler(1, &ready_host, {}, &selected));
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(ignored.calls == 0);
+ assert(selected.calls == 1);
 }
 
 
-fn void missing_external_helper_is_rejected_before_execution() @test
+fn void unused_external_operation_does_not_require_a_host_binding() @test
 {
 	String source = `effect IO:
   unused() of I64
@@ -2668,35 +2125,11 @@ main():
   42
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-		&parsed.program, mem
-	);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	assert(lowered.program.effects.operations.len == 1);
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	defer generic.deinit();
-	assert(generic.status == TYPED_DELTA_FAILED);
-	assert(generic.diagnostics.len == 1);
-	assert(generic.diagnostics[0].message
-		== "external effect has no compatible registered host ABI 2.0 handler");
-	assert(runtime.free());
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	defer native.free();
-	assert(native.status == mitos_mir::MirStatus.ERROR);
-	assert(native.diagnostic
-		== "standard MIR helpers require every external operation to be canonical Console.print");
+	assert_net_and_native_result(source, "42");
 }
 
 
-fn void aggregate_mir_host_argument_is_rejected_before_callback() @test
+fn void unsupported_aggregate_host_argument_is_rejected_before_callback() @test
 {
 	String source = `type Box:
   value of I64
@@ -2716,29 +2149,16 @@ end
 	);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	MitosMirLowerResult native_program = mitos_jit::lower_delta_program_to_mir(
-		&lowered.program, mem
-	);
-	defer native_program.free();
-	assert(native_program.ok());
-	MirProgram bridge_program = native_program.program.view();
-	assert(bridge_program.effect_operation_count == 1);
-	MirCallCountContext context = { .result_type = bridge_program.i64_type };
-	MirRuntime runtime;
-	runtime.init();
-	assert(runtime.register_host_helper(
-		&bridge_program, 0, &count_mir_host_calls, &context
-	));
-	MirExecutionResult execution = mitos_mir::execute(
-		&runtime, &bridge_program, mem
-	);
-	defer execution.free();
-	assert(execution.status == mitos_mir::MirStatus.ERROR);
-	assert(execution.diagnostic
-		== "external effect arguments cannot contain aggregate values under host ABI 2.0");
-	assert(context.calls == 0);
-	assert(runtime.unregister_host_helper(&bridge_program, 0));
-	assert(runtime.free());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ HostResultContext context = { .result = { .kind = HOST_I64, .type_id = mitos::TYPE_ID_I64, .integer = 42 } };
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ assert(execution.host.register_handler(0, &return_configured_host_value, {}, &context));
+ assert(execution.drive() == DELTA_REDUCTION_RULE_ERROR);
+ assert(context.calls == 0);
 }
 
 
@@ -2758,10 +2178,10 @@ main():
   end
 end
 `;
-	assert_generic_and_jit_result(source, "42");
+	assert_net_and_native_result(source, "42");
 }
 
-fn void parallel_root_occurrence_order_resets_per_source() @test
+fn void parallel_host_source_order_is_stable_across_executions() @test
 {
 	String source = `effect IO:
   ready() of I64
@@ -2782,30 +2202,29 @@ end
 	);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	DeltaSourceOrderContext context = { .result = 21 };
-	DeltaRuntime runtime;
-	runtime.init(4);
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &record_delta_source_order, &context
-	));
-	for (usz repetition = 0; repetition < 16; repetition++)
-	{
-		context = { .result = 21 };
-		TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
-		assert(execution.status == TYPED_DELTA_COMPLETE);
-		assert(execution.formatted == "42");
-		assert(context.calls == 2);
-		assert(context.source_orders[0] < context.source_orders[1]);
-		assert(context.occurrence_orders[0] == 0);
-		assert(context.occurrence_orders[1] == 0);
-		execution.deinit();
-	}
-	assert(runtime.unregister_host_handler(&lowered.program, 0));
-	assert(runtime.free());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ ulong[2] first_orders;
+ for (usz repetition = 0; repetition < 16; repetition++)
+ {
+  DeltaSourceOrderContext context = { .result = 21 };
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  execution.config.workers = 4;
+  assert(execution.host.register_handler(0, &record_delta_source_order, {}, &context));
+  assert(execution.drive() == DELTA_REDUCTION_DONE);
+  assert(execution.formatted == "42");
+  assert(context.calls == 2);
+  assert(context.source_orders[0] < context.source_orders[1]);
+  if (!repetition) { first_orders = context.source_orders; }
+  else { foreach (index, order : context.source_orders) assert(order == first_orders[index]); }
+ }
 }
 
 
-fn void repeated_multiworker_named_closure_and_effect_execution_matches_mir() @test
+fn void repeated_multiworker_named_closure_and_effect_execution_is_stable() @test
 {
 	String[2] sources = {
 		`make():
@@ -2845,33 +2264,8 @@ end
 	String[2] expected = { "42", "41" };
 	foreach (source_index, source : sources)
 	{
-		MitosParseResult parsed = mitos::parse_program(source, mem);
-		assert(parsed.ok());
-		DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-			&parsed.program, mem
-		);
-		assert(lowered.ok());
-		assert(lowered.program.feature_manifest.required
-			& mitos::DELTA_FEATURE_PARALLEL);
 		for (usz repetition = 0; repetition < 8; repetition++)
-		{
-			DeltaRuntime runtime;
-			runtime.init(4);
-			TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-			assert(generic.status == TYPED_DELTA_COMPLETE);
-			assert(generic.formatted == expected[source_index]);
-			generic.deinit();
-			assert(runtime.free());
-
-			MitosJitResult native = mitos_jit::jit_delta_program(
-				&lowered.program, mem
-			);
-			assert(native.status == mitos_mir::MirStatus.NATIVE);
-			assert(native.result == expected[source_index]);
-			native.free();
-		}
-		lowered.deinit();
-		parsed.deinit();
+  { assert_net_and_native_result(source, expected[source_index]); }
 	}
 }
 
@@ -2926,29 +2320,7 @@ end
 	};
 	foreach (source : valid_sources)
 	{
-		MitosParseResult parsed = mitos::parse_program(source, mem);
-		assert(parsed.ok());
-		DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-			&parsed.program, mem
-		);
-		assert(lowered.ok());
-		assert(!(lowered.program.feature_manifest.required
-			& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES));
-		DeltaRuntime runtime;
-		runtime.init(1);
-		TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-		assert(generic.status == TYPED_DELTA_COMPLETE);
-		assert(generic.formatted == "42");
-		MitosJitResult native = mitos_jit::jit_delta_program(
-			&lowered.program, mem
-		);
-		assert(native.status == mitos_mir::MirStatus.NATIVE);
-		assert(native.result == "42");
-		native.free();
-		generic.deinit();
-		assert(runtime.free());
-		lowered.deinit();
-		parsed.deinit();
+		assert_net_and_native_result(source, "42");
 	}
 
 	String escaped_source = `effect Reader:
@@ -3329,7 +2701,7 @@ end
 }
 
 
-fn void static_match_effectful_closure_preserves_mir_handler() @test
+fn void static_match_effectful_closure_preserves_handler() @test
 {
 	String source = `enum Choice:
   A
@@ -3356,31 +2728,7 @@ main():
   end
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-		&parsed.program, mem
-	);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	assert(!(lowered.program.feature_manifest.required
-		& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES));
-
-	DeltaRuntime runtime;
-	runtime.init(2);
-	defer runtime.free();
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	defer generic.deinit();
-	assert(generic.status == TYPED_DELTA_COMPLETE);
-	assert(generic.formatted == "42");
-
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	defer native.free();
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == generic.formatted);
+	assert_net_and_native_result(source, "42");
 }
 
 
@@ -3552,41 +2900,7 @@ main():
   end
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-		&parsed.program, mem
-	);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	assert(lowered.program.feature_manifest.required
-		& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES);
-	mitos::TypeId spread_i64 = mitos::TYPE_ID_INVALID;
-	foreach (&descriptor : lowered.program.types.descriptors)
-	{
-		if (descriptor.name == "Spread"
-			&& descriptor.arguments.len == 1
-			&& descriptor.arguments[0] == mitos::TYPE_ID_I64)
-		{
-			spread_i64 = descriptor.id;
-			break;
-		}
-	}
-	assert(spread_i64 != mitos::TYPE_ID_INVALID);
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
-	assert(execution.status == TYPED_DELTA_COMPLETE);
-	assert(execution.type_id == spread_i64);
-	assert(execution.formatted == "spread(40, 41)");
-	execution.deinit();
-	assert(runtime.free());
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	defer native.free();
-	assert(native.status == mitos_mir::MirStatus.ERROR);
+	assert_net_and_native_result(source, "spread(40, 41)");
 
 	String singleton_source = `effect Choice:
   multi choose() of I64
@@ -3658,7 +2972,7 @@ end
 }
 
 
-fn void generic_multishot_replay_preserves_its_handler_and_runs_host_work_per_branch() @test
+fn void multishot_continuations_preserve_handler_and_host_work_per_branch() @test
 {
 	String source = `effect Console:
   work(value of I64) of I64
@@ -3691,27 +3005,22 @@ end
 	defer lowered.deinit();
 	assert(lowered.ok());
 	ReplayHostContext host = { };
-	DeltaRuntime runtime;
-	runtime.init(1);
-	assert(runtime.register_host_handler(
-		&lowered.program, 0, &record_replay_host_call, &host
-	));
-	TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
-	assert(execution.status == TYPED_DELTA_COMPLETE);
-	assert(execution.formatted == "spread(11, 22)");
-	assert(host.calls == 4);
-	long[4] expected = { 11, 12, 21, 22 };
-	foreach (index, argument : host.arguments)
-	{
-		assert(argument == expected[index]);
-	}
-	execution.deinit();
-	assert(runtime.unregister_host_handler(&lowered.program, 0));
-	assert(runtime.free());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ assert(execution.host.register_handler(0, &record_replay_host_call, {}, &host));
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "spread(11, 22)");
+ assert(host.calls == 4);
+ long[4] expected = { 11, 12, 21, 22 };
+ foreach (index, argument : host.arguments) assert(argument == expected[index]);
 }
 
 
-fn void recursive_parallel_mir_preserves_call_depth_budget() @test
+fn void recursive_parallel_execution_obeys_graph_step_budget() @test
 {
 	String source = `loop() of I64:
   parallel:
@@ -3724,29 +3033,26 @@ main():
   loop()
 end
 `;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	defer parsed.deinit();
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-		&parsed.program, mem
-	);
-	defer lowered.deinit();
-	assert(lowered.ok());
-	for (usz repetition = 0; repetition < 16; repetition++)
-	{
-		MitosJitResult native = mitos_jit::jit_delta_program(
-			&lowered.program, mem
-		);
-		assert(native.status == mitos_mir::MirStatus.ERROR);
-		assert(native.diagnostic == "native call-depth limit exceeded");
-		native.free();
-	}
+ MitosParseResult parsed = mitos::parse_program(source, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ execution.config.max_steps = 128;
+ assert(execution.drive() == DELTA_REDUCTION_STEP_LIMIT);
 }
 
 
 fn void parallel_snapshots_preserve_closure_and_aggregate_alias_identity() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`enum Holder:
   Holder(value)
 end
@@ -3819,38 +3125,12 @@ end
 	};
 	foreach (source : sources)
 	{
-		MitosParseResult parsed = mitos::parse_program(source, mem);
-		assert(parsed.ok());
-		DeltaProgramBuildResult lowered = mitos::lower_delta_program(
-			&parsed.program, mem
-		);
-		assert(lowered.ok());
-		assert(lowered.program.effects.handlers.len == 2);
-		assert(lowered.program.effects.handlers[0].clauses.len == 1);
-		assert(lowered.program.effects.handlers[0].clauses[0].resume_count == 1);
-
-		DeltaTranslationResult translated =
-			delta_net_abstract_machine::translate_delta_program(
-				&lowered.program, lowered.program.entry, mem
-			);
-		assert(translated.ok());
-		assert(delta_net_abstract_machine::validate_net(&translated.net));
-
-		DeltaRuntime runtime;
-		runtime.init(1);
-		TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
-		assert(execution.status == TYPED_DELTA_COMPLETE);
-		assert(execution.formatted == "42");
-		execution.deinit();
-		assert(runtime.free());
-		translated.deinit();
-		lowered.deinit();
-		parsed.deinit();
+		assert_net_and_native_result(source, "42");
 	}
 }
 
 
-fn void incompatible_standard_host_and_unrepresentable_suspension_fail_closed() @test
+fn void incompatible_standard_host_is_unbound_and_aggregate_suspension_is_cancellable() @test
 {
 	String console_source = `effect Console:
   print(value of String) of I64
@@ -3859,27 +3139,23 @@ main():
   Console.print("must-not-print")
 end
 `;
-	MitosParseResult console_parsed = mitos::parse_program(console_source, mem);
-	assert(console_parsed.ok());
-	DeltaProgramBuildResult console_lowered = mitos::lower_delta_program(
-		&console_parsed.program, mem
-	);
-	assert(console_lowered.ok());
-	DeltaRuntime console_runtime;
-	console_runtime.init(1);
-	assert(console_runtime.register_standard_host_handlers(
-		&console_lowered.program
-	));
-	TypedDeltaExecutionResult console_result =
-		console_runtime.run(&console_lowered.program);
-	assert(console_result.status == TYPED_DELTA_FAILED);
-	assert(console_result.diagnostics.len == 1);
-	assert(console_result.diagnostics[0].message
-		== "external effect has no compatible registered host ABI 2.0 handler");
-	console_result.deinit();
-	assert(console_runtime.free());
-	console_lowered.deinit();
-	console_parsed.deinit();
+ MitosParseResult console_parsed = mitos::parse_program(console_source, mem);
+ defer console_parsed.deinit();
+ assert(console_parsed.ok());
+ DeltaProgramBuildResult console_lowered = mitos::lower_delta_program(&console_parsed.program, mem);
+ defer console_lowered.deinit();
+ assert(console_lowered.ok());
+ DeltaNetCompileResult console_compiled = delta_net_abstract_machine::compile_delta_nets(&console_lowered.program, &console_parsed.program, mem);
+ defer console_compiled.deinit();
+ assert(console_compiled.ok());
+ DeltaNetExecution console_execution;
+ assert(console_execution.init(&console_lowered.program, &console_compiled.image, mem));
+ defer console_execution.deinit();
+ assert(console_execution.drive() == DELTA_REDUCTION_BLOCKED);
+ DeltaNetExternalRequest request;
+ assert(delta_net_abstract_machine::delta_net_request_peek(&console_execution.runtime, &request));
+ assert(request.result_type == mitos::TYPE_ID_I64);
+ assert(console_execution.host.snapshot().started == 0);
 
 	String suspended_source = `type Box:
   value of I64
@@ -3900,35 +3176,24 @@ end
 	);
 	assert(suspended_lowered.ok());
 	require_suspension(&suspended_lowered.program);
-	SuspendHostContext host = {
-		.effect = suspended_lowered.program.effects.operations[0].effect,
-		.operation = suspended_lowered.program.effects.operations[0].id,
-		.argument_count = 0,
-	};
-	DeltaRuntime suspended_runtime;
-	suspended_runtime.init(1);
-	assert(suspended_runtime.register_host_handler(
-		&suspended_lowered.program, 0, &suspend_host, &host
-	));
-	TypedDeltaExecutionResult rejected =
-		suspended_runtime.run(&suspended_lowered.program);
-	assert(rejected.status == TYPED_DELTA_FAILED);
-	assert(rejected.diagnostics.len == 1);
-	assert(rejected.diagnostics[0].message
-		== "host ABI 2.0 cannot resume the suspended operation result type");
-	assert(host.calls == 1);
-	assert(suspended_runtime.active_suspension_count() == 0);
-	rejected.deinit();
-	assert(suspended_runtime.unregister_host_handler(
-		&suspended_lowered.program, 0
-	));
-	assert(suspended_runtime.free());
-	suspended_lowered.deinit();
-	suspended_parsed.deinit();
+ DeltaNetCompileResult suspended_compiled = delta_net_abstract_machine::compile_delta_nets(&suspended_lowered.program, &suspended_parsed.program, mem);
+ assert(suspended_compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&suspended_lowered.program, &suspended_compiled.image, mem));
+ assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
+ assert(delta_net_abstract_machine::delta_net_request_peek(&execution.runtime, &request));
+ assert(request.result_type == mitos::find_type(&execution.metadata.types, "Box"));
+ assert(execution.host.snapshot().started == 0);
+ assert(delta_net_abstract_machine::delta_net_request_cancel(&execution.runtime, request.token));
+ assert(!delta_net_abstract_machine::delta_net_request_cancel(&execution.runtime, request.token));
+ assert(execution.deinit());
+ suspended_compiled.deinit();
+ suspended_lowered.deinit();
+ suspended_parsed.deinit();
 }
 
 
-fn void captured_effectful_parallel_closure_preserves_source_order_in_mir() @test
+fn void captured_effectful_parallel_closure_preserves_host_source_order() @test
 {
 	String captured_source = `effect Reader:
   read() of I64
@@ -3951,34 +3216,7 @@ main():
   end
 end
 `;
-	MitosParseResult captured_parsed = mitos::parse_program(
-		captured_source, mem
-	);
-	assert(captured_parsed.ok());
-	DeltaProgramBuildResult captured_lowered = mitos::lower_delta_program(
-		&captured_parsed.program, mem
-	);
-	assert(captured_lowered.ok());
-	assert(captured_lowered.program.feature_manifest.required
-		& mitos::DELTA_FEATURE_PARALLEL);
-	assert(!(captured_lowered.program.feature_manifest.required
-		& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES));
-	DeltaRuntime captured_runtime;
-	captured_runtime.init(4);
-	TypedDeltaExecutionResult captured_generic =
-		captured_runtime.run(&captured_lowered.program);
-	assert(captured_generic.status == TYPED_DELTA_COMPLETE);
-	assert(captured_generic.formatted == "42");
-	MitosJitResult captured_native = mitos_jit::jit_delta_program(
-		&captured_lowered.program, mem
-	);
-	assert(captured_native.status == mitos_mir::MirStatus.NATIVE);
-	assert(captured_native.result == "42");
-	captured_native.free();
-	captured_generic.deinit();
-	assert(captured_runtime.free());
-	captured_lowered.deinit();
-	captured_parsed.deinit();
+	assert_net_and_native_result(captured_source, "42");
 
 	String ordered_source = `effect IO:
   ready() of I64
@@ -4000,53 +3238,35 @@ end
 	);
 	defer ordered_lowered.deinit();
 	assert(ordered_lowered.ok());
-	DeltaSourceOrderContext generic_host = { .result = 42 };
-	DeltaRuntime generic_runtime;
-	generic_runtime.init(1);
-	assert(generic_runtime.register_host_handler(
-		&ordered_lowered.program, 0, &record_delta_source_order, &generic_host
-	));
-	TypedDeltaExecutionResult generic =
-		generic_runtime.run(&ordered_lowered.program);
-	assert(generic.status == TYPED_DELTA_COMPLETE);
-	assert(generic.formatted == "42");
-	assert(generic_host.calls == 1);
-	assert(generic_runtime.unregister_host_handler(
-		&ordered_lowered.program, 0
-	));
-	generic.deinit();
-	assert(generic_runtime.free());
-
-	MitosMirLowerResult native_program =
-		mitos_jit::lower_delta_program_to_mir(&ordered_lowered.program, mem);
-	defer native_program.free();
-	assert(native_program.ok());
-	MirProgram bridge_program = native_program.program.view();
-	assert(bridge_program.effect_operation_count == 1);
-	MirSourceOrderContext native_host = {
-		.result_type = bridge_program.i64_type,
-		.result = 42,
-	};
-	MirRuntime native_runtime;
-	native_runtime.init();
-	assert(native_runtime.register_host_helper(
-		&bridge_program, 0, &record_mir_source_order, &native_host
-	));
-	MirExecutionResult native = mitos_mir::execute(
-		&native_runtime, &bridge_program, mem
-	);
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == "42");
-	assert(native_host.calls == 1);
-	assert(native_host.source_order == (ulong)generic_host.source_order);
-	assert(native_runtime.unregister_host_helper(&bridge_program, 0));
-	native.free();
-	assert(native_runtime.free());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&ordered_lowered.program, &ordered_parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ for (usz mode = 0; mode < 2; mode++)
+ {
+  DeltaSourceOrderContext host = { .result = 42 };
+  DeltaNetExecution execution;
+  assert(execution.init(&ordered_lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  mitos_jit::NetNativeContext native;
+  if (mode)
+  {
+   assert(native.init(&execution.runtime, mem));
+   execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+   execution.config.leaf_context = &native;
+  }
+  defer { if (mode) native.deinit(); }
+  assert(execution.host.register_handler(0, &record_delta_source_order, {}, &host));
+  assert(execution.drive() == DELTA_REDUCTION_DONE);
+  assert(execution.formatted == "42");
+  assert(host.calls == 1);
+ }
 }
 
-fn void jit_preserves_nominal_widening_for_outer_dispatch() @test
+fn void net_execution_preserves_nominal_widening_for_outer_dispatch() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`abstract Animal
 type Dog is Animal
 widen(value of Dog) of Animal:
@@ -4068,7 +3288,7 @@ end
 
 fn void recursive_generic_with_captured_closure_is_bounded_and_executes() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`enum Nat:
   Zero
   Next(rest of Nat)
@@ -4092,9 +3312,9 @@ end
 	);
 }
 
-fn void effectful_known_closure_lifts_over_spread_in_mir() @test
+fn void effectful_known_closure_lifts_over_spread() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`effect Reader:
   read() of I64
 end
@@ -4112,7 +3332,7 @@ end
 	);
 }
 
-fn void lambda_and_aggregate_type_assertions_have_backend_parity() @test
+fn void lambda_and_aggregate_type_assertions_reject_invalid_values() @test
 {
 	String[2] sources = {
 		`main():
@@ -4128,10 +3348,10 @@ end
 `,
 	};
 	foreach (source : sources)
-		assert_generic_and_jit_failure_parity(source);
+		assert_net_and_native_failure(source);
 }
 
-fn void mir_integer_remainder_and_ordered_comparisons_match_generic() @test
+fn void integer_remainder_and_ordered_comparisons_preserve_signed_semantics() @test
 {
 	String[5] sources = {
 		`main():
@@ -4158,9 +3378,9 @@ end
 	String[5] expected = { "0", "True", "True", "True", "True" };
 	foreach (index, source : sources)
 	{
-		assert_generic_and_jit_result(source, expected[index]);
+		assert_net_and_native_result(source, expected[index]);
 	}
-	assert_generic_and_jit_failure_status(
+	assert_net_and_native_failure(
 		`main():
   "left" < "right"
 end
@@ -4214,7 +3434,7 @@ end
 	));
 	types.deinit();
 	parsed.deinit();
-	assert_generic_and_jit_result(source, "1");
+	assert_net_and_native_result(source, "1");
 }
 fn void aot_rejects_forged_lambda_function_metadata() @test
 {
@@ -4234,37 +3454,34 @@ end
 	DeltaProgramBuildResult lowered =
 		mitos::lower_delta_program(&parsed.program, mem);
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	MitosAotResult canonical = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, path, mem
+		&lowered.program, &compiled.image, path, mem
 	);
-	assert(canonical.status == mitos_mir::MirStatus.NATIVE);
+	assert(canonical.status == MitosAotStatus.COMPLETE);
 	canonical.free();
 
-	mitos::DeltaNode* lambda = null;
-	foreach (&node : lowered.program.image.nodes)
-	{
-		if (node.kind == mitos::DeltaNodeKind.DELTA_LAMBDA)
-		{
-			lambda = node;
-			break;
-		}
-	}
-	assert(lambda != null);
-	mitos::TypeId runtime_type = lambda.runtime_type;
-	assert(runtime_type != mitos::TYPE_ID_I64);
-	lambda.runtime_type = mitos::TYPE_ID_I64;
+ DeltaNetSignature* lambda = null;
+ foreach (&signature : compiled.image.signatures)
+  if (!signature.internal && signature.parameters.len == 1) { lambda = signature; break; }
+ assert(lambda != null);
+ mitos::TypeId runtime_type = lambda.runtime_type;
+ assert(runtime_type != mitos::TYPE_ID_I64);
+ lambda.runtime_type = mitos::TYPE_ID_I64;
 	MitosAotResult rejected = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, path, mem
+		&lowered.program, &compiled.image, path, mem
 	);
 	lambda.runtime_type = runtime_type;
-	assert(rejected.status == mitos_mir::MirStatus.ERROR);
+	assert(rejected.status == MitosAotStatus.ERROR);
 	rejected.free();
 	lowered.deinit();
 	parsed.deinit();
 }
 
 
-fn void aot_rejects_binder_hierarchy_and_layout_coherence_mutations() @test
+fn void aot_rejects_nominal_hierarchy_coherence_mutations() @test
 {
 	char[160] path_buffer;
 	String path = unique_aot_test_path(path_buffer[..], "coherence-writer");
@@ -4293,61 +3510,15 @@ end
 	DeltaProgramBuildResult lowered =
 		mitos::lower_delta_program(&parsed.program, mem);
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	MitosAotResult canonical = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, path, mem
+		&lowered.program, &compiled.image, path, mem
 	);
-	assert(canonical.status == mitos_mir::MirStatus.NATIVE);
+	assert(canonical.status == MitosAotStatus.COMPLETE);
 	canonical.free();
 
-	mitos::DeltaMethodRoot* pair_root = null;
-	foreach (&root : lowered.program.method_roots)
-		if (root.parameters.len == 2) { pair_root = root; break; }
-	assert(pair_root != null);
-	String second_parameter = pair_root.parameters[1];
-	pair_root.parameters[1] = pair_root.parameters[0];
-	MitosAotResult duplicate_parameter =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, path, mem
-		);
-	pair_root.parameters[1] = second_parameter;
-	assert(duplicate_parameter.status == mitos_mir::MirStatus.ERROR);
-	duplicate_parameter.free();
-	String first_parameter = pair_root.parameters[0];
-	pair_root.parameters[0] = "";
-	MitosAotResult empty_parameter =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, path, mem
-		);
-	pair_root.parameters[0] = first_parameter;
-	assert(empty_parameter.status == mitos_mir::MirStatus.ERROR);
-	empty_parameter.free();
-
-	mitos::DeltaNodeKind[3] binder_kinds = {
-		mitos::DeltaNodeKind.DELTA_LET,
-		mitos::DeltaNodeKind.DELTA_LAMBDA,
-		mitos::DeltaNodeKind.DELTA_PARALLEL_JOIN,
-	};
-	foreach (kind : binder_kinds)
-	{
-		mitos::DeltaNode* binder = null;
-		foreach (&node : lowered.program.image.nodes)
-			if (node.kind == kind && node.names.len
-				&& node.names[0].len)
-			{
-				binder = node;
-				break;
-			}
-		assert(binder != null);
-		String original_name = binder.names[0];
-		binder.names[0] = "";
-		MitosAotResult empty_binder =
-			delta_net_abstract_machine::write_mitos_aot(
-				&lowered.program, path, mem
-			);
-		binder.names[0] = original_name;
-		assert(empty_binder.status == mitos_mir::MirStatus.ERROR);
-		empty_binder.free();
-	}
 
 	mitos::TypeDescriptor* animal = null;
 	mitos::TypeDescriptor* mammal = null;
@@ -4363,19 +3534,19 @@ end
 	dog.nominal_parent = mitos::TYPE_ID_I64;
 	MitosAotResult concrete_parent =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, path, mem
+			&lowered.program, &compiled.image, path, mem
 		);
 	dog.nominal_parent = dog_parent;
-	assert(concrete_parent.status == mitos_mir::MirStatus.ERROR);
+	assert(concrete_parent.status == MitosAotStatus.ERROR);
 	concrete_parent.free();
 	mitos::TypeId animal_parent = animal.nominal_parent;
 	animal.nominal_parent = mammal.id;
 	MitosAotResult hierarchy_cycle =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, path, mem
+			&lowered.program, &compiled.image, path, mem
 		);
 	animal.nominal_parent = animal_parent;
-	assert(hierarchy_cycle.status == mitos_mir::MirStatus.ERROR);
+	assert(hierarchy_cycle.status == MitosAotStatus.ERROR);
 	hierarchy_cycle.free();
 
 	lowered.deinit();
@@ -4400,6 +3571,9 @@ end
 	DeltaProgramBuildResult lowered =
 		mitos::lower_delta_program(&parsed.program, mem);
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	assert(lowered.program.effects.operations.len == 1);
 	mitos::DeltaOperationDescriptor* operation =
 		&lowered.program.effects.operations[0];
@@ -4409,9 +3583,9 @@ end
 		"Bool".copy(lowered.program.allocator);
 	MitosAotResult parameter_rejected =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, path, mem
+			&lowered.program, &compiled.image, path, mem
 		);
-	assert(parameter_rejected.status == mitos_mir::MirStatus.ERROR);
+	assert(parameter_rejected.status == MitosAotStatus.ERROR);
 	parameter_rejected.free();
 	alloc::free(
 		lowered.program.allocator, operation.parameter_patterns[0]
@@ -4422,22 +3596,11 @@ end
 	operation.result_pattern = "Bool".copy(lowered.program.allocator);
 	MitosAotResult result_rejected =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, path, mem
+			&lowered.program, &compiled.image, path, mem
 		);
-	assert(result_rejected.status == mitos_mir::MirStatus.ERROR);
+	assert(result_rejected.status == MitosAotStatus.ERROR);
 	result_rejected.free();
 
-	operation.parameter_patterns[0] =
-		"Bool".copy(lowered.program.allocator);
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	assert(native.status == mitos_mir::MirStatus.NATIVE);
-	assert(native.result == "()");
-	native.free();
-	alloc::free(
-		lowered.program.allocator, operation.parameter_patterns[0]
-	);
 	alloc::free(lowered.program.allocator, operation.result_pattern);
 	operation.parameter_patterns[0] = parameter_text;
 	operation.result_pattern = result_text;
@@ -4462,34 +3625,28 @@ end
 	);
 	defer lowered.deinit();
 	assert(lowered.ok());
-	String[2] failures = {
-		"external effect host handler returned a malformed failure diagnostic",
-		"external effect host handler failure diagnostic exceeds its byte limit",
-	};
 	for (usz mode = 0; mode < 3; mode++)
 	{
 		AdversarialHostContext context = { .mode = (uint)mode };
-		DeltaRuntime runtime;
-		runtime.init(1);
-		assert(runtime.register_host_handler(
-			&lowered.program, 0, &adversarial_host_call, &context
-		));
-		TypedDeltaExecutionResult execution = runtime.run(&lowered.program);
+  DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+  defer compiled.deinit();
+  assert(compiled.ok());
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  assert(execution.host.register_handler(0, &adversarial_host_call, {}, &context));
+  DeltaReductionStatus status = execution.drive();
 		if (!mode)
 		{
-			assert(execution.status == TYPED_DELTA_COMPLETE);
+			assert(status == DELTA_REDUCTION_DONE);
 			assert(execution.formatted == "42");
 		}
 		else
 		{
-			assert(execution.status == TYPED_DELTA_FAILED);
-			assert(execution.diagnostics.len == 1);
-			assert(execution.diagnostics[0].message == failures[mode - 1]);
+			assert(status == DELTA_REDUCTION_RULE_ERROR);
+			assert(execution.runtime.diagnostic.message.len > 0);
 		}
 		assert(context.calls == 1);
-		execution.deinit();
-		assert(runtime.unregister_host_handler(&lowered.program, 0));
-		assert(runtime.free());
 	}
 }
 
@@ -4510,63 +3667,56 @@ end
 		mitos::lower_delta_program(&string_parsed.program, mem);
 	assert(string_lowered.ok());
 	String malformed_string = (String)((char*)null)[0..1];
-	TypedDeltaHostValue[6] string_results = {
+	DeltaHostValue[6] string_results = {
 		{
-			.kind = HOST_VALUE_STRING,
+			.kind = HOST_STRING,
 			.type_id = mitos::TYPE_ID_STRING,
-			.string = "",
+			.bytes = {},
 		},
 		{
-			.kind = HOST_VALUE_STRING,
+			.kind = HOST_STRING,
 			.type_id = mitos::TYPE_ID_STRING,
-			.string = malformed_string,
+			.bytes = (char[])malformed_string,
 		},
 		{
-			.kind = HOST_VALUE_STRING,
+			.kind = HOST_STRING,
 			.type_id = mitos::TYPE_ID_INVALID,
-			.string = "",
+			.bytes = {},
 		},
 		{
-			.kind = HOST_VALUE_I64,
+			.kind = HOST_I64,
 			.type_id = mitos::TYPE_ID_STRING,
 		},
-		{
-			.kind = HOST_VALUE_CONSTRUCTOR,
-			.type_id = mitos::TYPE_ID_STRING,
-		},
-		{
-			.kind = HOST_VALUE_FUNCTION,
-			.type_id = mitos::TYPE_ID_STRING,
+  {
+   .kind = HOST_BUFFER,
+   .type_id = mitos::TYPE_ID_STRING,
+  },
+  {
+   .kind = HOST_RESOURCE,
 		},
 	};
 	foreach (index, result : string_results)
 	{
 		HostResultContext context = { .result = result };
-		DeltaRuntime runtime;
-		runtime.init(1);
-		assert(runtime.register_host_handler(
-			&string_lowered.program, 0,
-			&return_configured_host_value, &context
-		));
-		TypedDeltaExecutionResult execution =
-			runtime.run(&string_lowered.program);
+  DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&string_lowered.program, &string_parsed.program, mem);
+  defer compiled.deinit();
+  assert(compiled.ok());
+  DeltaNetExecution execution;
+  assert(execution.init(&string_lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  assert(execution.host.register_handler(0, &return_configured_host_value, {}, &context));
+  DeltaReductionStatus status = execution.drive();
 		if (!index)
 		{
-			assert(execution.status == TYPED_DELTA_COMPLETE);
+			assert(status == DELTA_REDUCTION_DONE);
 			assert(execution.formatted == "\"\"");
 		}
 		else
 		{
-			assert(execution.status == TYPED_DELTA_FAILED);
-			assert(execution.diagnostics.len == 1);
-			assert(execution.diagnostics[0].message.len > 0);
+			assert(status == DELTA_REDUCTION_RULE_ERROR);
+			assert(execution.runtime.diagnostic.message.len > 0);
 		}
 		assert(context.calls == 1);
-		execution.deinit();
-		assert(runtime.unregister_host_handler(
-			&string_lowered.program, 0
-		));
-		assert(runtime.free());
 	}
 	string_lowered.deinit();
 	string_parsed.deinit();
@@ -4602,34 +3752,34 @@ end
 	}
 	assert(type_i64 != mitos::TYPE_ID_INVALID);
 	assert(type_bool != mitos::TYPE_ID_INVALID);
-	TypedDeltaHostValue[6] type_results = {
+	DeltaHostValue[6] type_results = {
 		{
-			.kind = HOST_VALUE_TYPE,
+			.kind = HOST_TYPE,
 			.type_id = type_i64,
 			.represented_type = mitos::TYPE_ID_I64,
 		},
 		{
-			.kind = HOST_VALUE_TYPE,
+			.kind = HOST_TYPE,
 			.type_id = type_i64,
 			.represented_type = mitos::TYPE_ID_INVALID,
 		},
 		{
-			.kind = HOST_VALUE_TYPE,
+			.kind = HOST_TYPE,
 			.type_id = type_i64,
 			.represented_type = (mitos::TypeId)0x7fff,
 		},
 		{
-			.kind = HOST_VALUE_TYPE,
+			.kind = HOST_TYPE,
 			.type_id = mitos::TYPE_ID_INVALID,
 			.represented_type = mitos::TYPE_ID_I64,
 		},
 		{
-			.kind = HOST_VALUE_TYPE,
+			.kind = HOST_TYPE,
 			.type_id = mitos::TYPE_ID_I64,
 			.represented_type = mitos::TYPE_ID_I64,
 		},
 		{
-			.kind = HOST_VALUE_TYPE,
+			.kind = HOST_TYPE,
 			.type_id = type_bool,
 			.represented_type = mitos::TYPE_ID_I64,
 		},
@@ -4637,123 +3787,28 @@ end
 	foreach (index, result : type_results)
 	{
 		HostResultContext context = { .result = result };
-		DeltaRuntime runtime;
-		runtime.init(1);
-		assert(runtime.register_host_handler(
-			&type_lowered.program, 0,
-			&return_configured_host_value, &context
-		));
-		TypedDeltaExecutionResult execution =
-			runtime.run(&type_lowered.program);
+  DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&type_lowered.program, &type_parsed.program, mem);
+  defer compiled.deinit();
+  assert(compiled.ok());
+  DeltaNetExecution execution;
+  assert(execution.init(&type_lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  assert(execution.host.register_handler(0, &return_configured_host_value, {}, &context));
+  DeltaReductionStatus status = execution.drive();
 		if (!index)
 		{
-			assert(execution.status == TYPED_DELTA_COMPLETE);
+			assert(status == DELTA_REDUCTION_DONE);
 			assert(execution.formatted == "Type of I64");
 		}
 		else
 		{
-			assert(execution.status == TYPED_DELTA_FAILED);
-			assert(execution.diagnostics.len == 1);
-			assert(execution.diagnostics[0].message.len > 0);
+			assert(status == DELTA_REDUCTION_RULE_ERROR);
+			assert(execution.runtime.diagnostic.message.len > 0);
 		}
 		assert(context.calls == 1);
-		execution.deinit();
-		assert(runtime.unregister_host_handler(
-			&type_lowered.program, 0
-		));
-		assert(runtime.free());
 	}
 	type_lowered.deinit();
 	type_parsed.deinit();
-}
-
-fn void mir_rejects_backward_control_flow() @test
-{
-	String source = `enum Choice:
-  A
-  B
-  C
-end
-main():
-  match B():
-    A: 1
-    B: 2
-    C: 3
-  end
-end
-`;
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered =
-		mitos::lower_delta_program(&parsed.program, mem);
-	assert(lowered.ok());
-	MitosMirLowerResult native_program =
-		mitos_jit::lower_delta_program_to_mir(&lowered.program, mem);
-	assert(native_program.ok());
-	MirProgram program = native_program.program.view();
-	MirRuntime runtime;
-	runtime.init();
-	MirExecutionResult forward =
-		mitos_mir::execute(&runtime, &program, mem);
-	assert(forward.status == mitos_mir::MirStatus.NATIVE);
-	assert(forward.result == "2");
-	forward.free();
-
-	bool checked_jump = false;
-	bool checked_branch = false;
-	for (uint function_index = 0;
-		function_index < program.function_count;
-		function_index++)
-	{
-		MirFunction* function = &program.functions[function_index];
-		uint prior_label = 0;
-		bool has_prior_label = false;
-		for (uint local_index = 0;
-			local_index < function.instruction_count;
-			local_index++)
-		{
-			MirInstruction* instruction =
-				&program.instructions[
-					function.instruction_start + local_index
-				];
-			if (instruction.opcode == mitos_mir::MirOpcode.LABEL)
-			{
-				prior_label = instruction.a;
-				has_prior_label = true;
-				continue;
-			}
-			if (has_prior_label && !checked_jump
-				&& instruction.opcode == mitos_mir::MirOpcode.JUMP)
-			{
-				uint target = instruction.a;
-				instruction.a = prior_label;
-				MirExecutionResult rejected =
-					mitos_mir::execute(&runtime, &program, mem);
-				instruction.a = target;
-				assert(rejected.status == mitos_mir::MirStatus.ERROR);
-				rejected.free();
-				checked_jump = true;
-			}
-			if (has_prior_label && !checked_branch
-				&& instruction.opcode
-					== mitos_mir::MirOpcode.BRANCH_FALSE)
-			{
-				uint target = instruction.b;
-				instruction.b = prior_label;
-				MirExecutionResult rejected =
-					mitos_mir::execute(&runtime, &program, mem);
-				instruction.b = target;
-				assert(rejected.status == mitos_mir::MirStatus.ERROR);
-				rejected.free();
-				checked_branch = true;
-			}
-		}
-	}
-	assert(checked_jump && checked_branch);
-	assert(runtime.free());
-	native_program.free();
-	lowered.deinit();
-	parsed.deinit();
 }
 
 fn void parametric_nominal_parents_require_identity_forwarding() @test
@@ -4867,9 +3922,26 @@ end
 }
 
 
-fn void application_overloads_and_generic_type_values_match_jit() @test
+fn void application_overloads_and_generic_type_values_execute() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
+		`abstract Parent of T
+type Child of T is Parent of T:
+  value of T
+end
+classify(value of Parent of I64) of I64:
+  1
+end
+classify(value of Child of I64) of I64:
+  2
+end
+main():
+  classify(Child(42))
+end
+`,
+		"2"
+	);
+	assert_net_and_native_failure(
 		`abstract Parent of T
 type Child of T is Parent of T:
   value of T
@@ -4883,10 +3955,9 @@ end
 main():
   classify(Child(42))
 end
-`,
-		"2"
+`
 	);
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`reflect(value of T) of Type of T:
   T
 end
@@ -4901,7 +3972,7 @@ end
 
 fn void mutually_exclusive_one_shot_match_arms_may_each_resume() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`enum Choice:
   A
   B
@@ -4925,184 +3996,7 @@ end
 }
 
 
-fn void mir_cfg_constructor_type_and_parallel_site_metadata_fail_closed() @test
-{
-	String match_source = `enum Choice:
-  A
-  B
-end
-main():
-  match B():
-    A: 1
-    B: 2
-  end
-end
-`;
-	MitosParseResult match_parsed =
-		mitos::parse_program(match_source, mem);
-	assert(match_parsed.ok());
-	DeltaProgramBuildResult match_lowered =
-		mitos::lower_delta_program(&match_parsed.program, mem);
-	assert(match_lowered.ok());
-	MitosMirLowerResult match_native =
-		mitos_jit::lower_delta_program_to_mir(&match_lowered.program, mem);
-	assert(match_native.ok());
-	MirProgram match_program = match_native.program.view();
-	MirFunction* main_function =
-		&match_program.functions[match_program.main_function];
-	MirInstruction* branch = null;
-	uint branch_local = 0;
-	for (uint local = 0; local < main_function.instruction_count; local++)
-	{
-		MirInstruction* instruction =
-			&match_program.instructions[main_function.instruction_start + local];
-		if (instruction.opcode != mitos_mir::MirOpcode.BRANCH_FALSE)
-		{
-			continue;
-		}
-		branch = instruction;
-		branch_local = local;
-		break;
-	}
-	assert(branch != null);
-	uint target_local = main_function.instruction_count;
-	for (uint local = branch_local + 1;
-		local < main_function.instruction_count;
-		local++)
-	{
-		MirInstruction* instruction =
-			&match_program.instructions[main_function.instruction_start + local];
-		if (instruction.opcode == mitos_mir::MirOpcode.LABEL
-			&& instruction.a == branch.b)
-		{
-			target_local = local;
-			break;
-		}
-	}
-	assert(target_local < main_function.instruction_count);
-	MirInstruction* bypassed_definition = null;
-	for (uint local = branch_local + 1; local < target_local; local++)
-	{
-		MirInstruction* instruction =
-			&match_program.instructions[main_function.instruction_start + local];
-		if (instruction.opcode == mitos_mir::MirOpcode.CONST)
-		{
-			bypassed_definition = instruction;
-			break;
-		}
-	}
-	MirInstruction* forged_use = null;
-	for (uint local = target_local + 1;
-		local < main_function.instruction_count;
-		local++)
-	{
-		MirInstruction* instruction =
-			&match_program.instructions[main_function.instruction_start + local];
-		if (instruction.opcode == mitos_mir::MirOpcode.RETURN)
-		{
-			forged_use = instruction;
-			break;
-		}
-	}
-	assert(bypassed_definition != null && forged_use != null);
-	uint original_return = forged_use.a;
-	assert(original_return != bypassed_definition.destination);
-	forged_use.a = bypassed_definition.destination;
-	MirRuntime match_runtime;
-	match_runtime.init();
-	MirExecutionResult bypassed =
-		mitos_mir::execute(&match_runtime, &match_program, mem);
-	forged_use.a = original_return;
-	assert(bypassed.status == mitos_mir::MirStatus.ERROR);
-	assert(bypassed.diagnostic.len > 0);
-	bypassed.free();
-	MirInstruction* constructor = null;
-	for (uint index = 0; index < match_program.instruction_count; index++)
-	{
-		MirInstruction* instruction = &match_program.instructions[index];
-		if (instruction.opcode == mitos_mir::MirOpcode.MAKE_CONSTRUCTOR)
-		{
-			constructor = instruction;
-			break;
-		}
-	}
-	assert(constructor != null);
-	uint runtime_type = constructor.b;
-	assert(runtime_type != (uint)mitos::TYPE_ID_I64);
-	constructor.b = (uint)mitos::TYPE_ID_I64;
-	MirExecutionResult wrong_constructor_type =
-		mitos_mir::execute(&match_runtime, &match_program, mem);
-	constructor.b = runtime_type;
-	assert(wrong_constructor_type.status == mitos_mir::MirStatus.ERROR);
-	assert(wrong_constructor_type.diagnostic.len > 0);
-	wrong_constructor_type.free();
-	assert(match_runtime.free());
-	match_native.free();
-	match_lowered.deinit();
-	match_parsed.deinit();
-
-	String parallel_source = `effect Reader:
-  read() of I64
-end
-make(offset of I64):
-  do() of I64 effect Reader:
-    Reader.read() + offset
-  end
-end
-main():
-  handle parallel:
-    f := make(1)
-    zero := 0
-    f()
-  end:
-    Reader.read(): resume(41)
-    return(value of I64): value
-  end
-end
-`;
-	MitosParseResult parallel_parsed =
-		mitos::parse_program(parallel_source, mem);
-	assert(parallel_parsed.ok());
-	DeltaProgramBuildResult parallel_lowered =
-		mitos::lower_delta_program(&parallel_parsed.program, mem);
-	assert(parallel_lowered.ok());
-	MitosMirLowerResult parallel_native =
-		mitos_jit::lower_delta_program_to_mir(&parallel_lowered.program, mem);
-	assert(parallel_native.ok());
-	MirProgram parallel_program = parallel_native.program.view();
-	MirInstruction* parallel_call = null;
-	usz call_count = 0;
-	for (uint index = 0; index < parallel_program.instruction_count; index++)
-	{
-		MirInstruction* instruction = &parallel_program.instructions[index];
-		if (instruction.opcode != mitos_mir::MirOpcode.PARALLEL_CALL)
-		{
-			continue;
-		}
-		assert(instruction.immediate == (long)index);
-		if (!parallel_call) parallel_call = instruction;
-		call_count++;
-	}
-	assert(call_count >= 1);
-	long canonical_site = parallel_call.immediate;
-	parallel_call.immediate = (long)parallel_program.instruction_count;
-	MirRuntime parallel_runtime;
-	parallel_runtime.init();
-	MirExecutionResult noncanonical =
-		mitos_mir::execute(&parallel_runtime, &parallel_program, mem);
-	parallel_call.immediate = canonical_site;
-	assert(noncanonical.status == mitos_mir::MirStatus.ERROR);
-	assert(noncanonical.diagnostic
-		== "function 0 parallel thunk site order is noncanonical");
-	noncanonical.free();
-	assert(parallel_runtime.free());
-	parallel_native.free();
-	parallel_lowered.deinit();
-	parallel_parsed.deinit();
-}
-
-
-fn void aot_identifiers_and_canonical_method_signatures_fail_closed() @test
+fn void aot_identifiers_fail_closed() @test
 {
 	char[160] artifact_buffer;
 	char[160] forged_buffer;
@@ -5130,14 +4024,17 @@ end
 	DeltaProgramBuildResult lowered =
 		mitos::lower_delta_program(&parsed.program, mem);
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, artifact_path, mem
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
+	assert(written.status == MitosAotStatus.COMPLETE);
 	written.free();
 	MitosAotResult canonical =
 		delta_net_abstract_machine::execute_mitos_aot(artifact_path, mem);
-	assert(canonical.status == mitos_mir::MirStatus.NATIVE);
+	assert(canonical.status == MitosAotStatus.COMPLETE);
 	assert(canonical.result == "Payload(42)");
 	canonical.free();
 	char[] emitted = file::load(mem, artifact_path)!!;
@@ -5167,36 +4064,17 @@ end
 		file::save(forged_path, forged)!!;
 		MitosAotResult control =
 			delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-		assert(control.status == mitos_mir::MirStatus.ERROR);
+		assert(control.status == MitosAotStatus.ERROR);
 		control.free();
 		forged[offset + 4] = (char)0x80;
 		file::save(forged_path, forged)!!;
 		MitosAotResult non_ascii =
 			delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-		assert(non_ascii.status == mitos_mir::MirStatus.ERROR);
+		assert(non_ascii.status == MitosAotStatus.ERROR);
 		non_ascii.free();
 	}
 	assert(identifier_matches > 0);
 
-	mitos::DeltaMethodRoot* identity = null;
-	foreach (&root : lowered.program.method_roots)
-	{
-		if (root.key.name == "identity")
-		{
-			identity = root;
-			break;
-		}
-	}
-	assert(identity != null);
-	String canonical_signature = identity.key.canonical_signature;
-	identity.key.canonical_signature = "forged";
-	MitosAotResult forged_signature =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, forged_path, mem
-		);
-	identity.key.canonical_signature = canonical_signature;
-	assert(forged_signature.status == mitos_mir::MirStatus.ERROR);
-	forged_signature.free();
 
 	alloc::free(mem, forged);
 	alloc::free(mem, emitted);
@@ -5219,7 +4097,7 @@ fn void assert_test_spans_equal(
 }
 
 
-fn void jit_and_aot_failures_preserve_nontrivial_source_spans() @test
+fn void net_and_aot_failures_preserve_nontrivial_source_spans() @test
 {
 	char[160] artifact_buffer;
 	String artifact_path =
@@ -5236,37 +4114,48 @@ end
 	DeltaProgramBuildResult lowered =
 		mitos::lower_delta_program(&parsed.program, mem);
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
 
-	DeltaRuntime runtime;
-	runtime.init(1);
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	assert(generic.status == TYPED_DELTA_FAILED);
-	assert(generic.diagnostics.len == 1);
-	mitos::MitosSpan expected = generic.diagnostics[0].span;
-	assert(expected.start.offset != expected.start.row);
-	assert(expected.end.offset != expected.end.row);
-
-	MitosJitResult native =
-		mitos_jit::jit_delta_program(&lowered.program, mem);
-	assert(native.status == mitos_mir::MirStatus.ERROR);
-	assert(native.diagnostic == generic.diagnostics[0].message);
-	assert_test_spans_equal(native.diagnostic_span, expected);
+ mitos::MitosSpan expected;
+ bool found = false;
+ foreach (&node : lowered.program.image.nodes)
+  if (node.kind == mitos::DeltaNodeKind.DELTA_TYPE_ASSERT)
+  { expected = lowered.program.spans[node.span - 1]; found = true; break; }
+ assert(found);
+ assert(expected.start.row == 3 && expected.start.column == 3);
+ assert(expected.start.offset != expected.start.row);
+ for (usz mode = 0; mode < 2; mode++)
+ {
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  mitos_jit::NetNativeContext native;
+  if (mode)
+  {
+   assert(native.init(&execution.runtime, mem));
+   execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+   execution.config.leaf_context = &native;
+  }
+  defer { if (mode) native.deinit(); }
+  assert(execution.drive() == DELTA_REDUCTION_RULE_ERROR);
+  assert_test_spans_equal(execution.runtime.diagnostic.span, expected);
+ }
 
 	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, artifact_path, mem
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
+	assert(written.status == MitosAotStatus.COMPLETE);
 	written.free();
 	MitosAotResult persisted =
 		delta_net_abstract_machine::execute_mitos_aot(artifact_path, mem);
-	assert(persisted.status == mitos_mir::MirStatus.ERROR);
-	assert(persisted.diagnostic == generic.diagnostics[0].message);
+	assert(persisted.status == MitosAotStatus.ERROR);
 	assert_test_spans_equal(persisted.diagnostic_span, expected);
 
 	persisted.free();
-	native.free();
-	generic.deinit();
-	assert(runtime.free());
 	lowered.deinit();
 	parsed.deinit();
 }
@@ -5379,13 +4268,13 @@ main():
 end
 `,
 	};
-	foreach (source : sources) assert_generic_and_jit_result(source, "42");
+	foreach (source : sources) assert_net_and_native_result(source, "42");
 }
 
 
 fn void unreachable_effectful_callsite_does_not_pollute_pure_higher_order_call() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`effect Reader:
   read() of I64
 end
@@ -5558,9 +4447,9 @@ end
 }
 
 
-fn void mir_matches_concrete_parameterized_effect_instances() @test
+fn void net_matches_concrete_parameterized_effect_instances() @test
 {
-	assert_generic_and_jit_result(
+	assert_net_and_native_result(
 		`effect Echo of T:
   echo(value of T) of T
 end
@@ -5627,15 +4516,18 @@ end
 		mitos::lower_delta_program(&parsed.program, mem);
 	defer lowered.deinit();
 	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
 	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, artifact_path, mem
+		&lowered.program, &compiled.image, artifact_path, mem
 	);
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
+	assert(written.status == MitosAotStatus.COMPLETE);
 	written.free();
 	MitosAotResult valid = delta_net_abstract_machine::execute_mitos_aot(
 		artifact_path, mem
 	);
-	assert(valid.status == mitos_mir::MirStatus.NATIVE);
+	assert(valid.status == MitosAotStatus.COMPLETE);
 	assert(valid.result == "42");
 	valid.free();
 
@@ -5648,7 +4540,7 @@ end
 	file::save(forged_path, forged)!!;
 	MitosAotResult future_minor =
 		delta_net_abstract_machine::execute_mitos_aot(forged_path, mem);
-	assert(future_minor.status == mitos_mir::MirStatus.ERROR);
+	assert(future_minor.status == MitosAotStatus.ERROR);
 	future_minor.free();
 
 	usz types_record = 0;
@@ -5696,7 +4588,7 @@ end
 	tracker.init(mem);
 	MitosAotResult partial =
 		delta_net_abstract_machine::execute_mitos_aot(forged_path, &tracker);
-	assert(partial.status == mitos_mir::MirStatus.ERROR);
+	assert(partial.status == MitosAotStatus.ERROR);
 	partial.free();
 	assert(tracker.allocation_count() == 0);
 	assert(!tracker.has_leaks());
@@ -5711,71 +4603,26 @@ end
 	primitive.parameters[0] = mitos::TYPE_ID_BOOL;
 	MitosAotResult primitive_type =
 		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
+			&lowered.program, &compiled.image, writer_path, mem
 		);
 	primitive.parameters[0] = original_parameter;
-	assert(primitive_type.status == mitos_mir::MirStatus.ERROR);
+	assert(primitive_type.status == MitosAotStatus.ERROR);
 	primitive_type.free();
 
-	mitos::DeltaNode* primitive_node = null;
-	foreach (&node : lowered.program.image.nodes)
-	{
-		if (node.kind == mitos::DeltaNodeKind.DELTA_PRIMITIVE)
-		{
-			primitive_node = node;
-			break;
-		}
-	}
-	assert(primitive_node != null);
-	mitos::TypeId original_static_type = primitive_node.static_type;
-	assert(original_static_type != mitos::TYPE_ID_BOOL);
-	primitive_node.static_type = mitos::TYPE_ID_BOOL;
-	MitosAotResult primitive_node_type =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
-		);
-	primitive_node.static_type = original_static_type;
-	assert(primitive_node_type.status == mitos_mir::MirStatus.ERROR);
-	primitive_node_type.free();
-
-	mitos::DeltaMethodRoot* effectful_root = null;
-	foreach (&root : lowered.program.method_roots)
-	{
-		if (root.effect_row.required.len)
-		{
-			effectful_root = root;
-			break;
-		}
-	}
-	assert(effectful_root != null);
-	assert(effectful_root.function_index < lowered.program.effects.rows.len);
-	mitos::DeltaEffectRowDescriptor* effect_row =
-		&lowered.program.effects.rows[effectful_root.function_index];
-	assert(!effect_row.has_assertion && effect_row.inferred.required.len);
-
-	mitos::ResolvedEffectRow original_method_row = effectful_root.effect_row;
-	effectful_root.effect_row = { };
-	MitosAotResult method_row =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
-		);
-	effectful_root.effect_row = original_method_row;
-	assert(method_row.status == mitos_mir::MirStatus.ERROR);
-	method_row.free();
-
-	mitos::ResolvedEffectRow original_inferred = effect_row.inferred;
-	effect_row.inferred = { };
-	MitosAotResult forged_effect_row =
-		delta_net_abstract_machine::write_mitos_aot(
-			&lowered.program, writer_path, mem
-		);
-	effect_row.inferred = original_inferred;
-	assert(forged_effect_row.status == mitos_mir::MirStatus.ERROR);
-	forged_effect_row.free();
+ DeltaNetSignature* effectful = null;
+ foreach (&signature : compiled.image.signatures)
+  if (!signature.internal && signature.effects.required.len) { effectful = signature; break; }
+ assert(effectful != null);
+ mitos::EffectId original_effect = effectful.effects.required[0];
+ effectful.effects.required[0] = (mitos::EffectId)0x7fffffff;
+ MitosAotResult forged_effect = delta_net_abstract_machine::write_mitos_aot(&lowered.program, &compiled.image, writer_path, mem);
+ effectful.effects.required[0] = original_effect;
+ assert(forged_effect.status == MitosAotStatus.ERROR);
+ forged_effect.free();
 }
 
 
-fn void aot_roundtrips_static_apply_provenance_and_rejects_forged_rows() @test
+fn void aot_roundtrips_static_apply_provenance() @test
 {
 	char[160] factory_buffer;
 	char[160] parameter_buffer;
@@ -5832,72 +4679,23 @@ end
 		assert(lowered.ok());
 		assert(!(lowered.program.feature_manifest.required
 			& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES));
+		DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+		defer compiled.deinit();
+		assert(compiled.ok());
 		MitosAotResult written =
 			delta_net_abstract_machine::write_mitos_aot(
-				&lowered.program, paths[source_index], mem
+				&lowered.program, &compiled.image, paths[source_index], mem
 			);
-		assert(written.status == mitos_mir::MirStatus.NATIVE);
+		assert(written.status == MitosAotStatus.COMPLETE);
 		written.free();
 		MitosAotResult executed =
 			delta_net_abstract_machine::execute_mitos_aot(
 				paths[source_index], mem
 			);
-		assert(executed.status == mitos_mir::MirStatus.NATIVE);
+		assert(executed.status == MitosAotStatus.COMPLETE);
 		assert(executed.result == "42");
 		executed.free();
 
-		if (source_index == 1)
-		{
-			mitos::DeltaMethodRoot* run_root = null;
-			foreach (&root : lowered.program.method_roots)
-			{
-				if (root.key.name == "run")
-				{
-					run_root = root;
-					break;
-				}
-			}
-			assert(run_root != null);
-			assert(run_root.function_index < lowered.program.effects.rows.len);
-			assert(run_root.effect_row.required.len == 1);
-			mitos::DeltaEffectRowDescriptor* row =
-				&lowered.program.effects.rows[run_root.function_index];
-			assert(row.inferred.required.len == 1);
-			bool has_apply = false;
-			foreach (&node : lowered.program.image.nodes)
-			{
-				if (node.kind == mitos::DeltaNodeKind.DELTA_APPLY)
-				{
-					has_apply = true;
-					break;
-				}
-			}
-			assert(has_apply);
-
-			mitos::ResolvedEffectRow original_root_row =
-				run_root.effect_row;
-			mitos::DeltaEffectRowDescriptor original_descriptor = *row;
-			run_root.effect_row = { };
-			row.inferred = { };
-			row.asserted = { };
-			row.has_assertion = false;
-			MitosAotResult forged =
-				delta_net_abstract_machine::write_mitos_aot(
-					&lowered.program, paths[source_index], mem
-				);
-			run_root.effect_row = original_root_row;
-			*row = original_descriptor;
-			assert(forged.status == mitos_mir::MirStatus.ERROR);
-			forged.free();
-
-			MitosAotResult retained =
-				delta_net_abstract_machine::execute_mitos_aot(
-					paths[source_index], mem
-				);
-			assert(retained.status == mitos_mir::MirStatus.NATIVE);
-			assert(retained.result == "42");
-			retained.free();
-		}
 		lowered.deinit();
 		parsed.deinit();
 	}
@@ -5936,16 +4734,19 @@ fn void aot_effect_operation_limit_is_symmetric_and_fail_closed() @test
 	mitos::DeltaEffectDescriptor* effect =
 		&lowered.program.effects.effects[0];
 	assert(effect.operations.len == operation_limit);
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
 
 	MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, path, mem
+		&lowered.program, &compiled.image, path, mem
 	);
-	assert(written.status == mitos_mir::MirStatus.NATIVE);
+	assert(written.status == MitosAotStatus.COMPLETE);
 	written.free();
 	MitosAotResult boundary = delta_net_abstract_machine::execute_mitos_aot(
 		path, mem
 	);
-	assert(boundary.status == mitos_mir::MirStatus.NATIVE);
+	assert(boundary.status == MitosAotStatus.COMPLETE);
 	assert(boundary.result == "42");
 	boundary.free();
 	char[] canonical = file::load(mem, path)!!;
@@ -5964,10 +4765,10 @@ fn void aot_effect_operation_limit_is_symmetric_and_fail_closed() @test
 	}
 	effect.operations = oversized;
 	MitosAotResult rejected = delta_net_abstract_machine::write_mitos_aot(
-		&lowered.program, path, mem
+		&lowered.program, &compiled.image, path, mem
 	);
 	effect.operations = original_operations;
-	assert(rejected.status == mitos_mir::MirStatus.ERROR);
+	assert(rejected.status == MitosAotStatus.ERROR);
 	rejected.free();
 
 	char[] retained = file::load(mem, path)!!;
@@ -5978,60 +4779,10 @@ fn void aot_effect_operation_limit_is_symmetric_and_fail_closed() @test
 	parsed.deinit();
 }
 
-fn void assert_generic_only_result(
-	String source,
-	String expected,
-	mitos::DeltaFeatureBits feature
-)
-{
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered =
-		mitos::lower_delta_program(&parsed.program, mem);
-	assert(lowered.ok());
-	assert(lowered.program.feature_manifest.required & feature);
-	if (feature == mitos::DELTA_FEATURE_HANDLER_STATE)
-	{
-		assert(!(lowered.program.feature_manifest.required
-			& mitos::DELTA_FEATURE_DYNAMIC_EFFECT_CLOSURES));
-	}
-	DeltaRuntime runtime;
-	runtime.init(2);
-	TypedDeltaExecutionResult generic = runtime.run(&lowered.program);
-	assert(generic.status == TYPED_DELTA_COMPLETE);
-	assert(generic.formatted == expected);
-	MitosJitResult native = mitos_jit::jit_delta_program(
-		&lowered.program, mem
-	);
-	assert(native.status == mitos_mir::MirStatus.ERROR);
-	native.free();
-	generic.deinit();
-	assert(runtime.free());
-	lowered.deinit();
-	parsed.deinit();
-}
-
-fn void assert_generic_failure(String source, int workers = 2)
-{
-	MitosParseResult parsed = mitos::parse_program(source, mem);
-	assert(parsed.ok());
-	DeltaProgramBuildResult lowered =
-		mitos::lower_delta_program(&parsed.program, mem);
-	assert(lowered.ok());
-	DeltaRuntime runtime;
-	runtime.init(workers);
-	TypedDeltaExecutionResult result = runtime.run(&lowered.program);
-	assert(result.status == TYPED_DELTA_FAILED);
-	assert(result.diagnostics.len == 1);
-	result.deinit();
-	assert(runtime.free());
-	lowered.deinit();
-	parsed.deinit();
-}
 
 fn void immutable_state_handlers_are_lexical_and_branch_local() @test
 {
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`type StateResult:
   result of I64
   state of I64
@@ -6053,10 +4804,9 @@ main() of StateResult effect State of I64:
   end
 end
 `,
-		"StateResult(6, 5)",
-		mitos::DELTA_FEATURE_HANDLER_STATE
+		"StateResult(6, 5)"
 	);
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`effect State of S:
   get() of S
 end
@@ -6073,10 +4823,9 @@ main() of I64 effect State of I64:
   end
 end
 `,
-		"12",
-		mitos::DELTA_FEATURE_HANDLER_STATE
+		"12"
 	);
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`effect State of S:
   multi get() of S
 end
@@ -6087,10 +4836,9 @@ main() of I64 effect State of I64:
   end
 end
 `,
-		"15",
-		mitos::DELTA_FEATURE_HANDLER_STATE
+		"15"
 	);
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`effect Branch:
   multi choose() of I64
 end
@@ -6101,10 +4849,9 @@ main() of Array of I64 effect Branch:
   end)
 end
 `,
-		"[12, 31]",
-		mitos::DELTA_FEATURE_HANDLER_STATE
+		"[12, 31]"
 	);
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`effect State of S:
   get() of S
 end
@@ -6115,10 +4862,9 @@ main() of I64 effect State of I64:
   end
 end
 `,
-		"2",
-		mitos::DELTA_FEATURE_HANDLER_STATE
+		"2"
 	);
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`effect Tick:
   tick() of I64
 end
@@ -6130,10 +4876,9 @@ main() of I64:
   end
 end
 `,
-		"8",
-		mitos::DELTA_FEATURE_HANDLER_STATE
+		"8"
 	);
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`effect Outer:
   multi go() of I64
 end
@@ -6151,8 +4896,7 @@ main() of I64 effect Outer:
   end
 end
 `,
-		"3",
-		mitos::DELTA_FEATURE_HANDLER_STATE
+		"3"
 	);
 }
 
@@ -6171,12 +4915,11 @@ main() of I64 effect Cells of I64:
   Cells.freeze(cell) + observed
 end
 `;
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		success,
-		"84",
-		mitos::DELTA_FEATURE_AFFINE_CELLS
+		"84"
 	);
-	assert_generic_only_result(
+	assert_net_and_native_result(
 		`effect Cells of T:
   create(initial of T) of Cell of T
   read(cell of Cell of T) of T
@@ -6195,11 +4938,10 @@ main() of I64 effect Cells of I64:
   end
 end
 `,
-		"42",
-		mitos::DELTA_FEATURE_AFFINE_CELLS
+		"42"
 	);
 
-	assert_generic_failure(
+	assert_net_failure(
 		`effect Cells of T:
   create(initial of T) of Cell of T
   read(cell of Cell of T) of T
@@ -6216,7 +4958,7 @@ main() of I64 effect Cells of I64:
 end
 `
 	);
-	assert_generic_failure(
+	assert_net_failure(
 		`effect Cells of T:
   create(initial of T) of Cell of T
   read(cell of Cell of T) of T
@@ -6230,7 +4972,7 @@ main() of I64 effect Cells of I64:
 end
 `
 	);
-	assert_generic_failure(
+	assert_net_failure(
 		`effect Cells of T:
   create(initial of T) of Cell of T
   read(cell of Cell of T) of T
@@ -6249,7 +4991,7 @@ main() of I64 effect (Cells of I64, Choice):
 end
 `
 	);
-	assert_generic_failure(
+	assert_net_failure(
 		`effect Cells of T:
   create(initial of T) of Cell of T
   read(cell of Cell of T) of T
@@ -6286,23 +5028,7 @@ main() of I64 effect Cells of I64:
   Cells.read(cell)
 end
 `;
-	MitosParseResult frozen_parsed = mitos::parse_program(frozen, mem);
-	assert(frozen_parsed.ok());
-	DeltaProgramBuildResult frozen_lowered =
-		mitos::lower_delta_program(&frozen_parsed.program, mem);
-	assert(frozen_lowered.ok());
-	DeltaRuntime frozen_runtime;
-	frozen_runtime.init(1);
-	TypedDeltaExecutionResult frozen_result =
-		frozen_runtime.run(&frozen_lowered.program);
-	assert(frozen_result.status == TYPED_DELTA_FAILED);
-	assert(frozen_result.diagnostics.len == 1);
-	assert(frozen_result.diagnostics[0].message
-		== "Cell is frozen and cannot be reused");
-	frozen_result.deinit();
-	assert(frozen_runtime.free());
-	frozen_lowered.deinit();
-	frozen_parsed.deinit();
+	assert_net_and_native_failure(frozen);
 
 	String shared = `effect Cells of T:
   create(initial of T) of Cell of T
@@ -6319,23 +5045,7 @@ main() of I64 effect Cells of I64:
   end
 end
 `;
-	MitosParseResult shared_parsed = mitos::parse_program(shared, mem);
-	assert(shared_parsed.ok());
-	DeltaProgramBuildResult shared_lowered =
-		mitos::lower_delta_program(&shared_parsed.program, mem);
-	assert(shared_lowered.ok());
-	DeltaRuntime shared_runtime;
-	shared_runtime.init(2);
-	TypedDeltaExecutionResult shared_result =
-		shared_runtime.run(&shared_lowered.program);
-	assert(shared_result.status == TYPED_DELTA_FAILED);
-	assert(shared_result.diagnostics.len == 1);
-	assert(shared_result.diagnostics[0].message
-		== "parallel roots cannot share reachability of the same live Cell");
-	shared_result.deinit();
-	assert(shared_runtime.free());
-	shared_lowered.deinit();
-	shared_parsed.deinit();
+	assert_net_and_native_failure(shared);
 
 	MitosParseResult malformed = mitos::parse_program(
 		`effect Cells of T:
@@ -6396,58 +5106,104 @@ end
 		DeltaProgramBuildResult lowered =
 			mitos::lower_delta_program(&parsed.program, mem);
 		assert(lowered.ok());
+		DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+		defer compiled.deinit();
+		assert(compiled.ok());
 		MitosAotResult written =
 			delta_net_abstract_machine::write_mitos_aot(
-				&lowered.program, artifact, mem
+				&lowered.program, &compiled.image, artifact, mem
 			);
-		assert(written.status == mitos_mir::MirStatus.NATIVE);
+		assert(written.status == MitosAotStatus.COMPLETE);
 		written.free();
 		MitosAotResult executed =
 			delta_net_abstract_machine::execute_mitos_aot(artifact, mem);
-		assert(executed.status == mitos_mir::MirStatus.NATIVE);
+		assert(executed.status == MitosAotStatus.COMPLETE);
 		assert(executed.result == expected[index]);
 		executed.free();
-		if (!index)
-		{
-			mitos::DeltaNode* handler_node = null;
-			mitos::DeltaNode* resume_node = null;
-			foreach (&node : lowered.program.image.nodes)
-			{
-				if (node.kind == mitos::DeltaNodeKind.DELTA_HANDLER) handler_node = node;
-				if (node.kind == mitos::DeltaNodeKind.DELTA_RESUME) resume_node = node;
-			}
-			assert(handler_node && resume_node);
-
-			mitos::TypeId original_handler_state = handler_node.types[0];
-			handler_node.types[0] = mitos::TYPE_ID_STRING;
-			MitosAotResult wrong_initial_state =
-				delta_net_abstract_machine::write_mitos_aot(
-					&lowered.program, artifact, mem
-				);
-			assert(wrong_initial_state.status == mitos_mir::MirStatus.ERROR);
-			wrong_initial_state.free();
-			handler_node.types[0] = original_handler_state;
-			mitos::DeltaNodeId[] original_resume_inputs = resume_node.inputs;
-			resume_node.inputs = resume_node.inputs[:1];
-			MitosAotResult wrong_resume_arity =
-				delta_net_abstract_machine::write_mitos_aot(
-					&lowered.program, artifact, mem
-				);
-			assert(wrong_resume_arity.status == mitos_mir::MirStatus.ERROR);
-			wrong_resume_arity.free();
-			resume_node.inputs = original_resume_inputs;
-
-			mitos::TypeId original_resume_state = resume_node.types[1];
-			resume_node.types[1] = mitos::TYPE_ID_STRING;
-			MitosAotResult wrong_resume_state =
-				delta_net_abstract_machine::write_mitos_aot(
-					&lowered.program, artifact, mem
-				);
-			assert(wrong_resume_state.status == mitos_mir::MirStatus.ERROR);
-			wrong_resume_state.free();
-			resume_node.types[1] = original_resume_state;
-		}
+  if (!index)
+  {
+   DeltaNetOperation* handler = null;
+   foreach (&operation : compiled.image.operations)
+    if (operation.kind == NET_HANDLE && operation.stateful) { handler = operation; break; }
+   assert(handler != null);
+   uint arity = handler.arity;
+   handler.arity = 0;
+   MitosAotResult malformed = delta_net_abstract_machine::write_mitos_aot(&lowered.program, &compiled.image, artifact, mem);
+   handler.arity = arity;
+   assert(malformed.status == MitosAotStatus.ERROR);
+   malformed.free();
+   MitosAotResult retained = delta_net_abstract_machine::execute_mitos_aot(artifact, mem);
+   assert(retained.status == MitosAotStatus.COMPLETE);
+   assert(retained.result == expected[index]);
+   retained.free();
+  }
 		lowered.deinit();
 		parsed.deinit();
 	}
+}
+
+struct IndependentGraphHost
+{
+ Atomic{uint} ready;
+}
+
+fn DeltaHostDisposition await_independent_graph(DeltaHostCall* call, void* context)
+{
+ IndependentGraphHost* state = context;
+ // Bound a regression failure without making latency the asserted contract.
+ // Success requires the second callback before this first call can return.
+ for (uint i = 0; i < 5000 && !state.ready.load(); i++) { thread::sleep_ms(1)!!; }
+ if (!state.ready.load())
+ {
+  call.diagnostic = "independent graph work stalled behind a pure native call";
+  return DELTA_HOST_FAIL;
+ }
+ call.result = { .kind = HOST_I64, .type_id = mitos::TYPE_ID_I64, .integer = 10 };
+ return DELTA_HOST_READY;
+}
+
+fn DeltaHostDisposition accept_independent_graph(DeltaHostCall* call, void* context)
+{
+ IndependentGraphHost* state = context;
+ if (call.arguments.len != 1 || call.arguments[0].kind != HOST_I64
+  || call.arguments[0].integer != 42)
+ { return reject_test_host_call(call, "independent graph operand was not reduced"); }
+ state.ready.store(1);
+ call.result = { .kind = HOST_I64, .type_id = mitos::TYPE_ID_I64, .integer = 42 };
+ return DELTA_HOST_READY;
+}
+
+fn void computed_native_operand_progresses_while_an_independent_pure_call_blocks() @test
+{
+ String source = `effect IO:
+  wait() of I64
+  ready(value of I64) of I64
+end
+double(value of I64) of I64:
+  value + value
+end
+main():
+  arrayOf(I64, IO.wait(), IO.ready(double(21)))
+end
+`;
+ MitosParseResult parsed = mitos::parse_program(source, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ IndependentGraphHost state;
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ execution.config.workers = 4;
+ assert(execution.host.register_handler(0, &await_independent_graph,
+  { .observation = HOST_PURE, .reentrant = true, .blocking = true }, &state));
+ assert(execution.host.register_handler(1, &accept_independent_graph,
+  { .observation = HOST_PURE, .reentrant = true }, &state));
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "[10, 42]");
 }

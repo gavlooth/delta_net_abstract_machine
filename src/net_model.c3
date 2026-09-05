@@ -51,102 +51,36 @@ enum PortType : uint
  AUXILIARY
 }
 
-enum EffectContinuationState : char
-{
- CONTINUATION_CAPTURED,
- CONTINUATION_RESUMED,
- CONTINUATION_ERASED,
- CONTINUATION_REPLICATED,
-}
 
-enum HostEffectKind : char
+constdef AgentType : uint
 {
- HOST_EFFECT_PURE,
- HOST_EFFECT_ORDERED,
- HOST_EFFECT_EXTERNAL,
-}
-
-enum AgentType : uint
-{
- REPLICATOR,
- FAN,
- ERASER,
- LOCAL_AGENT,
- LAMBDA_AGENT,
- APPLY_AGENT,
- LET_AGENT,
- I64_AGENT,
- CONSTRUCTOR_AGENT,
- GENERIC_DISPATCH_AGENT,
- GENERIC_CALL_AGENT,
- TYPE_VALUE_AGENT,
- TYPE_ASSERTION_AGENT,
- PRIMITIVE_OP_AGENT,
- MATCH_AGENT,
- PARALLEL_ROOT_AGENT,
- PARALLEL_JOIN_AGENT,
- STRING_AGENT,
- GATHER_AGENT,
- ARRAY_AGENT,
- RESERVED_AGENT_20,
- RESERVED_AGENT_21,
- RESERVED_AGENT_22,
- RESERVED_AGENT_23,
- RESERVED_AGENT_24,
- RESERVED_AGENT_25,
- RESERVED_AGENT_26,
- RESERVED_AGENT_27,
- RESERVED_AGENT_28,
- RESERVED_AGENT_29,
- RESERVED_AGENT_30,
- RESERVED_AGENT_31,
- EFFECT_AGENT,
- HANDLER_AGENT,
- RESUME_AGENT,
- ABORT_AGENT,
- ARRAY_OF_AGENT,
- ARRAY_LENGTH_AGENT,
- ARRAY_AT_AGENT,
- FOR_EACH_AGENT,
- NET_OPERATION_AGENT,
- NET_DEMAND_AGENT,
- NET_FUNCTION_AGENT,
- NET_HANDLER_SCOPE_AGENT,
- NET_RESUMPTION_AGENT,
- NET_BRANCH_AGENT,
- NET_CELL_AGENT,
- NET_ITERATION_CURSOR_AGENT,
+ REPLICATOR = 0,
+ FAN = 1,
+ ERASER = 2,
+ I64_AGENT = 7,
+ CONSTRUCTOR_AGENT = 8,
+ TYPE_VALUE_AGENT = 11,
+ STRING_AGENT = 17,
+ ARRAY_AGENT = 19,
+ NET_OPERATION_AGENT = 40,
+ NET_DEMAND_AGENT = 41,
+ NET_FUNCTION_AGENT = 42,
+ NET_HANDLER_SCOPE_AGENT = 43,
+ NET_RESUMPTION_AGENT = 44,
+ NET_BRANCH_AGENT = 45,
+ NET_CELL_AGENT = 46,
+ NET_ITERATION_CURSOR_AGENT = 47,
 }
 
 fn bool is_practical_agent_type(AgentType type)
 {
  switch (type)
  {
-  case LOCAL_AGENT:
-  case LAMBDA_AGENT:
-  case APPLY_AGENT:
-  case LET_AGENT:
   case I64_AGENT:
   case CONSTRUCTOR_AGENT:
-  case GENERIC_DISPATCH_AGENT:
-  case GENERIC_CALL_AGENT:
   case TYPE_VALUE_AGENT:
-  case TYPE_ASSERTION_AGENT:
-  case PRIMITIVE_OP_AGENT:
-  case MATCH_AGENT:
-  case PARALLEL_ROOT_AGENT:
-  case PARALLEL_JOIN_AGENT:
   case STRING_AGENT:
-  case GATHER_AGENT:
   case ARRAY_AGENT:
-  case ARRAY_OF_AGENT:
-  case ARRAY_LENGTH_AGENT:
-  case ARRAY_AT_AGENT:
-  case FOR_EACH_AGENT:
-  case EFFECT_AGENT:
-  case HANDLER_AGENT:
-  case RESUME_AGENT:
-  case ABORT_AGENT:
   case NET_OPERATION_AGENT:
   case NET_DEMAND_AGENT:
   case NET_FUNCTION_AGENT:
@@ -234,9 +168,8 @@ struct Replicator
  ulong origin;
 }
 
-// Practical agents are typed Delta runtime records. `semantic_id` identifies
-// the immutable DeltaProgram node which owns names, signatures, and spans;
-// stable-slot ports and this copied payload are the complete runtime form.
+// Practical agents carry graph-owned values and operation metadata. semantic_id
+// is the source span identity; it never points to an expression evaluator.
 struct PracticalAgent
 {
  NetRef principal;
@@ -253,82 +186,9 @@ struct PracticalAgent
  usz occurrence_order;
  usz descriptor;
  usz source_order;
- NetRef continuation;
- uint handler_id;
- uint effect_id;
- uint operation_id;
  ulong effect_epoch;
- usz resume_count;
- EffectContinuationState resume_state;
- HostEffectKind host_effect;
- bool ordered_effect;
 }
 
-struct EffectContinuation
-{
- NetRef root;
- NetRef hole;
- NetRef handler;
- NetRef eraser;
- NetRef first_replicator;
- NetRef second_replicator;
- uint handler_id;
- uint effect_id;
- uint operation_id;
- ulong effect_epoch;
- usz resume_count;
- usz resumes_used;
- usz source_order;
- usz occurrence_order;
- EffectContinuationState state;
- HostEffectKind host_effect;
- bool multi;
- bool ordered;
-}
-
-struct OrderedEffectCommit
-{
- NetRef continuation;
- usz source_root_order;
- usz operation_order;
- bool committed;
-}
-
-// Each net owns its lazily-built continuation adjacency and effect lookup.
-// The captured allocator keeps teardown independent of the ambient allocator.
-struct PracticalContinuationLink @private
-{
- NetRef continuation;
- SlotId next;
-}
-
-struct PracticalContinuationIndex @private
-{
- Allocator allocator;
- ulong shape_version;
- SlotId continuation_next_id;
- usz continuation_live_count;
- SlotId[] node_heads;
- SlotId[] node_tails;
- PracticalContinuationLink[] links;
- usz links_used;
- NetRef[] effect_buckets;
- usz ordered_commit_tombstones;
- bool built;
-}
-
-struct EffectNetMetadata
-{
- StableSlotArena{EffectContinuation} continuations;
- OrderedEffectCommit[] commits;
- usz committed;
- // Physical allocation count may exceed commits.len after in-place compaction.
- usz commit_allocation_count;
- ulong program_epoch;
- ulong execution_epoch;
- ulong continuation_shape_version;
- PracticalContinuationIndex continuation_index;
-}
 union Agent
 {
  Fan fan;
@@ -344,15 +204,25 @@ struct Node
  usz accounted_payload_bytes;
 }
 
+// Borrowed reducer scratch. One dense entry per node slot bounds stale work
+// even when a slot is retired and reused repeatedly before the next drain.
+struct DeltaEraserWork
+{
+ NetRef[] references;
+ usz[] positions;
+ usz used;
+ bool rebuild;
+}
+
 struct Net
 {
  StableSlotArena{Port} ports;
  StableSlotArena{Wire} wires;
  StableSlotArena{Node} nodes;
  StableSlotArena{InterfacePort} interfaces;
- EffectNetMetadata effects;
  // Heap payloads embedded in live nodes; arena pages are accounted separately.
  usz node_payload_bytes;
  bool node_payload_bytes_accounted;
+ DeltaEraserWork* eraser_work;
  mitos_storage::StorageRuntime storage;
 }

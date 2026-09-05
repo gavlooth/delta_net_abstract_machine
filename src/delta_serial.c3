@@ -63,6 +63,9 @@ struct DeltaReductionConfig
  usz max_metadata_bytes;
  bool normalize_lambda;
  DeltaLeafRewrite leaf;
+ // Explicit capability for integrated rules whose local rewrites preserve all
+ // graph invariants. Replacing leaf revokes it without changing this field.
+ DeltaLeafRewrite trusted_leaf;
  void* leaf_context;
  DeltaLeafPreparation prepare_leaf;
  uint workers;
@@ -123,8 +126,10 @@ struct DeltaSerialVisit @private
 struct DeltaSerialWalk @private
 {
  DeltaSerialVisit[] pending;
- char[] ports_seen;
- char[] nodes_seen;
+ uint[] ports_seen;
+ uint[] nodes_seen;
+ DeltaEraserWork erasers;
+ uint epoch;
  usz used;
  usz bytes;
  bool cycle;
@@ -136,6 +141,8 @@ fn void DeltaSerialWalk.free(&self)
  alloc::free(self.allocator, self.pending);
  alloc::free(self.allocator, self.ports_seen);
  alloc::free(self.allocator, self.nodes_seen);
+ alloc::free(self.allocator, self.erasers.references);
+ alloc::free(self.allocator, self.erasers.positions);
  *self = {};
 }
 
@@ -218,35 +225,141 @@ fn bool delta_serial_reserve(Net* net, DeltaReductionConfig* config,
  return true;
 }
 
+fn bool delta_serial_trusted(DeltaReductionConfig* config) @private
+{
+ return config.trusted_leaf && config.trusted_leaf == config.leaf;
+}
+
+fn void delta_serial_coordinator_begin(Net* net) @private
+{
+ net.nodes.begin_coordinator();
+ net.ports.begin_coordinator();
+ net.wires.begin_coordinator();
+ net.interfaces.begin_coordinator();
+}
+
+fn void delta_serial_coordinator_end(Net* net) @private
+{
+ net.interfaces.end_coordinator();
+ net.wires.end_coordinator();
+ net.ports.end_coordinator();
+ net.nodes.end_coordinator();
+}
+
+// Epoch marks discard the previous rooted traversal in O(1), including marks
+// for retired/reused slot IDs. No cursor survives a rewrite.
+fn void DeltaSerialWalk.reset(&self)
+{
+ self.used = 0;
+ self.cycle = false;
+ if (self.epoch >= uint::max - 2)
+ {
+  foreach (&seen : self.ports_seen) *seen = 0;
+  foreach (&seen : self.nodes_seen) *seen = 0;
+  self.epoch = 0;
+ }
+ self.epoch += 2;
+}
+
+fn bool delta_serial_walk_bytes(usz ports, usz nodes, bool erasers, usz* bytes) @private
+{
+ usz component;
+ return replicator_footprint_multiply(ports,
+   2 * (usz)DeltaSerialVisit::size + (usz)uint::size, bytes)
+  && replicator_footprint_multiply(nodes, (usz)uint::size
+   + (erasers ? (usz)NetRef::size + (usz)usz::size : 0), &component)
+  && replicator_footprint_add(*bytes, component, bytes)
+  && replicator_footprint_add(*bytes, 512, bytes)
+  && ports <= (usz)sz::max / 2 && *bytes <= (usz)sz::max;
+}
+
 fn bool delta_serial_walk_init(Net* net, DeltaSerialWalk* walk,
  DeltaReductionConfig* config, DeltaReductionResult* result) @private
 {
- usz port_count = (usz)net.ports.next_id;
- usz node_count = (usz)net.nodes.next_id;
- usz stack_bytes;
- usz bytes;
- usz stack_count;
- usz validation_bytes;
+ usz ports;
+ usz nodes = (usz)net.nodes.next_id;
+ bool erasers = !config.normalize_lambda && config.leaf;
  if (net.ports.next_id > (SlotId)sz::max || net.nodes.next_id > (SlotId)sz::max
-  || !replicator_footprint_add(port_count, 1, &port_count)
-  || !replicator_footprint_multiply(port_count, 2, &stack_count)
-  || !replicator_footprint_multiply(stack_count, (usz)DeltaSerialVisit::size, &stack_bytes)
-  || !replicator_footprint_add(stack_bytes, port_count, &bytes)
-  || !replicator_footprint_add(bytes, node_count, &bytes)
-  || !replicator_footprint_multiply(net.nodes.live_count,
-   2 * (usz)ObservableOriginArity::size, &validation_bytes)
-  || !replicator_footprint_add(validation_bytes, port_count, &validation_bytes)
-  || !replicator_footprint_add(validation_bytes,
-   (usz)net.effects.continuations.next_id, &validation_bytes)
-  || !replicator_footprint_add(bytes, validation_bytes, &bytes)
-  || !replicator_footprint_add(bytes, 512, &bytes)
-  || bytes > (usz)sz::max)
+  || !replicator_footprint_add((usz)net.ports.next_id, 1, &ports))
  {
   delta_serial_error(result, DELTA_REDUCTION_METADATA_LIMIT, "Delta traversal metadata exceeds addressable memory");
   return false;
  }
- // Owner-lease IDs need not be dense in this graph. Account the validator's
- // direct-index owner table before allowing it to allocate that table.
+ if (ports <= (usz)walk.ports_seen.len && nodes <= (usz)walk.nodes_seen.len)
+ {
+  walk.reset();
+  return true;
+ }
+ usz port_capacity = ports;
+ usz node_capacity = nodes;
+ if ((usz)walk.ports_seen.len <= (usz)sz::max / 2
+  && port_capacity < (usz)walk.ports_seen.len * 2)
+ { port_capacity = (usz)walk.ports_seen.len * 2; }
+ if ((usz)walk.nodes_seen.len <= (usz)sz::max / 2
+  && node_capacity < (usz)walk.nodes_seen.len * 2)
+ { node_capacity = (usz)walk.nodes_seen.len * 2; }
+ usz bytes;
+ usz owned;
+ usz peak;
+ // Spare traversal capacity is optional. Retry the exact requirement before
+ // reporting a limit, so geometric growth never manufactures exhaustion.
+ if (!delta_serial_walk_bytes(port_capacity, node_capacity, erasers, &bytes)
+  || !replicator_net_owned_bytes(net, &owned)
+  || !replicator_footprint_add(owned, bytes, &peak)
+  || peak > config.max_metadata_bytes)
+ {
+  port_capacity = ports;
+  node_capacity = nodes;
+  if (!delta_serial_walk_bytes(ports, nodes, erasers, &bytes))
+  {
+   delta_serial_error(result, DELTA_REDUCTION_METADATA_LIMIT, "Delta traversal metadata exceeds addressable memory");
+   return false;
+  }
+ }
+ if (!delta_serial_reserve(net, config, result, bytes, 0, 0, 0, 0, false)) return false;
+ // No traversal is live here. Release old allocations before acquiring their
+ // replacements: the charged scratch is the actual peak, not two copies.
+ if (walk.allocator) walk.free();
+ *walk = { .allocator = result.allocator, .bytes = bytes };
+ DeltaSerialVisit[]? pending_visits = alloc::new_array_try(result.allocator, DeltaSerialVisit, (sz)(port_capacity * 2));
+ if (catch pending_visits) { return false; }
+ walk.pending = pending_visits;
+ uint[]? pending_ports_seen = alloc::new_array_try(result.allocator, uint, (sz)port_capacity);
+ if (catch pending_ports_seen) { return false; }
+ walk.ports_seen = pending_ports_seen;
+ uint[]? pending_nodes_seen = alloc::new_array_try(result.allocator, uint, (sz)node_capacity);
+ if (catch pending_nodes_seen) { return false; }
+ walk.nodes_seen = pending_nodes_seen;
+ if (erasers)
+ {
+  NetRef[]? pending_erasers = alloc::new_array_try(result.allocator, NetRef, (sz)node_capacity);
+  if (catch pending_erasers) return false;
+  walk.erasers.references = pending_erasers;
+  usz[]? pending_positions = alloc::new_array_try(result.allocator, usz, (sz)node_capacity);
+  if (catch pending_positions) return false;
+  walk.erasers.positions = pending_positions;
+  walk.erasers.rebuild = true;
+ }
+ foreach (&seen : walk.ports_seen) *seen = 0;
+ foreach (&seen : walk.nodes_seen) *seen = 0;
+ walk.reset();
+ return true;
+}
+
+// Full validation remains mandatory on entry, publication, and every raw
+// callback traversal. Its sparse owner table is charged only when it is used.
+fn bool delta_serial_checkpoint(Net* net, NetRef root_interface,
+ DeltaReductionConfig* config, DeltaReductionResult* result, usz scratch) @private
+{
+ usz bytes;
+ if (!replicator_footprint_multiply(net.nodes.live_count,
+   2 * (usz)ObservableOriginArity::size, &bytes)
+  || !replicator_footprint_add(bytes, (usz)net.ports.next_id, &bytes)
+  || !replicator_footprint_add(bytes, scratch, &bytes))
+ {
+  delta_serial_error(result, DELTA_REDUCTION_METADATA_LIMIT, "Delta traversal metadata exceeds addressable memory");
+  return false;
+ }
  usz owner_slots = 0;
  for (SlotId id = 0; id < net.nodes.next_id; id++)
  {
@@ -269,23 +382,19 @@ fn bool delta_serial_walk_init(Net* net, DeltaSerialWalk* walk,
   return false;
  }
  if (!delta_serial_reserve(net, config, result, bytes, 0, 0, 0, 0, false)) return false;
- *walk = { .allocator = result.allocator, .bytes = bytes };
- DeltaSerialVisit[]? pending_visits = alloc::new_array_try(result.allocator, DeltaSerialVisit, (sz)stack_count);
- if (catch pending_visits) { return false; }
- walk.pending = pending_visits;
- char[]? pending_ports_seen = alloc::new_array_try(result.allocator, char, (sz)port_count);
- if (catch pending_ports_seen) { return false; }
- walk.ports_seen = pending_ports_seen;
- char[]? pending_nodes_seen = alloc::new_array_try(result.allocator, char, (sz)node_count);
- if (catch pending_nodes_seen) { return false; }
- walk.nodes_seen = pending_nodes_seen;
+ if (!net.interfaces.contains_ref(root_interface)
+  || net.interfaces.get_ref(root_interface).type != ROOT || !validate_net(net))
+ {
+  delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "Malformed Delta graph: ownership, polarity, generations, wires, or payload invariants failed");
+  return false;
+ }
  return true;
 }
 
 fn void delta_serial_push(Net* net, DeltaSerialWalk* walk, NetRef outgoing) @private
 {
  NetRef target = delta_serial_peer(net, outgoing);
- if (walk.ports_seen[(usz)target.id] == 2) return;
+ if (walk.ports_seen[(usz)target.id] == walk.epoch + 1) return;
  walk.pending[walk.used++] = { .port = target };
 }
 
@@ -422,6 +531,7 @@ fn int delta_serial_decay(Net* net, NetRef reference,
   mem::free(rep.auxiliaries);
   node.type = ERASER;
   node.agent = { .eraser = { .principal = principal } };
+  net_publish_eraser(net, reference);
  }
  else if (kept == 1
   && net.ports.get_ref(rep.auxiliaries[0]).slot.properties.value.delta_level == 0)
@@ -452,17 +562,6 @@ fn int delta_serial_pair(Net* net, NetRef reference,
  Node* other = net.nodes.get_ref(other_ref);
  if ((node.type == REPLICATOR && node.agent.replicator.observable)
   || (other.type == REPLICATOR && other.agent.replicator.observable)) return 0;
- for (SlotId id = 0; id < net.effects.continuations.next_id; id++)
- {
-  if (!net.effects.continuations.contains_id(id)) continue;
-  EffectContinuation* continuation = net.effects.continuations.get_ref_id(id);
-  if (continuation.eraser == reference || continuation.eraser == other_ref
-   || continuation.first_replicator == reference || continuation.first_replicator == other_ref
-   || continuation.second_replicator == reference || continuation.second_replicator == other_ref)
-  {
-   return 0;
-  }
- }
  bool auxiliary = result.phase_two && node.type == REPLICATOR
   && other.type == FAN && peer_ref == other.agent.fan.left;
  if (peer.slot.type != PRINCIPAL && !auxiliary) return 0;
@@ -614,7 +713,7 @@ fn bool delta_serial_retained(Net* net, DeltaSerialWalk* walk, NetRef port) @pri
 {
  NetRef owner = net.ports.get_ref(port).node_id;
  return owner == INVALID_NET_REF || (owner.id < (SlotId)walk.nodes_seen.len
-  && walk.nodes_seen[(usz)owner.id] != 0);
+  && walk.nodes_seen[(usz)owner.id] == walk.epoch);
 }
 
 // A mark pass is structural, not undirected: abstraction variables do not make
@@ -630,17 +729,17 @@ fn int delta_serial_collect(Net* net, DeltaSerialWalk* walk,
  // Keeping them avoids replacing the same dead boundary at every collection.
  for (SlotId id = 0; id < old_node_end; id++)
  {
-  if (!net.nodes.contains_id(id) || walk.nodes_seen[(usz)id]) continue;
+  if (!net.nodes.contains_id(id) || walk.nodes_seen[(usz)id] == walk.epoch) continue;
   Node* node = net.nodes.get_ref_id(id);
   if (node.type == ERASER
    && delta_serial_retained(net, walk, delta_serial_peer(net, node.agent.eraser.principal)))
   {
-   walk.nodes_seen[(usz)id] = 1;
+   walk.nodes_seen[(usz)id] = walk.epoch;
   }
  }
  for (SlotId id = 0; id < old_node_end; id++)
  {
-  if (!net.nodes.contains_id(id) || walk.nodes_seen[(usz)id]) continue;
+  if (!net.nodes.contains_id(id) || walk.nodes_seen[(usz)id] == walk.epoch) continue;
   Node* node = net.nodes.get_ref_id(id);
   if (is_practical_agent_type(node.type))
   {
@@ -681,10 +780,11 @@ fn int delta_serial_collect(Net* net, DeltaSerialWalk* walk,
   Port* endpoint = net.ports.get_ref(port);
   endpoint.node_id = eraser;
   endpoint.slot = { .type = PRINCIPAL };
+  net_publish_eraser(net, eraser);
  }
  for (SlotId id = 0; id < old_node_end; id++)
  {
-  if (!net.nodes.contains_id(id) || walk.nodes_seen[(usz)id]) continue;
+  if (!net.nodes.contains_id(id) || walk.nodes_seen[(usz)id] == walk.epoch) continue;
   // New cut erasers can reuse old free slots, but never a still-live dead slot.
   Node* node = net.nodes.get_ref_id(id);
   NetRef principal = delta_serial_principal(node);
@@ -720,17 +820,48 @@ fn bool delta_serial_canonical(Net* net) @private
  return true;
 }
 
+// Only entry, scratch growth, and untrusted callbacks require an arena scan.
+// Blocked erasers stay registered: a continuation retirement can enable one
+// without changing its wire, so dropping non-redex entries would delay release.
+fn void delta_serial_erasers_seed(Net* net) @private
+{
+ DeltaEraserWork* work = net.eraser_work;
+ work.used = 0;
+ work.rebuild = false;
+ foreach (&position : work.positions) *position = 0;
+ for (SlotId id = 0; id < net.nodes.next_id; id++)
+ {
+  if (net.nodes.contains_id(id) && net.nodes.get_ref_id(id).type == ERASER)
+  { net_publish_eraser(net, net.nodes.generation_ref(id)); }
+ }
+}
+
 // Discarded continuations and affine aliases must release while a program keeps
 // running, not only when its final result is read. This pass executes erasure
 // rules only; it never evaluates an unreachable body to discover its garbage.
-fn int delta_serial_practical_erase(Net* net, DeltaReductionConfig* config,
- DeltaReductionResult* result, usz scratch) @private
+fn int delta_serial_practical_erase(Net* net, NetRef root_interface,
+ DeltaReductionConfig* config, DeltaReductionResult* result, usz scratch) @private
 {
- for (SlotId id = 0; id < net.nodes.next_id; id++)
+ DeltaEraserWork* work = net.eraser_work;
+ usz index = 0;
+ while (index < work.used)
  {
-  if (!net.nodes.contains_id(id)) { continue; }
-  Node* node = net.nodes.get_ref_id(id);
-  if (node.type != ERASER) { continue; }
+  NetRef reference = work.references[index];
+  if (!net.nodes.contains_ref(reference) || net.nodes.get_ref(reference).type != ERASER)
+  {
+   // The index belongs to a slot, but the work belongs to its generation.
+   // Swap removal keeps retirement O(1), without touching any retired node.
+   work.positions[(usz)reference.id] = 0;
+   NetRef last = work.references[--work.used];
+   if (index < work.used)
+   {
+    work.references[index] = last;
+    work.positions[(usz)last.id] = index + 1;
+   }
+   continue;
+  }
+  index++;
+  Node* node = net.nodes.get_ref(reference);
   NetRef peer = delta_serial_peer(net, node.agent.eraser.principal);
   Port* port = net.ports.get_ref(peer);
   if (port.slot.type != PRINCIPAL || !net.nodes.contains_ref(port.node_id)) { continue; }
@@ -739,11 +870,13 @@ fn int delta_serial_practical_erase(Net* net, DeltaReductionConfig* config,
    || opponent.type == REPLICATOR && opponent.agent.replicator.observable;
   if (!leaf_boundary)
   {
-   int action = delta_serial_pair(net, net.nodes.generation_ref(id), config, result, scratch);
+   int action = delta_serial_pair(net, reference, config, result, scratch);
    if (action) { return action; }
    continue;
   }
   DeltaLeafResult leaf = config.leaf(net, peer, false, config.leaf_context);
+  if (!delta_serial_trusted(config)
+   && !delta_serial_checkpoint(net, root_interface, config, result, scratch)) return -1;
   if (leaf.status == DELTA_LEAF_ERROR)
   { delta_serial_error(result, DELTA_REDUCTION_RULE_ERROR, leaf.diagnostic); return -1; }
   if (leaf.status != DELTA_LEAF_REWRITE) { continue; }
@@ -763,8 +896,8 @@ fn int delta_serial_practical_erase(Net* net, DeltaReductionConfig* config,
  return 0;
 }
 
-fn DeltaReductionResult delta_reduce_net_internal(Net* net, NetRef root_interface,
- DeltaReductionConfig config, Allocator allocator, DeltaCpuPool* cpu) @private
+fn DeltaReductionResult delta_serial_run(Net* net, NetRef root_interface,
+ DeltaReductionConfig config, Allocator allocator, DeltaCpuPool* cpu, bool* entered) @private
 {
  DeltaReductionResult result = { .allocator = allocator, .status = DELTA_REDUCTION_BLOCKED };
  if (!allocator || config.max_metadata_bytes < 512)
@@ -780,59 +913,63 @@ fn DeltaReductionResult delta_reduce_net_internal(Net* net, NetRef root_interfac
  }
  result.diagnostic_buffer = pending_diagnostic_buffer;
  if (!net || !net.nodes.allocator || !net.ports.allocator || !net.wires.allocator
-  || !net.interfaces.allocator || !net.effects.continuations.allocator
+  || !net.interfaces.allocator
   || !net.interfaces.contains_ref(root_interface)
   || net.interfaces.get_ref(root_interface).type != ROOT)
  {
   delta_serial_error(&result, DELTA_REDUCTION_INVALID_NET, "Delta reduction requires an initialized net and a live ROOT interface");
   return result;
  }
+ DeltaSerialWalk walk;
+ defer
+ {
+  net.eraser_work = null;
+  if (walk.allocator) walk.free();
+ }
  while (true)
  {
+  if (!delta_serial_trusted(&config) || !*entered)
+  {
+   if (!delta_serial_checkpoint(net, root_interface, &config, &result,
+    walk.allocator ? walk.bytes : 512)) return result;
+   *entered = true;
+  }
   if (config.cancelled && config.cancelled(config.cancellation_context))
   {
    delta_serial_error(&result, DELTA_REDUCTION_CANCELLED, "Delta reduction cancelled at graph quiescence");
    return result;
   }
-  DeltaSerialWalk walk;
+  // Raw callbacks and cancellation run without an exclusive lease. Trusted
+  // graph work holds each arena mutex once; every exit releases it before the
+  // next externally observable quiescent checkpoint.
+  bool coordinator = !config.leaf || delta_serial_trusted(&config);
+  if (coordinator) delta_serial_coordinator_begin(net);
+  defer if (coordinator) delta_serial_coordinator_end(net);
   if (!delta_serial_walk_init(net, &walk, &config, &result))
   {
    if (result.status == DELTA_REDUCTION_BLOCKED)
    {
     delta_serial_error(&result, DELTA_REDUCTION_ALLOCATION_FAILED, "Could not allocate Delta rooted traversal metadata");
    }
-   if (walk.allocator) walk.free();
    return result;
   }
-  defer walk.free();
-  // Validation precedes dereferencing any connectivity and every mutating rule.
-  // This also checks callback postconditions on the next traversal.
-  if (!net.interfaces.contains_ref(root_interface)
-   || net.interfaces.get_ref(root_interface).type != ROOT || !validate_net(net))
+  // Integrated rules preserve the validated entry invariants locally. Raw
+  // callbacks retain full postcondition checks before following connectivity.
+  if (!config.normalize_lambda && config.leaf)
   {
-   delta_serial_error(&result, DELTA_REDUCTION_INVALID_NET, "Malformed Delta graph: ownership, polarity, generations, wires, or payload invariants failed");
-   return result;
-  }
-  if (config.normalize_lambda && net.effects.continuations.live_count)
-  {
-   delta_serial_error(&result, DELTA_REDUCTION_RULE_ERROR, "Lambda normalization cannot own practical effect continuations");
-   return result;
+   net.eraser_work = &walk.erasers;
+   if (walk.erasers.rebuild || !delta_serial_trusted(&config))
+   { delta_serial_erasers_seed(net); }
+   int erased = delta_serial_practical_erase(net, root_interface, &config, &result, walk.bytes);
+   if (erased < 0) { return result; }
+   if (erased > 0) { continue; }
   }
   if (cpu)
   {
    int parallel = delta_cpu_frontier(cpu, net, root_interface, &walk, &config, &result);
    if (parallel < 0) return result;
    if (parallel > 0) continue;
-   walk.used = 0;
-   walk.cycle = false;
-   foreach (&seen : walk.ports_seen) *seen = 0;
-   foreach (&seen : walk.nodes_seen) *seen = 0;
-  }
-  if (!config.normalize_lambda && config.leaf)
-  {
-   int erased = delta_serial_practical_erase(net, &config, &result, walk.bytes);
-   if (erased < 0) { return result; }
-   if (erased > 0) { continue; }
+   walk.reset();
   }
   NetRef root_port = net.interfaces.get_ref(root_interface).port;
   NetRef root_target = delta_serial_peer(net, root_port);
@@ -844,16 +981,16 @@ fn DeltaReductionResult delta_reduce_net_internal(Net* net, NetRef root_interfac
    DeltaSerialVisit visit = walk.pending[--walk.used];
    NetRef incoming = visit.port;
    usz visited_index = (usz)incoming.id;
-   if (visit.leave) { walk.ports_seen[visited_index] = 2; continue; }
-   if (walk.ports_seen[visited_index] == 2) continue;
-   if (walk.ports_seen[visited_index] == 1) { walk.cycle = true; continue; }
-   walk.ports_seen[visited_index] = 1;
+   if (visit.leave) { walk.ports_seen[visited_index] = walk.epoch + 1; continue; }
+   if (walk.ports_seen[visited_index] == walk.epoch + 1) continue;
+   if (walk.ports_seen[visited_index] == walk.epoch) { walk.cycle = true; continue; }
+   walk.ports_seen[visited_index] = walk.epoch;
    walk.pending[walk.used++] = { .port = incoming, .leave = true };
    Port* port = net.ports.get_ref(incoming);
    if (port.node_id == INVALID_NET_REF) continue;
    NetRef reference = port.node_id;
    Node* node = net.nodes.get_ref(reference);
-   walk.nodes_seen[(usz)reference.id] = 1;
+   walk.nodes_seen[(usz)reference.id] = walk.epoch;
    bool leaf_boundary = is_practical_agent_type(node.type)
     || (node.type == REPLICATOR && node.agent.replicator.observable);
    if (config.normalize_lambda && leaf_boundary)
@@ -861,14 +998,19 @@ fn DeltaReductionResult delta_reduce_net_internal(Net* net, NetRef root_interfac
     delta_serial_error(&result, DELTA_REDUCTION_RULE_ERROR, "Lambda canonicalization requires a pure fan/replicator/eraser net");
     return result;
    }
-   int action = delta_serial_merge(net, reference, &config, &result, walk.bytes);
-   if (!action) action = delta_serial_pair(net, reference, &config, &result, walk.bytes);
-   if (action < 0) return result;
-   if (action > 0) { changed = true; break; }
+   if (!leaf_boundary)
+   {
+    int action = delta_serial_merge(net, reference, &config, &result, walk.bytes);
+    if (!action) action = delta_serial_pair(net, reference, &config, &result, walk.bytes);
+    if (action < 0) return result;
+    if (action > 0) { changed = true; break; }
+   }
    if (leaf_boundary)
    {
     if (!config.leaf) { blocked = true; continue; }
     DeltaLeafResult leaf = config.leaf(net, incoming, false, config.leaf_context);
+    if (!delta_serial_trusted(&config)
+     && !delta_serial_checkpoint(net, root_interface, &config, &result, walk.bytes)) return result;
     switch (leaf.status)
     {
     case DELTA_LEAF_ERROR:
@@ -1008,6 +1150,19 @@ fn DeltaReductionResult delta_reduce_net_internal(Net* net, NetRef root_interfac
   result.status = DELTA_REDUCTION_DONE;
   return result;
  }
+}
+
+fn DeltaReductionResult delta_reduce_net_internal(Net* net, NetRef root_interface,
+ DeltaReductionConfig config, Allocator allocator, DeltaCpuPool* cpu) @private
+{
+ bool entered = false;
+ DeltaReductionResult result = delta_serial_run(net, root_interface, config, allocator, cpu, &entered);
+ // Scratch has been released. Every published checkpoint, including blocked,
+ // cancelled and failed callback returns, is checked against current retained
+ // ownership; freed payload is never accumulated as artificial exhaustion.
+ if (entered && result.status != DELTA_REDUCTION_INVALID_NET)
+ { (void)delta_serial_checkpoint(net, root_interface, &config, &result, 512); }
+ return result;
 }
 
 // Explicit serial reference: worker configuration never changes this entry.

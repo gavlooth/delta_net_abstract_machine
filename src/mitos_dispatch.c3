@@ -610,6 +610,27 @@ fn bool overlap_term_contains_variable(
 	return false;
 }
 
+// Applied patterns compare nominal constructors here, then their arguments.
+// Unapplied parameterized heads are not value types for type_is_subtype().
+fn bool method_head_is_subtype(TypeRegistry* registry, TypeId candidate, TypeId expected) @private
+{
+	TypeDescriptor* target = type_descriptor(registry, expected);
+	if (!target) return false;
+	if (target.kind == TYPE_DESCRIPTOR_INSTANCE || target.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
+	{
+		return type_is_subtype(registry, candidate, expected);
+	}
+	for (usz depth = 0; depth < (usz)registry.descriptors.len(); depth++)
+	{
+		TypeDescriptor* current = type_descriptor(registry, candidate);
+		if (!current) return false;
+		if (candidate == expected) return true;
+		candidate = current.kind == TYPE_DESCRIPTOR_INSTANCE || current.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+			? current.constructor : current.nominal_parent;
+	}
+	return false;
+}
+
 fn PatternUnificationTerm overlap_preferred_term(
 	TypeRegistry* registry,
 	PatternUnificationTerm left,
@@ -626,7 +647,7 @@ fn PatternUnificationTerm overlap_preferred_term(
 	if (left.pattern.kind == METHOD_PATTERN_APPLICATION
 		&& right.pattern.kind == METHOD_PATTERN_APPLICATION)
 	{
-		return type_is_subtype(registry, left.pattern.type_id, right.pattern.type_id)
+		return method_head_is_subtype(registry, left.pattern.type_id, right.pattern.type_id)
 			? left : right;
 	}
 	if (left.pattern.kind == METHOD_PATTERN_APPLICATION) return left;
@@ -645,8 +666,8 @@ fn bool overlap_constructor_exists(
 		if (descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
 			|| descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
 			|| descriptor.arity != arity) continue;
-		if (type_is_subtype(registry, descriptor.id, left)
-			&& type_is_subtype(registry, descriptor.id, right)) return true;
+		if (method_head_is_subtype(registry, descriptor.id, left)
+			&& method_head_is_subtype(registry, descriptor.id, right)) return true;
 	}
 	return false;
 }
@@ -679,7 +700,9 @@ fn bool merge_overlap_nominal_constraint(
 	}
 	else if (!type_is_subtype(registry, binding.nominal_head, head)
 		&& !type_is_subtype(registry, head, binding.nominal_head)) return false;
-	if (type_is_subtype(registry, head, binding.nominal_head))
+	if (binding.requires_application || application
+		? method_head_is_subtype(registry, head, binding.nominal_head)
+		: type_is_subtype(registry, head, binding.nominal_head))
 	{
 		binding.nominal_head = head;
 	}
@@ -1134,7 +1157,7 @@ fn bool unify_method_pattern(
 	TypeDescriptor* actual_descriptor = type_descriptor(registry, actual);
 	if (!actual_descriptor || actual_descriptor.kind != TYPE_DESCRIPTOR_INSTANCE
 		|| actual_descriptor.arguments.len != pattern.arguments.len) return false;
-	if (!type_is_subtype(registry, actual_descriptor.constructor, pattern.type_id)) return false;
+	if (!method_head_is_subtype(registry, actual_descriptor.constructor, pattern.type_id)) return false;
 	foreach (index, &argument : pattern.arguments)
 	{
 		if (!unify_method_pattern(registry, argument, actual_descriptor.arguments[index], bindings, binding_count, conflict))
@@ -1296,7 +1319,7 @@ fn bool pattern_at_least_as_specific(
 	if (candidate.kind == METHOD_PATTERN_APPLICATION && other.kind == METHOD_PATTERN_EXACT)
 	{
 		if (candidate.type_id == other.type_id
-			|| !type_is_subtype(registry, candidate.type_id, other.type_id)) return false;
+			|| !method_head_is_subtype(registry, candidate.type_id, other.type_id)) return false;
 		*strict = true;
 		return true;
 	}
@@ -1308,7 +1331,7 @@ fn bool pattern_at_least_as_specific(
 	}
 	if (candidate.kind != METHOD_PATTERN_APPLICATION || other.kind != METHOD_PATTERN_APPLICATION
 		|| candidate.arguments.len != other.arguments.len
-		|| !type_is_subtype(registry, candidate.type_id, other.type_id)) return false;
+		|| !method_head_is_subtype(registry, candidate.type_id, other.type_id)) return false;
 	if (candidate.type_id != other.type_id) *strict = true;
 	foreach (index, &argument : candidate.arguments)
 	{
