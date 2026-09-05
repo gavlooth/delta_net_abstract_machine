@@ -28,6 +28,14 @@ struct DeltaLowerScope
 	bool resume_barrier;
 }
 
+// Result proofs follow lexical value sources, not advisory static_type metadata.
+struct DeltaResultBinding
+{
+	DeltaResultBinding* parent;
+	String[] names;
+	DeltaNodeId[] values;
+}
+
 struct DeltaProgramLowerer
 {
 	Allocator allocator;
@@ -88,6 +96,145 @@ fn TypeId delta_node_static_type(
 	return type_id ? type_id : TYPE_ID_ANY;
 }
 
+// A constructor or match may lift over Spread. Prove scalar inputs from their
+// producers before treating a constructor tag or match arm as a scalar result.
+fn TypeId delta_result_scalar_type(
+	DeltaProgramLowerer* lowerer,
+	DeltaNodeId node_id,
+	DeltaResultBinding* bindings,
+	usz depth
+) @private
+{
+	if (!node_id || (usz)node_id > (usz)lowerer.nodes.len()
+		|| depth >= DELTA_MAX_EVALUATION_DEPTH) return TYPE_ID_INVALID;
+	DeltaNode* node = &lowerer.nodes[(sz)node_id - 1];
+	switch (node.kind)
+	{
+		case DELTA_I64: return TYPE_ID_I64;
+		case DELTA_STRING: return TYPE_ID_STRING;
+		case DELTA_TYPE_VALUE: return node.runtime_type;
+		case DELTA_CONSTRUCTOR:
+			if (node.descriptor >= lowerer.program.constructors.len
+				|| lowerer.program.constructors[node.descriptor].parameters.len)
+			{
+				return TYPE_ID_INVALID;
+			}
+			foreach (input : node.inputs)
+			{
+				if (!delta_result_scalar_type(lowerer, input, bindings, depth + 1))
+				{
+					return TYPE_ID_INVALID;
+				}
+			}
+			return node.runtime_type;
+		case DELTA_LOCAL:
+			for (DeltaResultBinding* current = bindings; current; current = current.parent)
+			{
+				foreach (index, name : current.names)
+				{
+					if (name != node.name) continue;
+					if (index >= current.values.len) return TYPE_ID_INVALID;
+					return delta_result_scalar_type(
+						lowerer, current.values[index], current.parent, depth + 1
+					);
+				}
+			}
+			return TYPE_ID_INVALID;
+		case DELTA_PARALLEL_ROOT:
+			if (node.inputs.len != 1) return TYPE_ID_INVALID;
+			return delta_result_scalar_type(lowerer, node.inputs[0], bindings, depth + 1);
+		default:
+			return TYPE_ID_INVALID;
+	}
+}
+
+fn bool delta_validate_result_paths(
+	DeltaProgramLowerer* lowerer,
+	DeltaNodeId node_id,
+	TypeId expected,
+	DeltaResultBinding* bindings = null,
+	usz depth = 0
+) @private
+{
+	if (!expected || expected == TYPE_ID_ANY || !node_id
+		|| (usz)node_id > (usz)lowerer.nodes.len()
+		|| depth >= DELTA_MAX_EVALUATION_DEPTH) return true;
+	DeltaNode* node = &lowerer.nodes[(sz)node_id - 1];
+	TypeId actual = TYPE_ID_INVALID;
+	switch (node.kind)
+	{
+		case DELTA_I64:
+		case DELTA_STRING:
+		case DELTA_TYPE_VALUE:
+		case DELTA_CONSTRUCTOR:
+			actual = delta_result_scalar_type(lowerer, node_id, bindings, depth);
+		case DELTA_LOCAL:
+			for (DeltaResultBinding* current = bindings; current; current = current.parent)
+			{
+				foreach (index, name : current.names)
+				{
+					if (name != node.name) continue;
+					// Match binders shadow outer names without proving a value.
+					if (index >= current.values.len) return true;
+					return delta_validate_result_paths(
+						lowerer, current.values[index], expected, current.parent, depth + 1
+					);
+				}
+			}
+			return true;
+		case DELTA_LET:
+		case DELTA_PARALLEL_JOIN:
+			if (!node.inputs.len || node.inputs.len != node.names.len + 1) return true;
+			DeltaResultBinding nested = {
+				.parent = bindings,
+				.names = node.names,
+				.values = node.inputs[:node.names.len],
+			};
+			return delta_validate_result_paths(
+				lowerer, node.inputs[node.names.len], expected, &nested, depth + 1
+			);
+		case DELTA_PARALLEL_ROOT:
+			if (node.inputs.len != 1) return true;
+			return delta_validate_result_paths(
+				lowerer, node.inputs[0], expected, bindings, depth + 1
+			);
+		case DELTA_MATCH:
+			if (node.inputs.len != 1
+				|| !delta_result_scalar_type(lowerer, node.inputs[0], bindings, depth + 1))
+			{
+				return true;
+			}
+			foreach (&branch : node.branches)
+			{
+				DeltaResultBinding arm = {
+					.parent = bindings,
+					.names = branch.bindings,
+				};
+				if (!delta_validate_result_paths(
+					lowerer, branch.body, expected, &arm, depth + 1
+				)) return false;
+			}
+			return true;
+		default:
+			// Calls, assertions, effects, closures, and lifted operations retain
+			// runtime checks; their static_type is not an exact value proof.
+			return true;
+	}
+	if (!actual || actual == TYPE_ID_ANY) return true;
+	MitosSpan span = { };
+	if (node.span && (usz)node.span <= (usz)lowerer.spans.len())
+	{
+		span = lowerer.spans[(sz)node.span - 1];
+	}
+	MitosDiagnostic diagnostic;
+	if (validate_runtime_annotation(&lowerer.program.types, actual, expected, &diagnostic, span))
+	{
+		return true;
+	}
+	lowerer.diagnostics.push(diagnostic);
+	return false;
+}
+
 fn uint delta_record_span(DeltaProgramLowerer* lowerer, MitosSpan span) @private
 {
 	lowerer.spans.push(span);
@@ -145,14 +292,15 @@ fn sz delta_generic_index(DeltaProgram* program, String name, usz arity) @privat
 	return -1;
 }
 
-fn bool delta_implicit_type_variable(TypeExpr* expression) @private
+fn bool delta_implicit_type_variable(TypeRegistry* registry, TypeExpr* expression) @private
 {
 	if (!expression) return false;
 	if (expression.kind == TYPE_EXPR_NAMED && expression.name.len == 1
-		&& expression.name[0] >= 'A' && expression.name[0] <= 'Z') return true;
+		&& expression.name[0] >= 'A' && expression.name[0] <= 'Z'
+		&& !find_type(registry, expression.name)) return true;
 	foreach (&argument : expression.arguments)
 	{
-		if (delta_implicit_type_variable(argument.value)) return true;
+		if (delta_implicit_type_variable(registry, argument.value)) return true;
 	}
 	return false;
 }
@@ -164,7 +312,10 @@ fn TypeId delta_resolve_annotation(
 ) @private
 {
 	if (!annotation || !annotation.value) return TYPE_ID_ANY;
-	if (permit_variable && delta_implicit_type_variable(annotation.value)) return TYPE_ID_ANY;
+	if (permit_variable && delta_implicit_type_variable(&lowerer.program.types, annotation.value))
+	{
+		return TYPE_ID_ANY;
+	}
 	TypeId result = TYPE_ID_ANY;
 	MitosDiagnostic diagnostic;
 	if (!resolve_type_expr(&lowerer.program.types, annotation.value, &result, &diagnostic))
@@ -1153,6 +1304,10 @@ fn DeltaNodeId delta_lower_expression(
 			};
 			DeltaNodeId[] lambda_inputs = alloc::new_array(lowerer.allocator, DeltaNodeId, 1);
 			lambda_inputs[0] = delta_lower_expression(lowerer, lambda.body, &lambda_scope);
+			if (lambda.result.value)
+			{
+				(void)delta_validate_result_paths(lowerer, lambda_inputs[0], result_type);
+			}
 			return delta_node_with_span(lowerer, {
 				.kind = DELTA_LAMBDA,
 				.static_type = function_type,
@@ -1758,6 +1913,7 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 		TypeId result_type = delta_resolve_annotation(&lowerer, &function.result, true);
 		if (function.result.value)
 		{
+			(void)delta_validate_result_paths(&lowerer, root, result_type);
 			DeltaNodeId[] assertion_input = alloc::new_array(allocator, DeltaNodeId, 1);
 			assertion_input[0] = root;
 			root = delta_node_with_span(&lowerer, {

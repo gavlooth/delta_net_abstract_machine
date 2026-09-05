@@ -815,67 +815,6 @@ fn String[] typed_delta_clone_strings(String[] source, Allocator allocator) @pri
  return clone;
 }
 
-fn mitos::TypeDescriptor typed_delta_clone_type_descriptor(
- mitos::TypeDescriptor* source,
- Allocator allocator
-) @private
-{
- mitos::TypeDescriptor clone = {
-  .key = mitos::clone_symbol_key(&source.key, allocator),
-  .layout = mitos::clone_layout_descriptor(&source.layout, allocator),
-  .id = source.id,
-  .kind = source.kind,
-  .name = source.name.copy(allocator),
-  .parameters = typed_delta_clone_strings(source.parameters, allocator),
-  .nominal_parent = source.nominal_parent,
-  .constructor = source.constructor,
-  .arguments = alloc::clone_slice(allocator, source.arguments),
-  .arity = source.arity,
-  .function_parameters = alloc::clone_slice(
-   allocator, source.function_parameters
-  ),
-  .function_result = source.function_result,
-  .function_effects = mitos::clone_resolved_effect_row(
-   &source.function_effects, allocator
-  ),
-  .span = source.span,
- };
- clone.fields = alloc::new_array(
-  allocator, mitos::TypeFieldDescriptor, source.fields.len
- );
- foreach (index, &field : source.fields)
- {
-  clone.fields[index] = {
-   .name = field.name.copy(allocator),
-   .type_pattern = field.type_pattern.copy(allocator),
-   .declared_type = field.declared_type,
-   .pattern = mitos::clone_type_pattern(&field.pattern, allocator),
-   .span = field.span,
-  };
- }
- return clone;
-}
-
-fn void typed_delta_clone_type_registry(
- mitos::TypeRegistry* destination,
- mitos::TypeRegistry* source,
- Allocator allocator
-) @private
-{
- *destination = {
-  .allocator = allocator,
-  .module_key = mitos::clone_module_key(&source.module_key, allocator),
-  .max_types = source.max_types,
-  .epoch = source.epoch,
- };
- mitos::TypeDescriptor[] descriptors = alloc::new_array(
-  allocator, mitos::TypeDescriptor, source.descriptors.len()
- );
- destination.descriptors.init_wrapping_array(allocator, descriptors);
- foreach (index, &descriptor : source.descriptors)
-  destination.descriptors[index] =
-   typed_delta_clone_type_descriptor(descriptor, allocator);
-}
 
 fn mitos::MethodDescriptor typed_delta_clone_method(
  mitos::MethodDescriptor* source,
@@ -1155,7 +1094,7 @@ fn mitos::DeltaProgram* typed_delta_clone_program(
  clone.source_modules = alloc::new_array(allocator, mitos::ModuleKey, (sz)source.source_modules.len);
  foreach (index, &owner : source.source_modules)
   clone.source_modules[index] = mitos::clone_module_key(owner, allocator);
- typed_delta_clone_type_registry(&clone.types, &source.types, allocator);
+ clone_runtime_type_registry(&clone.types, &source.types, allocator);
  typed_delta_clone_methods(&clone.methods, &source.methods, allocator);
  clone.constructors = alloc::new_array(
   allocator, mitos::DeltaConstructorDescriptor, source.constructors.len

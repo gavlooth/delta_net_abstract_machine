@@ -123,6 +123,51 @@ fn void StableSlotArena.free(&self)
 	*self = { };
 }
 
+// Coordinator reservation: allocate every page needed by the next bounded
+// rewrite before it mutates connectivity. Failure may retain spare capacity,
+// but never publishes a slot or changes a generation.
+fn bool StableSlotArena.try_reserve(&self, usz pushes)
+{
+	if (!self.allocator) return false;
+	lock_arena(self);
+	defer unlock_arena(self);
+	usz appended = pushes > self.free_count ? pushes - self.free_count : 0;
+	if (self.next_id > (SlotId)sz::max
+		|| appended > (usz)sz::max - (usz)self.next_id) return false;
+	usz final_id = (usz)self.next_id + appended;
+	usz required = final_id / STABLE_SLOT_PAGE_CAPACITY;
+	if (final_id % STABLE_SLOT_PAGE_CAPACITY) required++;
+	if (required > (usz)sz::max / (usz)StableSlotPage*::size) return false;
+	SlotId free_id = self.free_head;
+	usz remaining = pushes < self.free_count ? pushes : self.free_count;
+	while (remaining)
+	{
+		remaining--;
+		StableSlot* slot = slot_unlocked(self, free_id);
+		if (!slot || slot.state != SLOT_STATE_FREE
+			|| slot.generation == ulong::max) return false;
+		free_id = slot.next_free;
+	}
+	if (required > (usz)self.pages.capacity)
+	{
+		StableSlotPage**? pending_entries = (StableSlotPage**)alloc::realloc_try(
+			self.allocator, self.pages.entries,
+			(sz)required * StableSlotPage*::size);
+		if (catch pending_entries) { return false; }
+		StableSlotPage** entries = pending_entries;
+		self.pages.entries = entries;
+		self.pages.capacity = (sz)required;
+	}
+	while ((usz)self.pages.size < required)
+	{
+		StableSlotPage*? pending_page = alloc::new_aligned(self.allocator, StableSlotPage);
+		if (catch pending_page) { return false; }
+		StableSlotPage* page = pending_page;
+		self.pages.entries[self.pages.size++] = page;
+	}
+	return true;
+}
+
 fn SlotRef StableSlotArena.push(&self, Type value)
 {
 	assert(self.allocator != null, "stable slot arena is not initialized");

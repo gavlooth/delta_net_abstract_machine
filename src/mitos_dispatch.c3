@@ -1113,7 +1113,7 @@ fn bool unify_method_pattern(
 	TypeBinding[] bindings,
 	usz* binding_count,
 	String* conflict
-) @private
+)
 {
 	if (pattern.kind == METHOD_PATTERN_ANY) return type_id_is_valid(registry, actual);
 	if (pattern.kind == METHOD_PATTERN_EXACT) return type_is_subtype(registry, actual, pattern.type_id);

@@ -4332,10 +4332,10 @@ fn void lambda_and_aggregate_type_assertions_have_backend_parity() @test
 {
 	String[2] sources = {
 		`main():
-  f := do() of I64:
-    "wrong"
+  f := do(value) of I64:
+    value
   end
-  f()
+  f("wrong")
 end
 `,
 		`main():

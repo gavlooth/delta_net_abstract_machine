@@ -27,10 +27,12 @@ fn Polarity opposite_polarity(Polarity polarity) @private
 
 // An InterfacePort is an exposed net boundary, not an active agent.
 // ROOT is the result boundary; FREE_VARIABLE preserves a free name.
+// RESOURCE_ROOT is a runtime-only owned boundary, never an executable result.
 enum InterfacePortType
 {
  ROOT,
  FREE_VARIABLE,
+ RESOURCE_ROOT,
 }
 
 struct InterfacePort
@@ -106,6 +108,14 @@ enum AgentType : uint
  ARRAY_LENGTH_AGENT,
  ARRAY_AT_AGENT,
  FOR_EACH_AGENT,
+ NET_OPERATION_AGENT,
+ NET_DEMAND_AGENT,
+ NET_FUNCTION_AGENT,
+ NET_HANDLER_SCOPE_AGENT,
+ NET_RESUMPTION_AGENT,
+ NET_BRANCH_AGENT,
+ NET_CELL_AGENT,
+ NET_ITERATION_CURSOR_AGENT,
 }
 
 fn bool is_practical_agent_type(AgentType type)
@@ -137,6 +147,14 @@ fn bool is_practical_agent_type(AgentType type)
   case HANDLER_AGENT:
   case RESUME_AGENT:
   case ABORT_AGENT:
+  case NET_OPERATION_AGENT:
+  case NET_DEMAND_AGENT:
+  case NET_FUNCTION_AGENT:
+  case NET_HANDLER_SCOPE_AGENT:
+  case NET_RESUMPTION_AGENT:
+  case NET_BRANCH_AGENT:
+  case NET_CELL_AGENT:
+  case NET_ITERATION_CURSOR_AGENT:
    return true;
   default:
    return false;

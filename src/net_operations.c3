@@ -543,11 +543,12 @@ fn NetRef new_practical_agent(
 )
 {
  assert(is_practical_agent_type(type), "Core interaction agents are not practical agents");
+ Polarity principal_polarity = type == NET_DEMAND_AGENT ? CHILD : PARENT;
  NetRef principal = net.ports.push({
   .node_id = INVALID_NET_REF,
   .wire_id = INVALID_NET_REF,
   .slot = { .type = PRINCIPAL },
-  .polarity = PARENT
+  .polarity = principal_polarity
  });
  NetRef[] auxiliaries = mem::alloc_array(NetRef, (sz)arity);
  NetRef node_id = net.nodes.push({
@@ -584,7 +585,7 @@ fn NetRef new_practical_agent(
      .has_value = true
     }
    },
-   .polarity = CHILD
+   .polarity = opposite_polarity(principal_polarity)
   });
  }
  return node_id;
@@ -654,13 +655,15 @@ fn NetRef new_effect_continuation(
 
 fn NetRef new_interface(Net* net, InterfacePortType type, String name)
 {
- assert(type == ROOT || name.len > 0,
-  "A free-variable interface must have a name");
+ assert(type == ROOT || type == FREE_VARIABLE || type == RESOURCE_ROOT,
+  "Unknown net interface type");
+ assert(type == FREE_VARIABLE ? name.len > 0 : !name.len,
+  "Only free-variable interfaces have names");
  NetRef port = net.ports.push({
   .node_id = INVALID_NET_REF,
   .wire_id = INVALID_NET_REF,
   .slot = { .type = AUXILIARY },
-  .polarity = type == ROOT ? CHILD : PARENT
+  .polarity = type == FREE_VARIABLE ? PARENT : CHILD
  });
  Maybe{String} optional_name;
  if (type == FREE_VARIABLE) optional_name.set(name);

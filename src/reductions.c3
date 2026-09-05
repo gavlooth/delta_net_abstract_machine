@@ -90,12 +90,13 @@ fn void fan_fan_reduction(Net* net, NetRef first_id, NetRef second_id,
 	net.wires.erase(principal_wire_id);
 }
 
-fn void replicator_fan_reduction(Net* net, NetRef replicator_id, NetRef fan_id)
+fn bool replicator_fan_reduction(Net* net, NetRef replicator_id, NetRef fan_id,
+ bool auxiliary_phase = false)
 {
  Node* fan = net.nodes.get_ref(fan_id);
  Node* replicator = net.nodes.get_ref(replicator_id);
- NetRef fan_principal = fan.agent.fan.principal;
- NetRef fan_left = fan.agent.fan.left;
+ NetRef fan_principal = auxiliary_phase ? fan.agent.fan.left : fan.agent.fan.principal;
+ NetRef fan_left = auxiliary_phase ? fan.agent.fan.principal : fan.agent.fan.left;
  NetRef fan_right = fan.agent.fan.right;
  NetRef old_principal_wire = net.ports.get_ref(fan_principal).wire_id;
  NetRef old_replicator_principal = replicator.agent.replicator.principal;
@@ -107,8 +108,26 @@ fn void replicator_fan_reduction(Net* net, NetRef replicator_id, NetRef fan_id)
   replicator_status == UNPAIRED ? UNKNOWN : replicator_status;
 
  NetRef[] old_auxiliaries = replicator.agent.replicator.auxiliaries;
- NetRef[] left_auxiliaries = {};
- NetRef[] right_auxiliaries = {};
+ NetRef[]? pending_left_auxiliaries = alloc::new_array_try(mem, NetRef, old_auxiliaries.len);
+ if (catch pending_left_auxiliaries) { return false; }
+ NetRef[] left_auxiliaries = pending_left_auxiliaries;
+ NetRef[]? pending_right_auxiliaries = alloc::new_array_try(mem, NetRef, old_auxiliaries.len);
+ if (catch pending_right_auxiliaries)
+ {
+  mem::free(left_auxiliaries);
+  return false;
+ }
+ NetRef[] right_auxiliaries = pending_right_auxiliaries;
+ usz arity = (usz)old_auxiliaries.len;
+ if (arity > (usz::max - 2) / 4
+  || !net.nodes.try_reserve(arity + 2)
+  || !net.ports.try_reserve(arity * 4)
+  || !net.wires.try_reserve(arity * 2))
+ {
+  mem::free(left_auxiliaries);
+  mem::free(right_auxiliaries);
+  return false;
+ }
 
  // Reuse the fan branches as the principals of two replicator copies.
  // These ports are not cloned; only their slot and owner change.
@@ -147,13 +166,23 @@ net.ports.get_ref(fan_left).node_id = left_copy_id;
 net.ports.get_ref(fan_right).node_id = right_copy_id;
  // Clone every old auxiliary for each output replicator. A copied
  // replicator must orient its auxiliaries opposite its reused principal:
- // one output is a fan-out and the other a fan-in.
- left_auxiliaries = clone_ports(net, old_auxiliaries, left_copy_id);
- right_auxiliaries = clone_ports(net, old_auxiliaries, right_copy_id);
+ // core replication gives opposite orientations; auxiliary replication gives
+ // the same orientation because the old principal and right have equal polarity.
+ foreach (idx, old_auxiliary : old_auxiliaries)
+ {
+  left_auxiliaries[idx] = clone_port(net, old_auxiliary, left_copy_id);
+  right_auxiliaries[idx] = clone_port(net, old_auxiliary, right_copy_id);
+ }
+ net_account_node_references_allocate(net, net.nodes.get_ref(left_copy_id), arity);
+ net_account_node_references_allocate(net, net.nodes.get_ref(right_copy_id), arity);
  foreach (auxiliary : left_auxiliaries)
+ {
   net.ports.get_ref(auxiliary).polarity = opposite_polarity(left_principal_polarity);
+ }
  foreach (auxiliary : right_auxiliaries)
+ {
   net.ports.get_ref(auxiliary).polarity = opposite_polarity(right_principal_polarity);
+ }
  net.nodes.get_ref(left_copy_id).agent.replicator.auxiliaries = left_auxiliaries;
  net.nodes.get_ref(right_copy_id).agent.replicator.auxiliaries = right_auxiliaries;
 
@@ -179,7 +208,14 @@ foreach (idx, old_auxiliary_id : old_auxiliaries)
    net.ports.get_ref(right_auxiliaries[idx]).polarity)
  });
  NetRef new_fan_id = net.nodes.push({ .agent = { .fan = {
-    .principal = old_auxiliary_id, .left = new_left, .right = new_right }}, .type = FAN });
+    .principal = auxiliary_phase ? new_left : old_auxiliary_id,
+    .left = auxiliary_phase ? old_auxiliary_id : new_left,
+    .right = new_right }}, .type = FAN });
+ if (auxiliary_phase)
+ {
+  net.ports.get_ref(old_auxiliary_id).slot = { .type = LEFT };
+  net.ports.get_ref(new_left).slot = { .type = PRINCIPAL };
+ }
  net.ports.get_ref(old_auxiliary_id).node_id = new_fan_id;
  net.ports.get_ref(new_left).node_id = new_fan_id;
  net.ports.get_ref(new_right).node_id = new_fan_id;
@@ -192,6 +228,7 @@ foreach (idx, old_auxiliary_id : old_auxiliaries)
 net.ports.erase(old_replicator_principal);
 net.ports.erase(fan_principal);
 net.wires.erase(old_principal_wire);
+return true;
 }
 
 
@@ -250,7 +287,7 @@ fn bool replicator_arena_growth(
  usz final_next_id = (usz)next_id + appended;
  usz required_pages = final_next_id / page_capacity;
  if (final_next_id % page_capacity) required_pages++;
- if (required_pages < (usz)pages_size) return false;
+ if (required_pages < (usz)pages_size) required_pages = (usz)pages_size;
  usz new_pages = required_pages - (usz)pages_size;
  usz page_bytes;
  if (!replicator_footprint_multiply(new_pages, page_size, &page_bytes))
@@ -422,7 +459,7 @@ fn bool replicator_cartesian_expansion_fits(
   || !replicator_footprint_multiply(lower, (usz)Port::size, &component)
   || !replicator_footprint_add(allocation_bytes, component, &allocation_bytes)
   || !replicator_footprint_multiply(
-   lower, (usz)usz::size * 2, &component
+   node_count, (usz)NetRef[]::size, &component
   )
   || !replicator_footprint_add(allocation_bytes, component, &allocation_bytes)
   || !replicator_footprint_multiply(product, (usz)NetRef::size, &component)
@@ -498,41 +535,26 @@ NetRef second_id)
   : !first_observable && !second_observable && first_level == second_level;
  if (same_coordinate)
  {
-  assert(first_auxiliaries.len == second_auxiliaries.len,
-  "Equal-level replicators must have the same arity");
+  if (first_auxiliaries.len != second_auxiliaries.len) return false;
 
   foreach (idx, first_auxiliary : first_auxiliaries)
   {
    NetRef second_auxiliary = second_auxiliaries[idx];
-   if (VALIDATE_REPLICATOR_EQUALITY)
+   if (!first_observable && !second_observable)
    {
     PortSlot first_slot = net.ports.get_ref(first_auxiliary).slot;
     PortSlot second_slot = net.ports.get_ref(second_auxiliary).slot;
-    assert(first_slot.properties.has_value
-    && second_slot.properties.has_value,
-    "Replicator auxiliaries must have delta metadata");
-    assert(first_slot.properties.value.delta_level
-    == second_slot.properties.value.delta_level,
-    "Equal-level replicators must have matching ordered deltas");
+    if (!first_slot.properties.has_value || !second_slot.properties.has_value
+     || first_slot.properties.value.delta_level
+      != second_slot.properties.value.delta_level) return false;
    }
-  NetRef first_wire = net.ports.get_ref(first_auxiliary).wire_id;
-  NetRef second_wire = net.ports.get_ref(second_auxiliary).wire_id;
-  NetRef second_external = other_endpoint(net, second_wire, second_auxiliary);
-
-  Wire* surviving_wire = net.wires.get_ref(first_wire);
-  if (surviving_wire.a == first_auxiliary)
-  {
-   surviving_wire.a = second_external;
   }
- else
- {
-  surviving_wire.b = second_external;
- }
-net.ports.get_ref(second_external).wire_id = first_wire;
-
-net.ports.erase(first_auxiliary);
-net.ports.erase(second_auxiliary);
-net.wires.erase(second_wire);
+  foreach (idx, first_auxiliary : first_auxiliaries)
+  {
+   NetRef second_auxiliary = second_auxiliaries[idx];
+   (void)splice(net, first_auxiliary, second_auxiliary);
+   net.ports.erase(first_auxiliary);
+   net.ports.erase(second_auxiliary);
 }
 
 return erase_redex(net, first_id, second_id, principal_wire,
@@ -579,22 +601,62 @@ foreach (auxiliary : lower_auxiliaries)
  )) return false;
 }
 
-Port[] higher_templates = mem::alloc_array(Port, higher_count);
-Port[] lower_templates = mem::alloc_array(Port, lower_count);
-NetRef[][] higher_rows = mem::alloc_array(NetRef[], lower_count);
+bool committed = false;
+Port[]? pending_higher_templates = alloc::new_array_try(mem, Port, higher_count);
+if (catch pending_higher_templates) { return false; }
+Port[] higher_templates = pending_higher_templates;
 defer mem::free(higher_templates);
+Port[]? pending_lower_templates = alloc::new_array_try(mem, Port, lower_count);
+if (catch pending_lower_templates) { return false; }
+Port[] lower_templates = pending_lower_templates;
 defer mem::free(lower_templates);
-defer mem::free(higher_rows);
+NetRef[][]? pending_higher_rows = alloc::new_array_try(mem, NetRef[], lower_count);
+if (catch pending_higher_rows) { return false; }
+NetRef[][] higher_rows = pending_higher_rows;
+defer
+{
+ if (!committed) foreach (row : higher_rows) mem::free(row);
+ mem::free(higher_rows);
+}
+NetRef[][]? pending_lower_rows = alloc::new_array_try(mem, NetRef[], higher_count);
+if (catch pending_lower_rows) { return false; }
+NetRef[][] lower_rows = pending_lower_rows;
+defer
+{
+ if (!committed) foreach (row : lower_rows) mem::free(row);
+ mem::free(lower_rows);
+}
+foreach (&row : higher_rows)
+{
+ NetRef[]? pending_row = alloc::new_array_try(mem, NetRef, higher_count);
+ if (catch pending_row) { return false; }
+ *row = pending_row;
+}
+foreach (&row : lower_rows)
+{
+ NetRef[]? pending_row = alloc::new_array_try(mem, NetRef, lower_count);
+ if (catch pending_row) { return false; }
+ *row = pending_row;
+}
+usz cells = (usz)higher_count * (usz)lower_count;
+if (!net.nodes.try_reserve((usz)higher_count + (usz)lower_count)
+ || !net.ports.try_reserve(cells * 2)
+ || !net.wires.try_reserve(cells)) return false;
+committed = true;
 
 foreach (idx, auxiliary : higher_auxiliaries)
-higher_templates[idx] = net.ports.get(auxiliary);
+{
+ higher_templates[idx] = net.ports.get(auxiliary);
+}
 foreach (idx, auxiliary : lower_auxiliaries)
-lower_templates[idx] = net.ports.get(auxiliary);
+{
+ lower_templates[idx] = net.ports.get(auxiliary);
+}
 
 // Each lower auxiliary becomes the principal of a higher-level copy.
 foreach (lower_idx, principal : lower_auxiliaries)
 {
- NetRef[] auxiliaries = mem::alloc_array(NetRef, higher_count);
+ NetRef[] auxiliaries = higher_rows[lower_idx];
  int128 adjusted_level = (int128)higher_level
   + (int128)lower_templates[lower_idx].slot.properties.value.delta_level;
  NetRef copy_id = net.nodes.push({
@@ -626,7 +688,7 @@ higher_rows[lower_idx] = auxiliaries;
 // Lower-level copies retain their level and complete the Cartesian wiring.
 foreach (higher_idx, principal : higher_auxiliaries)
 {
- NetRef[] auxiliaries = mem::alloc_array(NetRef, lower_count);
+ NetRef[] auxiliaries = lower_rows[higher_idx];
  NetRef copy_id = net.nodes.push({
   .agent = { .replicator = {
     .principal = principal,
@@ -1511,13 +1573,11 @@ fn bool practical_interact(
  }
  if (type_a == REPLICATOR && type_b == FAN)
  {
-  replicator_fan_reduction(net, node_a_id, node_b_id);
-  return true;
+  return replicator_fan_reduction(net, node_a_id, node_b_id);
  }
  if (type_a == FAN && type_b == REPLICATOR)
  {
-  replicator_fan_reduction(net, node_b_id, node_a_id);
-  return true;
+  return replicator_fan_reduction(net, node_b_id, node_a_id);
  }
  if (type_a == REPLICATOR && type_b == REPLICATOR)
  {

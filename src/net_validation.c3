@@ -175,11 +175,13 @@ fn bool observable_origins_are_valid(Net* net)
  if (count < 2) return true;
  if (count > (usz)sz::max / (usz)ObservableOriginArity::size) return false;
 
- ObservableOriginArity[] first =
-  alloc::new_array(mem, ObservableOriginArity, (sz)count);
- ObservableOriginArity[] second =
-  alloc::new_array(mem, ObservableOriginArity, (sz)count);
+ ObservableOriginArity[]? pending_first = alloc::new_array_try(mem, ObservableOriginArity, (sz)count);
+ if (catch pending_first) { return false; }
+ ObservableOriginArity[] first = pending_first;
  defer alloc::free(mem, first);
+ ObservableOriginArity[]? pending_second = alloc::new_array_try(mem, ObservableOriginArity, (sz)count);
+ if (catch pending_second) { return false; }
+ ObservableOriginArity[] second = pending_second;
  defer alloc::free(mem, second);
  usz cursor = 0;
  for (SlotId id = 0; id < net.nodes.next_id; id++)
@@ -242,7 +244,7 @@ fn bool interfaces_are_valid(Net* net)
    || boundary.slot.type != AUXILIARY
    || boundary.slot.properties.has_value) return false;
 
-  if (first.type == ROOT)
+  if (first.type == ROOT || first.type == RESOURCE_ROOT)
   {
    if (first.name.has_value || boundary.polarity != CHILD) return false;
   }
@@ -282,8 +284,10 @@ fn bool add_port_owner(Net* net, char[] owner_counts, NetRef port_ref) @private
 
 fn bool ports_have_exactly_one_owner(Net* net)
 {
- char[] owner_counts =
-  alloc::new_array(mem, char, (sz)net.ports.next_id);
+ if (net.ports.next_id > (SlotId)sz::max) return false;
+ char[]? pending_owner_counts = alloc::new_array_try(mem, char, (sz)net.ports.next_id);
+ if (catch pending_owner_counts) { return false; }
+ char[] owner_counts = pending_owner_counts;
  defer alloc::free(mem, owner_counts);
  foreach (&count : owner_counts) *count = 0;
 
@@ -394,7 +398,9 @@ fn bool practical_storage_owners_are_unique(Net* net) @private
   has_storage = true;
  }
  if (!has_storage) return true;
- char[] seen = alloc::new_array(mem, char, (sz)(last_owner_id + 1));
+ char[]? pending_seen = alloc::new_array_try(mem, char, (sz)(last_owner_id + 1));
+ if (catch pending_seen) { return false; }
+ char[] seen = pending_seen;
  defer alloc::free(mem, seen);
  foreach (&value : seen) *value = 0;
  for (SlotId node_id = 0; node_id < net.nodes.next_id; node_id++)
@@ -414,9 +420,11 @@ fn bool practical_storage_owners_are_unique(Net* net) @private
 fn bool effect_continuations_are_valid(Net* net)
 {
  if (net.effects.continuations.next_id > (SlotId)sz::max) return false;
- char[] live_commit_counts = alloc::new_array(
+ char[]? pending_live_commit_counts = alloc::new_array_try(
   mem, char, (sz)net.effects.continuations.next_id
  );
+ if (catch pending_live_commit_counts) { return false; }
+ char[] live_commit_counts = pending_live_commit_counts;
  defer alloc::free(mem, live_commit_counts);
  foreach (&count : live_commit_counts) *count = 0;
  for (SlotId id = 0; id < net.effects.continuations.next_id; id++)
@@ -446,7 +454,10 @@ fn bool effect_continuations_are_valid(Net* net)
     || net.nodes.get_ref(continuation.second_replicator).type != REPLICATOR) return false;
   }
   else if (continuation.first_replicator != INVALID_NET_REF
-   || continuation.second_replicator != INVALID_NET_REF) return false;
+   || continuation.second_replicator != INVALID_NET_REF)
+  {
+   return false;
+  }
  }
  if (net.effects.committed > net.effects.commits.len) return false;
  for (usz index = 0; index < net.effects.commits.len; index++)
