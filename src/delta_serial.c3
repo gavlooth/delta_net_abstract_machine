@@ -857,7 +857,8 @@ fn int delta_serial_practical_erase(Net* net, NetRef root_interface,
  while (index < work.used)
  {
   NetRef reference = work.references[index];
-  if (!net.nodes.contains_ref(reference) || net.nodes.get_ref(reference).type != ERASER)
+  Node* node = net.nodes.find_ref(reference);
+  if (!node || node.type != ERASER)
   {
    // The index belongs to a slot, but the work belongs to its generation.
    // Swap removal keeps retirement O(1), without touching any retired node.
@@ -871,11 +872,11 @@ fn int delta_serial_practical_erase(Net* net, NetRef root_interface,
    continue;
   }
   index++;
-  Node* node = net.nodes.get_ref(reference);
   NetRef peer = delta_serial_peer(net, node.agent.eraser.principal);
   Port* port = net.ports.get_ref(peer);
-  if (port.slot.type != PRINCIPAL || !net.nodes.contains_ref(port.node_id)) { continue; }
-  Node* opponent = net.nodes.get_ref(port.node_id);
+  if (port.slot.type != PRINCIPAL) { continue; }
+  Node* opponent = net.nodes.find_ref(port.node_id);
+  if (!opponent) { continue; }
   bool leaf_boundary = is_practical_agent_type(opponent.type)
    || opponent.type == REPLICATOR && opponent.agent.replicator.observable;
   if (!leaf_boundary)

@@ -94,12 +94,14 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   with identical work and graph growth; overlapping timing ranges establish no
   wall-clock speedup or worker scaling from this change.
 - Nullable checked arena lookup consolidates membership and fetch in peer/value
-  traversal while retaining active-generation checks, mutex/coordinator leases
-  and claimed-pointer lifetimes. The recursive control drops from 638.36M to
-  596.93M instruction references with unchanged work. Current substantial
-  one-worker CPU-scheduler runs take 1.891–1.917 seconds; 2/4/8-worker ranges
-  overlap that control at 1.884–2.031 seconds. This still does not establish
-  worker scaling.
+  traversal and the practical eraser sweep, retaining active-generation checks,
+  mutex/coordinator leases and claimed-pointer lifetimes. Blocked erasers remain
+  registered, with unchanged scan order: continuation retirement can enable one
+  without rewiring. The recursive control drops from 638.36M to 596.93M and then
+  573.84M instruction references with unchanged work. Five substantial CPU4 pairs
+  measure 1.876–1.944 seconds before the eraser change and 1.735–1.765 afterward
+  (about 7.13% lower median). A final one-worker scheduling control still overlaps
+  CPU4 timings, so this is less coordinator work, not demonstrated worker scaling.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.
