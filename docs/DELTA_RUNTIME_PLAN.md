@@ -82,6 +82,11 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   serial execution on both CPU4 and Vulkan. Reducing device dependency-discovery
   dispatches from 424,276 to 102,516 preserved its 5,405 rewrites and result; that
   improvement is not CPU scaling or a Vulkan end-to-end benefit.
+- Shared device buffers retain `coherent` as well as disjoint-range `restrict`
+  qualifiers and explicit Vulkan visibility barriers. The attempted non-coherent
+  optimization was reverted because its memory-model equivalence was not proved.
+  Restored-coherence runs pass the bounded device comparisons but remain slower
+  than serial; same-device parity is not a portability proof.
 - Assurance tools under `tools/fuzz/` and `scripts/` remain bounded checks.
   Neither code presence nor a small passing corpus establishes DR-08 scaling,
   cross-backend lifecycle coverage, or universal optimality.

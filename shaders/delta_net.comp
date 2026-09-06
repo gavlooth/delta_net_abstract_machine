@@ -15,11 +15,10 @@
 #endif
 #define MV_DEVICE_SCHEDULE
 layout(local_size_x=32,local_size_y=1,local_size_z=1) in;
-// Descriptors occupy disjoint ranges. Within a phase, non-atomic writes have
-// one claimed owner; cross-phase visibility comes from Vulkan memory barriers.
-// No invocation communicates through an unbarriered non-atomic access.
-layout(set=0,binding=0,std430) restrict buffer NetWords { uint d[]; };
-layout(set=0,binding=1,std430) restrict buffer SchedulerWords { uint s[]; };
+// Descriptors occupy disjoint ranges. Keep shared accesses coherent in addition
+// to the Vulkan barriers that publish claims, rewires and indirect grids.
+layout(set=0,binding=0,std430) coherent restrict buffer NetWords { uint d[]; };
+layout(set=0,binding=1,std430) coherent restrict buffer SchedulerWords { uint s[]; };
 layout(push_constant) uniform Limits { uint retirement_groups; uint reserved; } limits;
 #define CX
 #define CA
