@@ -82,15 +82,23 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
 - Four workload families pass 20 exact-output comparisons through public serial,
   CPU4, JIT, Vulkan, and source-free AOT routes. Assurance passes 163 regressions
   and bounded fuzz campaigns; 55 focused graph/native tests pass under TSan.
-- DR-08 remains unaccepted. The recursive 16-by-depth-4 control still loses to
-  serial execution on both CPU4 and Vulkan. The persistent device scheduler uses
-  322 dispatches for the same 5,405 device rewrites; 20 warm-process device drives
-  take 9.46–9.63 seconds. Five-repeat serial drives take 31.60–41.59 ms and CPU4
-  37.55–44.09 ms. Fewer dispatches and overlapping rewrites are not scaling or
-  Vulkan end-to-end benefit.
+- DR-08 remains unaccepted. On 64 independent depth-16 traversals, a one-worker
+  CPU-scheduler control matches 2/4/8-worker runs at roughly 1.91–2.00 seconds.
+  The apparent improvement over the serial scheduler is scheduling-order gain,
+  not demonstrated worker scaling.
+- On the recursive 16-by-depth-4 control, cached mapped memory reduces warm
+  device drives from 9.24–9.53 seconds to 7.26–7.28 seconds, with the same
+  5,405 rewrites and 322 dispatches. Readback/cleanup falls from about 1.95
+  seconds to 37–41 ms; fence waiting still takes about 7.14 seconds. Initial
+  indexed validation takes about 50 microseconds and has not been removed.
+  These drive timings exclude initialization and do not establish Vulkan
+  end-to-end benefit.
 - Shared device buffers retain `coherent` as well as disjoint-range `restrict`
-  qualifiers and explicit Vulkan visibility barriers. The attempted non-coherent
-  optimization was reverted because its memory-model equivalence was not proved.
+  qualifiers and explicit Vulkan visibility barriers. The attempted removal of
+  shader `coherent` was reverted because its memory-model equivalence was not
+  proved. Host mappings separately prefer cached memory, using explicit full
+  upload/readback visibility and atom-aligned control flush/invalidate operations
+  when not host-coherent; cancellation flushes host state before invalidation.
   One 32-lane workgroup runs bounded persistent cycles; a touched-claim log and
   eraser index avoid repeated bookkeeping scans except on saturation. Preflight
   requires the module's 26,956-byte shared-memory footprint. Same-device parity

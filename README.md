@@ -36,6 +36,9 @@ One execution retains its device, pipeline, and reusable command buffer across
 native host boundaries. One 32-lane workgroup runs bounded scheduling cycles;
 workgroup and Vulkan barriers publish rewrites. A touched-claim log and eraser
 index avoid repeated whole-graph bookkeeping; saturation uses a complete scan.
+Graph buffers prefer CPU-cached host-visible memory. Noncoherent mappings use
+explicit upload/readback visibility and atom-aligned control updates; cancellation
+preserves host-written state before final invalidation.
 Device failure never switches to CPU interpretation.
 
 ## Modules and ordered iteration

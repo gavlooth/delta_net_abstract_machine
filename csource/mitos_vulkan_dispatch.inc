@@ -36,6 +36,14 @@ struct MitosVulkanSession {
  MV_FUNCTIONS(MV_MEMBER)
 #undef MV_MEMBER
 };
+/* Both callers supply a nonempty control field inside the mapped allocation.
+ * Expand to whole cache atoms without extending past that allocation. */
+static VkMappedMemoryRange mv_control_range(VkDeviceMemory memory,VkDeviceSize allocation,
+ VkDeviceSize offset,VkDeviceSize size,VkDeviceSize atom) {
+ VkDeviceSize begin=offset-offset%atom,end=offset+size,padding=(atom-end%atom)%atom;
+ return (VkMappedMemoryRange){.sType=VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,.memory=memory,
+  .offset=begin,.size=padding>allocation-end?VK_WHOLE_SIZE:end+padding-begin};
+}
 /* Graph leases are synchronous. A failed session is poisoned: neither a lost
  * device nor unimported work is retried. Its owner drains workers before deinit. */
 static void mitos_vulkan_session_release(MitosVulkanSession *session) {
@@ -230,10 +238,19 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
   status=mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_OUT_OF_MEMORY,"aligned Vulkan allocation exceeds buffer byte budget");goto done;
  }
  VkPhysicalDeviceMemoryProperties mp;vkGetPhysicalDeviceMemoryProperties(physical,&mp);
- uint32_t memory_type=UINT32_MAX;bool coherent=false;
+ uint32_t memory_type=UINT32_MAX;unsigned memory_score=0;bool coherent=false;
  for(uint32_t i=0;i<mp.memoryTypeCount;i++) if((requirements.memoryTypeBits&(1u<<i)) && (mp.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
-  bool candidate=(mp.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)!=0;
-  if(memory_type==UINT32_MAX || candidate) {memory_type=i;coherent=candidate;if(candidate) break;}
+  VkMemoryPropertyFlags flags=mp.memoryTypes[i].propertyFlags;
+  /* This session does not enable AMD device-coherent memory. */
+  if(flags&VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) continue;
+  bool candidate=(flags&VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)!=0;
+  /* The completed graph is read back on the CPU. Cached memory avoids
+   * uncached reads of the entire image; explicit visibility handles either
+   * coherence mode. Retain the first compatible type at each score. */
+  unsigned score=((flags&VK_MEMORY_PROPERTY_HOST_CACHED_BIT)?2u:0u)+(candidate?1u:0u);
+  if(memory_type==UINT32_MAX || score>memory_score) {
+   memory_type=i;memory_score=score;coherent=candidate;if(score==3u) break;
+  }
  }
  if(memory_type==UINT32_MAX) {status=mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_OUT_OF_MEMORY,"no host-visible storage buffer memory type");goto done;}
  VkMemoryAllocateInfo mai={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=requirements.size,.memoryTypeIndex=memory_type};
@@ -250,6 +267,8 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
   memcpy(&scratch[S_HOST_RECORDS+scratch[S_HOST_COUNT]++*MV_QUEUE_WORDS],record,MV_QUEUE_WORDS*4u);
  }
  VkMappedMemoryRange range={.sType=VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,.memory=memory,.offset=0,.size=VK_WHOLE_SIZE};
+ VkMappedMemoryRange header_range=mv_control_range(memory,requirements.size,0,MV_HEADER*4u,properties.limits.nonCoherentAtomSize);
+ VkMappedMemoryRange stop_range=mv_control_range(memory,requirements.size,scratch_offset+S_STOP*4u,4u,properties.limits.nonCoherentAtomSize);
  VkDescriptorPoolSize pool_size={.type=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=2};
  VkDescriptorPoolCreateInfo dpci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,.maxSets=1,.poolSizeCount=1,.pPoolSizes=&pool_size};
  MV_CHECK(vkCreateDescriptorPool(device,&dpci,NULL,&descriptor_pool));
@@ -287,20 +306,34 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
  vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
  MV_CHECK(vkEndCommandBuffer(command));
  VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&command};
+ /* Publish the complete upload before any partial invalidation. Between
+  * fences the host observes only the header and updates the stop control. */
+ if(!coherent) MV_CHECK(vkFlushMappedMemoryRanges(device,1,&range));
  for(uint32_t dispatch=0;dispatch<config->max_dispatches;dispatch++) {
   if(d[H_STATE]==MV_FAILED || d[H_STATE]==MV_CANCELLED || d[H_STATE]==MV_BOUNDARY || d[H_STATE]==MV_QUIESCENT) break;
   uint32_t remaining=config->max_steps-(d[H_STEPS]-initial_steps);if(!remaining) break;
   uint32_t steps=remaining<config->steps_per_dispatch?remaining:config->steps_per_dispatch;
-  scratch[S_STOP]=d[H_STEPS]+steps;
-  if(!coherent) MV_CHECK(vkFlushMappedMemoryRanges(device,1,&range));
-  while(d[H_STEPS]<scratch[S_STOP]) {
+  /* The stop atom also contains device-owned scheduler words. Refresh it
+   * before the host write so its flush cannot replay stale adjacent words. */
+  if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&stop_range));
+  uint32_t stop=d[H_STEPS]+steps;scratch[S_STOP]=stop;
+  if(!coherent) MV_CHECK(vkFlushMappedMemoryRanges(device,1,&stop_range));
+  while(d[H_STEPS]<stop) {
    if(d[H_STATE]==MV_FAILED || d[H_STATE]==MV_CANCELLED || d[H_STATE]==MV_BOUNDARY || d[H_STATE]==MV_QUIESCENT) break;
-   if(config->cancel && config->cancel(config->cancel_context)) {d[H_CANCEL]=1;d[H_STATE]=MV_CANCELLED;break;}
+   if(config->cancel && config->cancel(config->cancel_context)) {
+    d[H_CANCEL]=1;d[H_STATE]=MV_CANCELLED;
+    /* Preserve these host writes across final full-image invalidation. */
+    if(!coherent) MV_CHECK(vkFlushMappedMemoryRanges(device,1,&header_range));
+    break;
+   }
    MV_CHECK(vkResetFences(device,1,&fence));
    MV_CHECK(vkQueueSubmit(queue,1,&submit,fence));MV_CHECK(vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX));
-   if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&range));
+   if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&header_range));
   }
  }
+ /* Every successful submission has retired. Make the complete image visible
+  * before its existing validation and publication to the caller. */
+ if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&range));
  status=mitos_vulkan_net_validate(mapped,count,diagnostic,capacity);
  if(!status) memcpy(words,mapped,count*4);
  done:
