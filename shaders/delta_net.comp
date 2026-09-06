@@ -4,6 +4,13 @@
 #include "mitos_vulkan_layout.h"
 #include "delta_net_kernels.h"
 #define MV_DEVICE_SCHEDULE
+uint mv_layout_noff;
+uint mv_layout_poff;
+uint mv_layout_woff;
+uint mv_layout_loff;
+uint mv_layout_meta_off;
+uint mv_layout_roff;
+uint mv_layout_qoff;
 layout(local_size_x=32,local_size_y=1,local_size_z=1) in;
 // Descriptors occupy disjoint ranges. Keep their accesses coherent in addition
 // to the phase and Vulkan barriers that publish claims and rewires.
@@ -26,7 +33,7 @@ void mv_note_eraser(uint n);
 // Only lane zero creates or retags agents. New records are append-only during
 // a device lease; record the two in-place eraser conversions explicitly.
 void mv_note_eraser(uint n) {
- uint id=(n-d[H_NOFF])/MV_NODE_WORDS;
+ uint id=(n-MV_NOFF)/MV_NODE_WORDS;
  if(s[S_ERASER_VALID]==0u || id>=s[S_ERASER_SCANNED]) return;
  uint count=s[S_ERASER_COUNT],at=count;
  while(at!=0u && s[S_ERASER_NODES+at-1u]>id) at--;
@@ -61,7 +68,7 @@ void mv_phase_merge() {
 }
 void mv_phase_pair() {
  if(s[S_MODE]!=S_PAIR || !mv_serial_valid()) return;
- uint n=s[S_NODE],q=d[H_QOFF],peer=mv_p(mv_other(d[n+5u]));
+ uint n=s[S_NODE],q=MV_QOFF,peer=mv_p(mv_other(d[n+5u]));
  uint action=0u;
  if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u && mv_host_pending(d[peer+4u])==0u) action=mv_rewrite(d[q]);
  if(action!=0u) {s[S_ACTION]=action;s[S_MODE]=S_RESULT;}
@@ -114,6 +121,15 @@ void mv_persistent_batch(uint lane) {
 }
 void main() {
  uint lane=gl_LocalInvocationID.x;
+ // The host publishes a canonical fixed layout before each dispatch. Never
+ // cache mutable counts, graph records, or type-table contents here.
+ mv_layout_noff=d[H_NOFF];
+ mv_layout_poff=d[H_POFF];
+ mv_layout_woff=d[H_WOFF];
+ mv_layout_loff=d[H_LOFF];
+ mv_layout_meta_off=d[H_META_OFF];
+ mv_layout_roff=d[H_ROFF];
+ mv_layout_qoff=d[H_QOFF];
  // The host's existing Vulkan barrier publishes lease initialization, S_STOP
  // updates and the previous dispatch's saved prefix before this uniform load.
  for(uint index=lane;index<S_CLAIM_WORDS;index+=32u) s[index]=scheduler[index];

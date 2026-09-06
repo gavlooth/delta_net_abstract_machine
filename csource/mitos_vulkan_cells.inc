@@ -1,5 +1,5 @@
 uint mv_cells(CX uint n,uint op) {
- uint metadata=d[H_META_OFF]+d[op+10u],ordinal=d[metadata],element=d[metadata+1u],cell_type=d[metadata+2u],arity=d[op+1u];
+ uint metadata=MV_META_OFF+d[op+10u],ordinal=d[metadata],element=d[metadata+1u],cell_type=d[metadata+2u],arity=d[op+1u];
  if(ordinal>3u || arity!=(ordinal==2u?2u:1u)) return 3u;
  uint owner=MV_NONE,holder=MV_NONE;
  if(ordinal!=0u) {
@@ -21,7 +21,7 @@ uint mv_cells(CX uint n,uint op) {
  if(ordinal==0u) {
   uint holder_id=mv_fresh(CA MV_CELL,1u,0u),cell_id=mv_fresh(CA MV_CELL,0u,0u);holder=mv_n(CA holder_id);owner=mv_n(CA cell_id);
   d[holder+16u]=cell_type;d[owner+16u]=cell_type;d[owner+22u]=holder_id;d[owner+28u]=element;d[owner+29u]=cell_id;d[owner+25u]=1u;
-  uint root_index=d[H_ROOTS]++,root=d[H_ROFF]+root_index*MV_ROOT_WORDS,port=mv_port(CA MV_NONE,0u,1u,MV_NONE);
+  uint root_index=d[H_ROOTS]++,root=MV_ROFF+root_index*MV_ROOT_WORDS,port=mv_port(CA MV_NONE,0u,1u,MV_NONE);
   d[root]=port;d[root+1u]=2u;d[root+2u]=1u;d[root+3u]=0u;d[owner+24u]=root_index;
   mv_connect(CA port,d[holder+5u]);mv_move(CA mv_aux(CA n,0u),mv_aux(CA holder,0u));mv_connect(CA d[owner+5u],mv_aux(CA call,1u));
  } else {

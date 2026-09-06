@@ -1,5 +1,5 @@
 uint mv_match(CX uint n,uint op) {
- uint count=d[op+13u],arity=d[op+1u],entries=d[H_META_OFF]+d[op+12u];
+ uint count=d[op+13u],arity=d[op+1u],entries=MV_META_OFF+d[op+12u];
  if(d[op+2u]!=0u || arity!=count+1u || d[n+7u]!=arity+2u) return 3u;
  uint wrapped=mv_value_at(CA mv_aux(CA n,0u)),value=mv_unwrap(CA wrapped);if(value==MV_NONE) return 3u;
  if(d[value+4u]==0u) return 0u;

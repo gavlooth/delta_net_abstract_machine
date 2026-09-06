@@ -96,13 +96,13 @@ uint mv_perform(CX uint n,uint op) {
   uint argument=mv_value_at(CA mv_aux(CA n,i));if(!mv_ready(CA argument)) {d[H_ERROR_NODE]=mv_aux(CA n,i);return 0u;}
   uint bare=mv_unwrap(CA argument);if(bare==MV_NONE || d[bare+4u]==0u) return 3u;
   uint actual=mv_runtime_type(CA bare);if(actual==0u) return 0u;
-  if(!mv_compatible(CA actual,d[d[H_META_OFF]+d[op+12u]+i])) return 3u;
+  if(!mv_compatible(CA actual,d[MV_META_OFF+d[op+12u]+i])) return 3u;
  }
  uint cursor=mv_aux(CA n,arity+1u),selected=MV_NONE,clause=MV_NONE;bool ended=false;
  for(uint depth=0u;depth<512u;depth++) {
   uint scope=mv_scope(CA cursor);if(scope==MV_NONE) {d[H_ERROR_NODE]=cursor;return 0u;}
   if(scope==MV_NONE-1u) return 3u;if(d[scope+4u]==MV_I64) {ended=true;break;}
-  uint handler=mv_op(CA d[scope+17u]),table=d[H_META_OFF]+d[handler+12u];bool handles=false;
+  uint handler=mv_op(CA d[scope+17u]),table=MV_META_OFF+d[handler+12u];bool handles=false;
   for(uint i=0u;i<d[handler+13u];i++) {
    uint entry=table+i*8u;if(d[entry]!=d[op+14u]) continue;handles=true;
    if(d[entry+1u]==d[op+15u]) {selected=scope;clause=i;break;}
@@ -111,9 +111,9 @@ uint mv_perform(CX uint n,uint op) {
   cursor=mv_aux(CA scope,0u);
  }
  if(!ended) return 2u;if(selected==MV_NONE) return d[op+9u]==1u?mv_cells(CA n,op):5u;
- uint handler=mv_op(CA d[selected+17u]),entry=d[H_META_OFF]+d[handler+12u]+clause*8u;
+ uint handler=mv_op(CA d[selected+17u]),entry=MV_META_OFF+d[handler+12u]+clause*8u;
  if(d[entry+2u]!=arity || d[entry+3u]!=d[op+4u] || d[entry+4u]!=d[op+8u]) return 3u;
- for(uint i=0u;i<arity;i++) if(d[d[H_META_OFF]+d[entry+6u]+i]!=d[d[H_META_OFF]+d[op+12u]+i]) return 3u;
+ for(uint i=0u;i<arity;i++) if(d[MV_META_OFF+d[entry+6u]+i]!=d[MV_META_OFF+d[op+12u]+i]) return 3u;
  uint call_arity=arity+(d[handler+14u]!=0u?2u:1u),function=mv_value_at(CA mv_aux(CA selected,clause+3u));
  if(function==MV_NONE) {d[H_ERROR_NODE]=mv_aux(CA selected,clause+3u);return 0u;}
  if(mv_callable(CA function,call_arity)==MV_NONE) return 3u;

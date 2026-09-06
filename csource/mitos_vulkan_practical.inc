@@ -3,8 +3,8 @@ bool mv_kind(uint k) {
  return k<=2u || k==MV_I64 || k==MV_STRING || k==MV_CONSTRUCTOR || k==MV_TYPE || k==MV_ARRAY
   || k==MV_OPERATION || k==MV_DEMAND || k==MV_FUNCTION || k==MV_HANDLER || k==MV_BRANCH || k==MV_CURSOR || k==MV_RESUMPTION || k==MV_CELL;
 }
-uint mv_op(CX uint descriptor) { return d[H_META_OFF]+descriptor*MV_OP_WORDS; }
-uint mv_sig(CX uint descriptor) { return d[H_META_OFF]+d[H_OP_COUNT]*MV_OP_WORDS+descriptor*MV_SIG_WORDS; }
+uint mv_op(CX uint descriptor) { return MV_META_OFF+descriptor*MV_OP_WORDS; }
+uint mv_sig(CX uint descriptor) { return MV_META_OFF+d[H_OP_COUNT]*MV_OP_WORDS+descriptor*MV_SIG_WORDS; }
 #include "mitos_vulkan_types.inc"
 void mv_move(CX uint from, uint to) {
  uint a=mv_p(CA from),b=mv_p(CA to),w=mv_w(CA d[a+5u]);
@@ -203,10 +203,10 @@ uint mv_merge(CX uint n) {
     uint port=mv_aux(CA a,i);
     if(port==mv_other(CA p)) {
      for(uint j=0u;j<count;j++) {
-      uint child=mv_aux(CA n,j),cp=mv_p(CA child);d[d[H_LOFF]+start+used++]=child;d[cp+4u]=d[peer+4u];
+      uint child=mv_aux(CA n,j),cp=mv_p(CA child);d[MV_LOFF+start+used++]=child;d[cp+4u]=d[peer+4u];
       mv_set64(CA cp+10u,mv_u64(CA cp+10u)+uint64_t(offset));
      }
-    } else d[d[H_LOFF]+start+used++]=port;
+    } else d[MV_LOFF+start+used++]=port;
    }
    uint bridge=mv_other(CA p);d[mv_w(CA d[mv_p(CA p)+5u])+2u]=0u;d[mv_p(CA p)+2u]=0u;d[mv_p(CA bridge)+2u]=0u;d[n+2u]=0u;
    d[a+6u]=start;d[a+7u]=used;
@@ -246,7 +246,7 @@ uint mv_call(CX uint n,uint op) {
  }
  for(uint i=1u;i<operands;i++) {
   uint actual=mv_runtime_type(CA mv_value_at(CA mv_aux(CA n,i)));
-  if(!mv_unify(CA d[d[H_META_OFF]+d[sx+1u]+i-1u],actual,bindings,true)) return 3u;
+  if(!mv_unify(CA d[MV_META_OFF+d[sx+1u]+i-1u],actual,bindings,true)) return 3u;
  }
  uint result_type=mv_resolve(CA d[sx],bindings);if(result_type==0u) return 3u;
  for(uint i=0u;i<fresh;i++) {
@@ -360,7 +360,7 @@ uint mv_leaf(CX uint n) {
  uint types=d[H_TYPE_COUNT],arguments=d[H_TYPE_EXT]==0u?0u:mv_tx(CA 4u);
  uint status=mv_leaf_rule(CA n);
  if(status!=1u && status!=4u && d[H_TYPE_EXT]!=0u) {
-  d[H_TYPE_COUNT]=types;d[d[H_META_OFF]+d[H_TYPE_EXT]+4u]=arguments;
+  d[H_TYPE_COUNT]=types;d[MV_META_OFF+d[H_TYPE_EXT]+4u]=arguments;
  }
  if(d[H_RULE_ERROR]==8u) return 2u;
  /* A blocked practical operand may meet a duplicator at an auxiliary rather

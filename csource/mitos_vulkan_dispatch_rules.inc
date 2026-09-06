@@ -4,14 +4,14 @@ bool mv_signature_matches(CX uint n,uint signature,uint arity) {
  if(d[sx+2u]!=0u) return false;
  for(uint i=0u;i<arity;i++) {
   uint value=mv_value_at(CA mv_aux(CA n,i));
-  if(value==MV_NONE || !mv_unify(CA d[d[H_META_OFF]+d[sx+1u]+i],mv_runtime_type(CA value),bindings,true)) return false;
+  if(value==MV_NONE || !mv_unify(CA d[MV_META_OFF+d[sx+1u]+i],mv_runtime_type(CA value),bindings,true)) return false;
  }
  return true;
 }
 bool mv_tuple_contained(CX uint a,uint b,uint arity) {
  uint ax=mv_sx(CA a),bx=mv_sx(CA b);MV_LOCAL(first,256,P_BINDINGS);for(uint i=0u;i<256u;i++) MV_AT(first,i)=MV_NONE;
  for(uint i=0u;i<arity;i++)
-  if(!mv_patterns_contained(CA d[d[H_META_OFF]+d[ax+1u]+i],d[d[H_META_OFF]+d[bx+1u]+i],first)) return false;
+  if(!mv_patterns_contained(CA d[MV_META_OFF+d[ax+1u]+i],d[MV_META_OFF+d[bx+1u]+i],first)) return false;
  return true;
 }
 bool mv_more_specific(CX uint a,uint b,uint arity) {
@@ -44,11 +44,11 @@ void mv_instantiate(CX uint t,uint destination) {
   if(d[target+2u]==0u) continue;
   d[target]=1u;d[target+1u]=0u;d[target+3u]=0u;d[target+4u]+=pb;d[target+5u]+=pb;
  }
- for(uint i=0u;i<d[t+H_LINKS];i++) d[d[H_LOFF]+lb+i]=d[t+d[t+H_LOFF]+i]+pb;
+ for(uint i=0u;i<d[t+H_LINKS];i++) d[MV_LOFF+lb+i]=d[t+d[t+H_LOFF]+i]+pb;
  uint root=pb+d[t+d[t+H_ROFF]];mv_move(CA root,destination);d[mv_p(CA root)+2u]=0u;
 }
 uint mv_generic(CX uint n,uint op) {
- uint arity=d[op+1u],count=d[op+11u],list=d[H_META_OFF]+d[op+10u];
+ uint arity=d[op+1u],count=d[op+11u],list=MV_META_OFF+d[op+10u];
  if(d[op+2u]!=0u || d[n+7u]!=arity+2u) return 3u;
  uint selected=MV_NONE;
  for(uint i=0u;i<count;i++) {
@@ -69,8 +69,8 @@ uint mv_generic(CX uint n,uint op) {
  }
  if(selected==MV_NONE) {d[H_RULE_ERROR]=6u;return 3u;}
  uint template_index=d[list+selected*2u+1u];if(template_index==MV_NONE) return 0u;
- uint offset=d[d[H_META_OFF]+d[H_TEMPLATE_OFF]+template_index];if(offset==MV_NONE) return 0u;
- uint t=d[H_META_OFF]+offset;
+ uint offset=d[MV_META_OFF+d[H_TEMPLATE_OFF]+template_index];if(offset==MV_NONE) return 0u;
+ uint t=MV_META_OFF+offset;
  if(d[t+H_NODES]==MV_NONE || d[t+H_PORTS]>MV_NONE-arity-4u || d[t+H_LINKS]>MV_NONE-arity-3u
   || !mv_space(CA d[t+H_NODES]+1u,d[t+H_PORTS]+arity+4u,d[t+H_WIRES],d[t+H_LINKS]+arity+3u)) return 2u;
  uint next=mv_n(CA mv_fresh(CA MV_OPERATION,arity+3u,0u));

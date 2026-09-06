@@ -31,8 +31,8 @@ uint mv_for_each_begin(CX uint n,uint op) {
  }
  uint t=mv_td(CA d[array+16u]);
  if(d[t]!=2u || d[t+2u]!=8u || d[t+5u]!=1u) return 3u;
- uint element=d[d[H_META_OFF]+d[t+4u]];
- if(!mv_unify(CA d[d[H_META_OFF]+d[sx+1u]],element,bindings,true) || mv_resolve(CA d[sx],bindings)==0u) return 3u;
+ uint element=d[MV_META_OFF+d[t+4u]];
+ if(!mv_unify(CA d[MV_META_OFF+d[sx+1u]],element,bindings,true) || mv_resolve(CA d[sx],bindings)==0u) return 3u;
  MV_LOCAL(origins,128,P_COORDS);MV_LOCAL(branches,64,P_COORDS+128u);uint coordinates=mv_assignments(CA input,origins,branches,0u);
  if(coordinates<MV_NONE-1u) coordinates=mv_assignments(CA action,origins,branches,coordinates);
  if(coordinates>=MV_NONE-1u) return coordinates==MV_NONE?2u:3u;

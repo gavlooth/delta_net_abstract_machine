@@ -68,7 +68,7 @@ bool mv_frontier_value(uint value) {
  return true;
 }
 bool mv_frontier_call(uint n) {
- if(d[n+4u]!=MV_OPERATION || mv_host_pending((n-d[H_NOFF])/MV_NODE_WORDS)!=0u) return false;
+ if(d[n+4u]!=MV_OPERATION || mv_host_pending((n-MV_NOFF)/MV_NODE_WORDS)!=0u) return false;
  uint peer=mv_p(mv_other(d[n+5u]));
  if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u) {
   uint kind=d[mv_n(d[peer+4u])+4u];if(kind==0u || kind==2u) return false;
@@ -80,21 +80,21 @@ bool mv_frontier_call(uint n) {
  uint sig=mv_sig(d[function+17u]),sx=mv_sx(sig);
  if(d[sig+7u]==0u || d[sig]!=d[op+2u] || d[sig+1u]!=operands-1u || d[sig+3u]!=0u
   || d[sx+2u]!=0u || d[function+7u]!=d[sig+2u]+1u
-  || d[function+7u]+arity>1025u || d[d[H_META_OFF]+d[sx]]>1u) return false;
+  || d[function+7u]+arity>1025u || d[MV_META_OFF+d[sx]]>1u) return false;
  for(uint i=1u;i<d[function+7u];i++) if(!mv_frontier_value(mv_value_at(mv_aux(function,i)))) return false;
  for(uint i=1u;i<arity;i++) {
   uint value=mv_value_at(mv_aux(n,i));
   if(value==MV_NONE || mv_unwrap(value)!=value || !mv_ready(value)) return false;
   if(i<operands) {
    if(!mv_frontier_value(value)) return false;
-   uint pattern=d[H_META_OFF]+d[d[H_META_OFF]+d[sx+1u]+i-1u];
+   uint pattern=MV_META_OFF+d[MV_META_OFF+d[sx+1u]+i-1u];
    if(d[pattern]>1u || (d[pattern]==1u && !mv_compatible(d[value+16u],d[pattern+1u]))) return false;
   }
  }
  return true;
 }
 void mv_frontier_enqueue(uint wire) {
- uint w=mv_w(wire),q=d[H_QOFF]+d[H_FRONTIER_COUNT]++*MV_QUEUE_WORDS;
+ uint w=mv_w(wire),q=MV_QOFF+d[H_FRONTIER_COUNT]++*MV_QUEUE_WORDS;
  d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_QUEUED;d[w+6u]=s[S_EPOCH];
 }
 void mv_frontier_prepare(uint stop) {
@@ -106,7 +106,7 @@ void mv_frontier_prepare(uint stop) {
  d[H_DEFERRED]=0u;d[H_HOST_COUNT]=0u;
  s[S_CLAIM_COUNT]=0u;mv_refresh_erasers();
  mv_traversal_begin();
- uint used=mv_frontier_push(d[d[H_ROFF]+d[H_ROOT_INDEX]*MV_ROOT_WORDS],0u),visited=0u;
+ uint used=mv_frontier_push(d[MV_ROFF+d[H_ROOT_INDEX]*MV_ROOT_WORDS],0u),visited=0u;
  uint maximum=min(d[H_QCAP],stop-d[H_STEPS]);
  /* With no queued pair this loop visits every node without mutation. Retain
   * its live-eraser upper bound for the descending serial scan; in particular,
@@ -127,10 +127,10 @@ void mv_frontier_prepare(uint stop) {
   uint n=mv_n(d[p+4u]),principal=d[n+5u],pp=mv_p(principal),wire=d[pp+5u],w=mv_w(wire),kind=d[n+4u];
   if(d[w+6u]!=s[S_EPOCH] && mv_parallel_eligible(wire)) mv_frontier_enqueue(wire);
   if(incoming==principal && d[H_FRONTIER_COUNT]==1u && s[S_PREPARATIONS]<32u && mv_frontier_call(n)) {
-   uint q=d[H_QOFF];
+   uint q=MV_QOFF;
    d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_INFLIGHT;
    d[H_FRONTIER_COUNT]=0u;d[H_QUEUED]=1u;d[H_INFLIGHT]=1u;
-   s[S_ROOT]=mv_other(d[d[H_ROFF]+d[H_ROOT_INDEX]*MV_ROOT_WORDS]);
+   s[S_ROOT]=mv_other(d[MV_ROFF+d[H_ROOT_INDEX]*MV_ROOT_WORDS]);
    s[S_USED]=0u;s[S_ERASER_CURSOR]=0u;s[S_INCOMING]=principal;s[S_NODE]=n;
    s[S_MODE]=S_LEAF;s[S_PREPARATIONS]++;return;
   }
@@ -190,12 +190,12 @@ bool mv_frontier_valid(uint q) {
 }
 void mv_frontier_claim(uint index) {
  if(index>=d[H_FRONTIER_COUNT]) return;
- uint q=d[H_QOFF]+index*MV_QUEUE_WORDS,priority=MV_NONE-index;
+ uint q=MV_QOFF+index*MV_QUEUE_WORDS,priority=MV_NONE-index;
  if(mv_frontier_valid(q)) mv_footprint(d[q],priority,true);
 }
 void mv_frontier_select(uint index) {
  if(index>=d[H_FRONTIER_COUNT]) return;
- uint q=d[H_QOFF]+index*MV_QUEUE_WORDS,priority=MV_NONE-index;
+ uint q=MV_QOFF+index*MV_QUEUE_WORDS,priority=MV_NONE-index;
  bool winner=mv_frontier_valid(q) && mv_footprint(d[q],priority,false);
  if(winner) {
   d[q+3u]=MV_QUEUE_INFLIGHT;uint concurrent_count=atomicAdd(d[H_INFLIGHT],1u)+1u;atomicMax(d[H_PEAK_CLAIMS],concurrent_count);
@@ -223,7 +223,7 @@ uint mv_parallel_apply(uint wire) {
  return 1u;
 }
 void mv_frontier_rewrite(uint index) {
- if(index>=d[H_FRONTIER_COUNT]) return;uint q=d[H_QOFF]+index*MV_QUEUE_WORDS;
+ if(index>=d[H_FRONTIER_COUNT]) return;uint q=MV_QOFF+index*MV_QUEUE_WORDS;
  if(d[q+3u]!=MV_QUEUE_INFLIGHT) return;
  uint concurrent_count=atomicAdd(d[H_ACTIVE_REWRITES],1u)+1u;atomicMax(d[H_PEAK_REWRITES],concurrent_count);memoryBarrierBuffer();
  uint action=mv_frontier_valid(q)?mv_parallel_apply(d[q]):3u;

@@ -2,7 +2,7 @@
  * rewrite: the host must authenticate and publish its request exactly once. */
 void mv_native_boundary(CX uint boundary) {
  if(d[H_HOST_CAP]==0u) {d[H_STATE]=MV_FAILED;d[H_ERROR]=MV_ERROR_CAPACITY;d[H_FAILED]++;return;}
- uint h=d[H_HOST_OFF];d[h]=(boundary-d[H_NOFF])/MV_NODE_WORDS;
+ uint h=d[H_HOST_OFF];d[h]=(boundary-MV_NOFF)/MV_NODE_WORDS;
  d[h+1u]=d[boundary];d[h+2u]=d[boundary+1u];d[h+3u]=MV_ERROR_UNSUPPORTED;d[H_HOST_COUNT]=1u;
  d[H_STATE]=MV_BOUNDARY;d[H_ERROR]=MV_ERROR_UNSUPPORTED;
 }
@@ -40,7 +40,7 @@ void mv_batch(CX uint limit) {
   d[H_QUEUED]=0u;d[H_DEFERRED]=0u;d[H_HOST_COUNT]=0u;
   for(uint i=0u;i<d[H_PORTS];i++) d[mv_p(CA i)+13u]=0u;
   uint pending[512];uint used=0u;uint boundary=MV_NONE;
-  uint root=mv_other(CA d[d[H_ROFF]+d[H_ROOT_INDEX]*MV_ROOT_WORDS]);
+  uint root=mv_other(CA d[MV_ROFF+d[H_ROOT_INDEX]*MV_ROOT_WORDS]);
   pending[used++]=root;bool changed=false;
   uint eraser_cursor=d[H_NODES];
   while(used!=0u || eraser_cursor!=0u) {
@@ -53,7 +53,7 @@ void mv_batch(CX uint limit) {
    uint n=mv_n(CA d[p+4u]),principal=d[n+5u],pp=mv_p(CA principal);
    uint peer=mv_p(CA mv_other(CA principal)),wire=d[pp+5u],w=mv_w(CA wire);
    if(d[H_QCAP]==0u) {d[H_STATE]=MV_FAILED;d[H_ERROR]=MV_ERROR_CAPACITY;d[H_FAILED]++;return;}
-   uint q=d[H_QOFF];d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_QUEUED;
+   uint q=MV_QOFF;d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_QUEUED;
    d[H_QUEUED]=1u;d[q+3u]=MV_QUEUE_INFLIGHT;d[H_INFLIGHT]=1u;
    uint action=mv_merge(CA n);
    if(action==0u && d[peer+4u]!=MV_NONE && d[peer+6u]==0u) action=mv_rewrite(CA wire);
@@ -83,7 +83,7 @@ void mv_batch(CX uint limit) {
    if(action==1u) {d[q+3u]=MV_QUEUE_COMPLETED;d[H_COMPLETED]++;d[H_STEPS]++;changed=true;break;}
    if(action==2u || action==3u) {
     d[q+3u]=MV_QUEUE_FAILED;d[H_STATE]=MV_FAILED;d[H_ERROR]=action==2u?MV_ERROR_CAPACITY:MV_ERROR_RULE;
-    d[H_ERROR_NODE]=(n-d[H_NOFF])/MV_NODE_WORDS;d[H_FAILED]++;return;
+    d[H_ERROR_NODE]=(n-MV_NOFF)/MV_NODE_WORDS;d[H_FAILED]++;return;
    }
    d[q+3u]=MV_QUEUE_DEFERRED;d[H_DEFERRED]=1u;
    if(action==5u) {mv_native_boundary(CA n);return;}
@@ -121,7 +121,7 @@ uint mv_host_pending(uint owner) {
 }
 bool mv_host_touches(uint n) {
  if(s[S_HOST_COUNT]==0u) return false;
- if(mv_host_pending((n-d[H_NOFF])/MV_NODE_WORDS)!=0u) return true;
+ if(mv_host_pending((n-MV_NOFF)/MV_NODE_WORDS)!=0u) return true;
  for(uint i=0u;i<=d[n+7u];i++) {
   uint port=i==0u?d[n+5u]:mv_aux(n,i-1u);
   if(mv_host_pending(d[mv_p(mv_other(port))+4u])!=0u) return true;
@@ -151,7 +151,7 @@ void mv_serial_begin() {
  d[H_DISPATCHES]++;d[H_STATE]=MV_YIELDED;
  d[H_QUEUED]=0u;d[H_DEFERRED]=0u;d[H_HOST_COUNT]=0u;
  mv_traversal_begin();
- s[S_ROOT]=mv_other(d[d[H_ROFF]+d[H_ROOT_INDEX]*MV_ROOT_WORDS]);
+ s[S_ROOT]=mv_other(d[MV_ROFF+d[H_ROOT_INDEX]*MV_ROOT_WORDS]);
  s[S_USED]=1u;s[S_PENDING]=s[S_ROOT];s[S_BOUNDARY]=MV_NONE;s[S_MODE]=S_SCAN;
 }
 void mv_serial_boundary() {
@@ -207,14 +207,14 @@ void mv_serial_scan() {
   if(d[H_QCAP]==0u) {
    d[H_STATE]=MV_FAILED;d[H_ERROR]=MV_ERROR_CAPACITY;d[H_FAILED]++;s[S_MODE]=S_IDLE;return;
   }
-  uint q=d[H_QOFF];d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_INFLIGHT;
+  uint q=MV_QOFF;d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_INFLIGHT;
   d[H_QUEUED]=1u;d[H_INFLIGHT]=1u;s[S_INCOMING]=incoming;s[S_NODE]=n;s[S_MODE]=S_MERGE;
   return;
  }
  mv_serial_boundary();
 }
 bool mv_serial_valid() {
- uint q=d[H_QOFF],wire=d[q],n=s[S_NODE];
+ uint q=MV_QOFF,wire=d[q],n=s[S_NODE];
  if(wire<d[H_WIRES]) {
   uint w=mv_w(wire);
   if(d[w+2u]!=0u && d[w]==d[q+1u] && d[w+1u]==d[q+2u] && d[n+2u]!=0u
@@ -225,7 +225,7 @@ bool mv_serial_valid() {
 void mv_serial_finish() {
  if(s[S_MODE]!=S_RESULT) return;
  uint n=s[S_NODE],incoming=s[S_INCOMING],principal=d[n+5u],pp=mv_p(principal);
- uint action=s[S_ACTION],q=d[H_QOFF],used=s[S_USED];
+ uint action=s[S_ACTION],q=MV_QOFF,used=s[S_USED];
  if(action==0u && (d[n+4u]>2u || (d[n+4u]==0u&&d[n+11u]!=0u))) {
   if(d[H_ERROR_NODE]!=MV_NONE) {
    if(used==512u) action=2u;else s[S_PENDING+used++]=mv_other(d[H_ERROR_NODE]);
@@ -251,7 +251,7 @@ void mv_serial_finish() {
  }
  if(action==2u || action==3u) {
   d[q+3u]=MV_QUEUE_FAILED;d[H_STATE]=MV_FAILED;d[H_ERROR]=action==2u?MV_ERROR_CAPACITY:MV_ERROR_RULE;
-  d[H_ERROR_NODE]=(n-d[H_NOFF])/MV_NODE_WORDS;d[H_FAILED]++;s[S_MODE]=S_IDLE;return;
+  d[H_ERROR_NODE]=(n-MV_NOFF)/MV_NODE_WORDS;d[H_FAILED]++;s[S_MODE]=S_IDLE;return;
  }
  d[q+3u]=MV_QUEUE_DEFERRED;d[H_DEFERRED]=1u;
  if(action==5u) {s[S_MODE]=S_IDLE;mv_native_boundary(n);return;}

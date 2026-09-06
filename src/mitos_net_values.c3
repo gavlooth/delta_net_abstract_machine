@@ -407,6 +407,7 @@ fn sz delta_net_result_assignments(DeltaNetRuntime* runtime, NetRef[] values,
  if (runtime.failed) { return -1; }
  if (values.len > DELTA_NET_MAX_ALTERNATIVES + 3)
  { delta_net_fail(runtime, "Result provenance exceeds its operand bound"); return -1; }
+ // `used` is the initialized prefix; callers need not clear the capacity.
  usz used = 0;
  foreach (value : values)
  {
@@ -426,7 +427,7 @@ fn sz delta_net_result_assignments(DeltaNetRuntime* runtime, NetRef[] values,
 
 fn sz delta_net_result_assignment_count(DeltaNetRuntime* runtime, NetRef[] values)
 {
- DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments;
+ DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments @noinit;
  return delta_net_result_assignments(runtime, values, assignments[..]);
 }
 
@@ -446,7 +447,7 @@ fn void delta_net_connect_result_wrappers(Net* net, NetRef value_port, NetRef[] 
 fn bool delta_net_stage_result_assignments(DeltaNetRuntime* runtime, DeltaNetStage* stage,
  NetRef value_port, NetRef[] values)
 {
- DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments;
+ DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments @noinit;
  sz count = delta_net_result_assignments(runtime, values, assignments[..]);
  if (count < 0) { return false; }
  if (!count) { return true; }

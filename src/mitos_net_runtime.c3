@@ -353,7 +353,8 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  usz applications = captures + (usz)signature.type_variables.len + (usz)operation.auxiliaries.len - 1;
  if (!applications || applications > 1024)
  { return delta_net_rule_error(runtime, "Function application exceeds its argument bound", span); }
- NetRef[1024] provenance_values;
+ // Each @noinit buffer below is read only within its written prefix.
+ NetRef[1024] provenance_values @noinit;
  usz provenance_count = 0;
  if (!signature.internal)
  {
@@ -372,7 +373,7 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  if (!commit) { return result; }
  mitos::TypeBinding[mitos::MITOS_MAX_METHOD_VARIABLES] bindings;
  usz binding_count = 0;
- mitos::TypeId[1024] actual_types;
+ mitos::TypeId[1024] actual_types @noinit;
  for (usz index = 1; index < operands; index++)
  {
   actual_types[index - 1] = delta_net_runtime_type(runtime,
@@ -386,8 +387,8 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  DeltaNetStage stage;
  if (!stage.init(runtime, staging)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  defer stage.deinit();
- NetRef[1024] calls;
- NetRef[1024] arguments;
+ NetRef[1024] calls @noinit;
+ NetRef[1024] arguments @noinit;
  for (usz index = 0; index < applications; index++)
  {
   calls[index] = stage.keep(delta_net_new_fan(runtime, CHILD));
@@ -402,7 +403,7 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   arguments[index] = boundary.principal;
   connect(net, boundary.auxiliaries[0], net.nodes.get_ref(calls[index]).agent.fan.right);
  }
- NetRef[mitos::MITOS_MAX_METHOD_VARIABLES] type_values;
+ NetRef[mitos::MITOS_MAX_METHOD_VARIABLES] type_values @noinit;
  foreach (index, name : signature.type_variables)
  {
   mitos::TypeId actual;
@@ -697,8 +698,14 @@ fn bool delta_net_preparable_value(DeltaNetRuntime* runtime, NetRef reference, u
 fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
 {
  DeltaNetRuntime* runtime = (DeltaNetRuntime*)context;
- if (!runtime || runtime.net != net || runtime.failed || !net.ports.contains_ref(incoming)
-  || !runtime.effects) { return false; }
+ if (!runtime || runtime.net != net || runtime.failed || !runtime.effects) { return false; }
+ // The scheduler enters callbacks without leases. This classifier only reads
+ // graph/dispatch metadata; it never invokes foreign code. Acquire once for
+ // the whole probe instead of locking every generation-checked arena lookup.
+ bool coordinator = !net.nodes.has_coordinator();
+ if (coordinator) delta_serial_coordinator_begin(net);
+ defer if (coordinator) delta_serial_coordinator_end(net);
+ if (!net.ports.contains_ref(incoming)) { return false; }
  Port* port = net.ports.get_ref(incoming);
  if (!net.nodes.contains_ref(port.node_id)) { return false; }
  Node* node = net.nodes.get_ref(port.node_id);

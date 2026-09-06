@@ -1,9 +1,28 @@
 /* Compiled as C for the indexed reference and GLSL for device execution.
  * CX/CA pass the word buffer in C; GLSL uses its descriptor-backed array. */
-uint mv_n(CX uint i) { return d[H_NOFF] + i * MV_NODE_WORDS; }
-uint mv_p(CX uint i) { return d[H_POFF] + i * MV_PORT_WORDS; }
-uint mv_w(CX uint i) { return d[H_WOFF] + i * MV_WIRE_WORDS; }
-uint mv_aux(CX uint n, uint i) { return d[d[H_LOFF] + d[n+6u] + i]; }
+/* Layout offsets are immutable throughout a validated device lease. Counts
+ * and type-table contents remain live; only these seven addresses are cached. */
+#ifdef MV_DEVICE_SCHEDULE
+#define MV_NOFF mv_layout_noff
+#define MV_POFF mv_layout_poff
+#define MV_WOFF mv_layout_woff
+#define MV_LOFF mv_layout_loff
+#define MV_META_OFF mv_layout_meta_off
+#define MV_ROFF mv_layout_roff
+#define MV_QOFF mv_layout_qoff
+#else
+#define MV_NOFF d[H_NOFF]
+#define MV_POFF d[H_POFF]
+#define MV_WOFF d[H_WOFF]
+#define MV_LOFF d[H_LOFF]
+#define MV_META_OFF d[H_META_OFF]
+#define MV_ROFF d[H_ROFF]
+#define MV_QOFF d[H_QOFF]
+#endif
+uint mv_n(CX uint i) { return MV_NOFF + i * MV_NODE_WORDS; }
+uint mv_p(CX uint i) { return MV_POFF + i * MV_PORT_WORDS; }
+uint mv_w(CX uint i) { return MV_WOFF + i * MV_WIRE_WORDS; }
+uint mv_aux(CX uint n, uint i) { return d[MV_LOFF + d[n+6u] + i]; }
 uint64_t mv_u64(CX uint p) { return uint64_t(d[p]) | (uint64_t(d[p+1u]) << 32); }
 void mv_set64(CX uint p, uint64_t v) { d[p] = uint(v); d[p+1u] = uint(v >> 32); }
 uint mv_other(CX uint p) {
@@ -49,7 +68,7 @@ void mv_connect(CX uint a, uint b) {
  d[w]=1u; d[w+2u]=1u; d[w+4u]=a; d[w+5u]=b;
  d[mv_p(CA a)+5u]=id; d[mv_p(CA b)+5u]=id;
 }
-void mv_link(CX uint n, uint i, uint port) { d[d[H_LOFF]+d[n+6u]+i]=port; }
+void mv_link(CX uint n, uint i, uint port) { d[MV_LOFF+d[n+6u]+i]=port; }
 void mv_rep_metadata(CX uint dst, uint src, uint64_t level, bool observable) {
  mv_set64(CA dst+8u,level); d[dst+10u]=d[src+10u];
  d[dst+11u]=observable?1u:0u;

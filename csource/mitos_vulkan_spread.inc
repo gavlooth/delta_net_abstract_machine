@@ -7,7 +7,7 @@ uint mv_unwrap(CX uint n) {
  return MV_NONE;
 }
 uint mv_unary(CX uint constructor,uint element) {
- uint table=d[H_META_OFF]+d[58u];
+ uint table=MV_META_OFF+d[58u];
  for(uint i=0u;i<d[59u];i++) if(d[table+i*3u]==constructor && d[table+i*3u+1u]==element) return d[table+i*3u+2u];
  MV_LOCAL(args,1,P_UNARY);MV_AT(args,0)=element;return mv_intern(CA constructor,args,1u);
 }

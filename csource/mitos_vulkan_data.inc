@@ -9,8 +9,8 @@ uint mv_equal(CX uint left,uint right) {
   if(kind==MV_STRING) {
    if(d[a+25u]!=d[b+25u]) return 0u;
    for(uint i=0u;i<d[a+25u];i++) {
-    uint av=(d[d[H_META_OFF]+d[a+24u]+i/4u]>>(8u*(i%4u)))&255u;
-    uint bv=(d[d[H_META_OFF]+d[b+24u]+i/4u]>>(8u*(i%4u)))&255u;if(av!=bv) return 0u;
+    uint av=(d[MV_META_OFF+d[a+24u]+i/4u]>>(8u*(i%4u)))&255u;
+    uint bv=(d[MV_META_OFF+d[b+24u]+i/4u]>>(8u*(i%4u)))&255u;if(av!=bv) return 0u;
    }
    continue;
   }
@@ -88,11 +88,11 @@ uint mv_data(CX uint n,uint op) {
    removed=uint(offset);value=mv_value_at(CA mv_aux(CA first,removed));
   }
  } else if(kind==2u) {
-  uint cx=d[H_META_OFF]+mv_tx(CA 7u)+((op-mv_op(CA 0u))/16u)*4u;
+  uint cx=MV_META_OFF+mv_tx(CA 7u)+((op-mv_op(CA 0u))/16u)*4u;
   MV_LOCAL(bindings,256,P_BINDINGS);for(uint i=0u;i<256u;i++) MV_AT(bindings,i)=0u;
   for(uint i=0u;i<arity;i++) {
    uint actual=mv_runtime_type(CA mv_value_at(CA mv_aux(CA n,i)));
-   if(!mv_unify(CA d[d[H_META_OFF]+d[cx+2u]+i],actual,bindings,false)) return 3u;
+   if(!mv_unify(CA d[MV_META_OFF+d[cx+2u]+i],actual,bindings,false)) return 3u;
   }
   type=d[op+4u];
   if(d[cx]!=0u) {
@@ -109,7 +109,7 @@ uint mv_data(CX uint n,uint op) {
  } else if(kind==10u) {
   if(arity==0u || first==MV_NONE || d[first+4u]!=MV_TYPE) return 3u;
   uint element=uint(mv_u64(CA first+18u));
-  if(element==0u || element>=d[H_TYPE_COUNT] || d[d[H_META_OFF]+d[60u]+element]==0u) return 3u;
+  if(element==0u || element>=d[H_TYPE_COUNT] || d[MV_META_OFF+d[60u]+element]==0u) return 3u;
   for(uint i=1u;i<arity;i++) if(mv_runtime_type(CA mv_value_at(CA mv_aux(CA n,i)))!=element) return 3u;
   type=mv_unary(CA 8u,element);if(type==0u) return 3u;result_kind=MV_ARRAY;fields=arity-1u;first_field=1u;
  } else return 0u;
