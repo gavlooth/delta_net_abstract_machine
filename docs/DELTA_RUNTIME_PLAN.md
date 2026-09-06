@@ -81,7 +81,7 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   exactly-once release, and conservative ordering for unknown conflict domains.
 - Four workload families pass 20 exact-output comparisons through public serial,
   CPU4, JIT, Vulkan, and source-free AOT routes. Assurance passes 164 regressions
-  and bounded fuzz campaigns; 55 focused graph/native tests previously passed under TSan.
+  and bounded fuzz campaigns; 55 focused graph/native tests pass under TSan.
 - DR-08 remains unaccepted. On 64 independent depth-16 traversals, a one-worker
   CPU-scheduler control matches 2/4/8-worker runs at roughly 1.91–2.00 seconds.
   The apparent improvement over the serial scheduler is scheduling-order gain,
@@ -93,6 +93,13 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   pass. The recursive control drops from 700.75M to 638.36M instruction references
   with identical work and graph growth; overlapping timing ranges establish no
   wall-clock speedup or worker scaling from this change.
+- Nullable checked arena lookup consolidates membership and fetch in peer/value
+  traversal while retaining active-generation checks, mutex/coordinator leases
+  and claimed-pointer lifetimes. The recursive control drops from 638.36M to
+  596.93M instruction references with unchanged work. Current substantial
+  one-worker CPU-scheduler runs take 1.891–1.917 seconds; 2/4/8-worker ranges
+  overlap that control at 1.884–2.031 seconds. This still does not establish
+  worker scaling.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.

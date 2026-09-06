@@ -12,19 +12,22 @@ const usz DELTA_NET_MAX_FORMAT_BYTES = 1024 * 1024;
 
 fn NetRef delta_net_peer(Net* net, NetRef port)
 {
- if (!net || !net.ports.contains_ref(port)) { return INVALID_NET_REF; }
- Port* p = net.ports.get_ref(port);
- if (!net.wires.contains_ref(p.wire_id)) { return INVALID_NET_REF; }
- Wire* w = net.wires.get_ref(p.wire_id);
+ if (!net) { return INVALID_NET_REF; }
+ Port* p = net.ports.find_ref(port);
+ if (!p) { return INVALID_NET_REF; }
+ Wire* w = net.wires.find_ref(p.wire_id);
+ if (!w) { return INVALID_NET_REF; }
  NetRef peer = w.a == port ? w.b : w.b == port ? w.a : INVALID_NET_REF;
- if (!net.ports.contains_ref(peer) || net.ports.get_ref(peer).wire_id != p.wire_id) { return INVALID_NET_REF; }
+ Port* other = net.ports.find_ref(peer);
+ if (!other || other.wire_id != p.wire_id) { return INVALID_NET_REF; }
  return peer;
 }
 
 fn bool delta_net_is_value(Net* net, NetRef reference)
 {
- if (!net || !net.nodes.contains_ref(reference)) { return false; }
- Node* n = net.nodes.get_ref(reference);
+ if (!net) { return false; }
+ Node* n = net.nodes.find_ref(reference);
+ if (!n) { return false; }
  switch (n.type)
  {
  case I64_AGENT:

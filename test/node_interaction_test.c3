@@ -1281,18 +1281,25 @@ fn void retired_slots_become_reusable_only_after_erase() @test
 	SlotId next = net.interfaces.next_id;
 	assert(net.interfaces.len() == 1);
 	assert(net.interfaces.free_slots() == 0);
+	assert(net.interfaces.find_ref(first) != null);
+	assert(net.interfaces.find_ref({ .id = first.id, .generation = first.generation + 1 }) == null);
 	assert(net.interfaces.claim(first));
 	assert(net.interfaces.free_slots() == 0);
+	assert(net.interfaces.find_ref(first) != null);
 	assert(net.interfaces.retire_claimed(first));
 	assert(net.interfaces.len() == 0);
 	assert(net.interfaces.free_slots() == 0);
+	assert(net.interfaces.find_ref(first) == null);
 
 	assert(net.interfaces.erase(first));
 	assert(net.interfaces.free_slots() == 1);
+	assert(net.interfaces.find_ref(first) == null);
 	NetRef reused = net.interfaces.push({ });
 	assert(reused.id == first.id);
 	assert(reused.generation != first.generation);
 	assert(net.interfaces.next_id == next);
+	assert(net.interfaces.find_ref(first) == null);
+	assert(net.interfaces.find_ref(reused) != null);
 	assert(net.interfaces.len() == 1);
 	assert(net.interfaces.free_slots() == 0);
 	assert(net.interfaces.erase(reused));

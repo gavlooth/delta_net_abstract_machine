@@ -293,6 +293,19 @@ fn Type* StableSlotArena.get_ref(&self, SlotRef reference)
 	return &slot.value;
 }
 
+// Nullable lookup retains the same active-generation check and pointer lifetime
+// as get_ref: retained worker pointers still require the corresponding claim.
+fn Type* StableSlotArena.find_ref(&self, SlotRef reference)
+{
+	assert(self.allocator != null, "stable slot arena is not initialized");
+	lock_arena(self);
+	defer unlock_arena(self);
+	StableSlot* slot = slot_unlocked(self, reference.id);
+	if (!slot || slot.generation != reference.generation
+		|| !slot_state_is_active(slot.state)) return null;
+	return &slot.value;
+}
+
 // Coordinator-only migration path. Unlike get_ref(), this accepts a retired
 // slot so its value can be cleaned up before erase(). It must not be used by
 // workers because it cannot detect an ID that was freed and reused.
