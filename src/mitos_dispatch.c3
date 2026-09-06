@@ -1438,12 +1438,12 @@ fn DispatchResult dispatch_method(
 		message.free();
 		return result;
 	}
-	usz[MITOS_MAX_METHODS] applicable;
+	usz[MITOS_MAX_METHODS] applicable @noinit;
 	usz applicable_count = 0;
 	String first_conflict = "";
 	foreach (method_index, &method : generic.methods)
 	{
-		TypeBinding[MITOS_MAX_METHOD_VARIABLES] bindings;
+		TypeBinding[MITOS_MAX_METHOD_VARIABLES] bindings @noinit;
 		usz binding_count;
 		String conflict;
 		if (method_applicable(registry, method, actual, bindings[..], &binding_count, &conflict))
@@ -1470,7 +1470,7 @@ fn DispatchResult dispatch_method(
 		return result;
 	}
 	usz selected = applicable[0];
-	foreach (other_index : applicable[1:(sz)applicable_count])
+	foreach (other_index : applicable[1:(sz)(applicable_count - 1)])
 	{
 		if (method_more_specific(
 			registry, &generic.methods[(sz)other_index], &generic.methods[(sz)selected]
@@ -1506,7 +1506,7 @@ fn DispatchResult dispatch_method(
 		message.free();
 		return result;
 	}
-	TypeBinding[MITOS_MAX_METHOD_VARIABLES] temporary;
+	TypeBinding[MITOS_MAX_METHOD_VARIABLES] temporary @noinit;
 	usz binding_count;
 	String conflict;
 	method_applicable(registry, &generic.methods[(sz)selected], actual, temporary[..], &binding_count, &conflict);

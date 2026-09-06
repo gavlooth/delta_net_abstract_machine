@@ -940,7 +940,7 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  DeltaNetOperation* op = &runtime.image.operations[p.descriptor];
  usz position = op.arity;
  NetRef spread = INVALID_NET_REF;
- DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] common;
+ DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] common @noinit;
  usz common_count = 0;
  foreach (i, aux : p.auxiliaries[:op.arity])
  {
@@ -960,7 +960,7 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  usz output_wrappers = 0;
  foreach (aux : rep.auxiliaries)
  {
-  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments;
+  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments @noinit;
   assignments[:common_count] = common[:common_count];
   usz used = common_count;
   int compatible = delta_net_collect_assignments(net, delta_net_value_at(net, aux), assignments[..], &used);
@@ -1011,7 +1011,7 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  defer alloc::free(runtime.allocator, identities);
  foreach (i, aux : rep.auxiliaries)
  {
-  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments;
+  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments @noinit;
   assignments[:common_count] = common[:common_count];
   usz used = common_count;
   int compatible = delta_net_collect_assignments(net, delta_net_value_at(net, aux), assignments[..], &used);
@@ -1109,7 +1109,7 @@ fn bool delta_net_flatten(Net* net, NetRef value, DeltaNetAssignment[] assignmen
   foreach (aux : node.agent.replicator.auxiliaries)
   {
    // Child additions are insertion-sorted, so restore the parent's prefix.
-   DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] child;
+   DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] child @noinit;
    child[:used] = assignments[:used];
    if (!delta_net_flatten(net, delta_net_value_at(net, aux), child[..], used, leaves, count, visited, depth + 1)) { return false; }
   }
@@ -1234,7 +1234,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
   DeltaLeafResult lifted = delta_net_lift_rule(runtime, operation, commit);
   if (lifted.status != DELTA_LEAF_BLOCKED) { return lifted; }
  }
- DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments;
+ DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments @noinit;
  usz assignment_count = 0;
  if (op.kind == NET_PRIMITIVE || op.kind == NET_CONSTRUCT || op.kind == NET_ARRAY_OF
   || op.kind == NET_ARRAY_LENGTH || op.kind == NET_ARRAY_AT)
@@ -1376,7 +1376,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
   if (op.arity != 1 || net.nodes.get_ref(bare).type != REPLICATOR)
   { return delta_net_rule_error(runtime, "gather strictly requires a spread", op.span); }
   usz remaining = DELTA_NET_MAX_READ_NODES;
-  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] coordinates;
+  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] coordinates @noinit;
   if (!delta_net_flatten(net, input, coordinates[..], 0, {}, &flat_count, &remaining) || !flat_count)
   { return delta_net_rule_error(runtime, "Gather exceeds its bounded compatible alternative count", op.span); }
   result_kind = ARRAY_AGENT;
@@ -1409,7 +1409,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  {
   usz used = 0;
   usz remaining = DELTA_NET_MAX_READ_NODES;
-  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] coordinates;
+  DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] coordinates @noinit;
   if (!delta_net_flatten(net, input, coordinates[..], 0, leaves, &used, &remaining))
   { return delta_net_rule_error(runtime, "Invalid gather graph", op.span); }
   element_type = delta_net_value_type(net, leaves[0]);

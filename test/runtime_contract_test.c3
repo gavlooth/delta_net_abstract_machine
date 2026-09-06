@@ -3922,6 +3922,23 @@ end
 }
 
 
+fn void inapplicable_more_specific_method_cannot_replace_selected_candidate() @test
+{
+	assert_net_and_native_result(
+		`sameTypePriority(left of T, right of T) of I64:
+  1
+end
+sameTypePriority(left of Any, right of Any) of I64:
+  2
+end
+main():
+  arrayOf(I64, sameTypePriority(1, "x"), sameTypePriority(1, 2))
+end
+`,
+		"[2, 1]"
+	);
+}
+
 fn void application_overloads_and_generic_type_values_execute() @test
 {
 	assert_net_and_native_result(
