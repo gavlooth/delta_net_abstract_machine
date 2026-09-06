@@ -4,6 +4,7 @@ import delta_net_abstract_machine::mitos;
 import delta_net_abstract_machine::mitos_storage;
 import std::thread;
 import std::io;
+import std::core::mem::allocators;
 
 const uint DELTA_HOST_ABI_MAJOR = 3;
 const uint DELTA_HOST_ABI_MINOR = 0;
@@ -303,7 +304,9 @@ fn bool delta_host_allocate_bytes(DeltaHostService* service, DeltaHostJob* job, 
 {
  if (length > DELTA_HOST_MAX_VALUE_BYTES || length > DELTA_HOST_MAX_BYTES - service.counters.owned_bytes) { return false; }
  if (!length) { *target = {}; return true; }
- char[]? allocation = alloc::new_array_try(mem, char, (sz)length);
+ // Workers can allocate these snapshots; the coordinator retires them.
+ // A thread-local default allocator cannot own storage crossing that boundary.
+ char[]? allocation = alloc::new_array_try(&allocators::LIBC_ALLOCATOR, char, (sz)length);
  if (catch allocation) { return false; }
  *target = allocation;
  job.bytes += length;
@@ -868,10 +871,10 @@ fn void delta_host_retire(DeltaHostService* service, DeltaHostJob* job)
 {
  foreach (&argument : job.call.arguments)
  {
-  alloc::free(mem, argument.bytes);
+  alloc::free(&allocators::LIBC_ALLOCATOR, argument.bytes);
   if (argument.kind == HOST_RESOURCE) { delta_host_release_resource(service, argument.resource.slot); }
  }
- alloc::free(mem, job.owned_completion_bytes);
+ alloc::free(&allocators::LIBC_ALLOCATOR, job.owned_completion_bytes);
  if (job.owned_completion_resource)
  { delta_host_release_resource(service, job.owned_completion_resource - 1); }
  service.counters.owned_bytes -= job.bytes;

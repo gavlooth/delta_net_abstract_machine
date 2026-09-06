@@ -1466,10 +1466,30 @@ struct EffectLexicalScope
 	String handler_operation_name;
 }
 
+struct EffectParameterVisit
+{
+	EffectParameterVisit* parent;
+	usz function_index;
+	usz parameter_index;
+	String effect_name;
+	String operation_name;
+	List{EffectId}* row;
+	usz edge_caller;
+}
+
+struct EffectSpecializationVisit
+{
+	EffectSpecializationVisit* parent;
+	usz function_index;
+}
+
 struct EffectInferenceWork
 {
 	Allocator allocator;
 	List{EffectLexicalScope*} scopes;
+	EffectParameterVisit* parameter_visit;
+	EffectSpecializationVisit* row_specialization;
+	EffectSpecializationVisit* edge_specialization;
 	usz used;
 	usz max;
 	bool exhausted;
@@ -1479,6 +1499,19 @@ struct EffectCallableEdges
 {
 	usz caller;
 	List{usz}[] callers;
+}
+
+fn bool effect_specialization_active(
+	EffectSpecializationVisit* visit,
+	usz function_index,
+	EffectInferenceWork* work
+) @private
+{
+	for (; visit; visit = visit.parent)
+	{
+		if (!effect_charge(work) || visit.function_index == function_index) return true;
+	}
+	return false;
 }
 
 fn EffectCallIndex* effect_scope_call_index(
@@ -2750,6 +2783,28 @@ fn bool collect_reachable_parameter_effects(
 	EffectCallableEdges* edges = null
 ) @private
 {
+	if (depth >= MITOS_MAX_TYPE_FORMAT_DEPTH || !effect_charge(work)) return false;
+	usz edge_caller = edges ? edges.caller : usz::max;
+	for (EffectParameterVisit* active = work.parameter_visit; active; active = active.parent)
+	{
+		if (!effect_charge(work)) return false;
+		if (active.function_index == target_function && active.parameter_index == parameter_index
+			&& active.effect_name == target_effect && active.operation_name == target_operation
+			&& active.row == row && active.edge_caller == edge_caller)
+		{
+			// This ancestor is already scanning every producer of the same
+			// origin into this accumulator. A back edge supplies no new
+			// producer; it is not evidence that an unknown callable is pure.
+			return false;
+		}
+	}
+	EffectParameterVisit visit = {
+		.parent = work.parameter_visit, .function_index = target_function,
+		.parameter_index = parameter_index, .effect_name = target_effect,
+		.operation_name = target_operation, .row = row, .edge_caller = edge_caller,
+	};
+	work.parameter_visit = &visit;
+	defer work.parameter_visit = visit.parent;
 	bool found = false;
 	foreach (function_index, &function : calls.program.functions)
 	{
@@ -3163,7 +3218,10 @@ fn void collect_expression_effects(
 						foreach (function_index : group.targets)
 						{
 							if (!effect_charge(work)) break;
-							if (specialize && function_index < calls.program.functions.len)
+							if (specialize && function_index < calls.program.functions.len
+								&& !effect_specialization_active(
+									work.row_specialization, function_index, work
+								))
 							{
 								FunctionDecl* function =
 									&calls.program.functions[function_index];
@@ -3173,11 +3231,17 @@ fn void collect_expression_effects(
 									.value_default_scope = scope,
 									.calls = calls,
 								};
+								EffectSpecializationVisit visit = {
+									.parent = work.row_specialization,
+									.function_index = function_index,
+								};
+								work.row_specialization = &visit;
 								collect_expression_effects(
 									registry, calls, function.body, &function_scope, row,
 									current_rows, current_tails, tail, diagnostics,
 									allocator, work, depth + 1
 								);
+								work.row_specialization = visit.parent;
 								if (function.effect_row && function.effect_row.has_tail)
 								{
 									inferred_row_tail(
@@ -3187,6 +3251,8 @@ fn void collect_expression_effects(
 								}
 								continue;
 							}
+							// Recursive specialization uses the same conservative row
+							// fixed point as ordinary calls, rather than unrolling bodies.
 							foreach (effect : current_rows[function_index])
 								(void)inferred_row_add(row, effect, work);
 							inferred_row_tail(
@@ -4012,7 +4078,10 @@ fn void collect_effect_call_edges(
 						foreach (target : group.targets)
 						{
 							if (!effect_charge(work)) break;
-							if (specialize && target < calls.program.functions.len)
+							if (specialize && target < calls.program.functions.len
+								&& !effect_specialization_active(
+									work.edge_specialization, target, work
+								))
 							{
 								FunctionDecl* function = &calls.program.functions[target];
 								EffectLexicalScope function_scope = {
@@ -4021,12 +4090,20 @@ fn void collect_effect_call_edges(
 									.value_default_scope = scope,
 									.calls = calls,
 								};
+								EffectSpecializationVisit visit = {
+									.parent = work.edge_specialization,
+									.function_index = target,
+								};
+								work.edge_specialization = &visit;
 								collect_effect_call_edges(
 									calls, function.body, &function_scope,
 									caller, callers, work, depth + 1
 								);
+								work.edge_specialization = visit.parent;
 								continue;
 							}
+							// Retain the recursive dependency so later row growth
+							// requeues its caller; a visited body is not effect-free.
 							if (!add_reverse_effect_edge(&callers[target], caller, work)) break;
 						}
 					}

@@ -177,8 +177,8 @@ int mitos_vulkan_net_validate(const uint32_t *words, size_t word_count,
 int mitos_vulkan_net_reference(uint32_t *words, size_t word_count,
                                uint32_t steps, char *diagnostic, size_t capacity);
 /* An exclusive, address-stable session owns one validated device and immutable
- * shader/pipeline set. Initialize a NULL pointer once; deinit consumes and NULLs
- * it, including after cancellation or errors. No concurrent/reentrant use.
+ * persistent shader/pipeline. Initialize a NULL pointer once; deinit consumes
+ * and NULLs it, including after errors. No concurrent/reentrant use.
  * The shader is borrowed only during init, and must be the trusted module from:
  * python3 tools/build_delta_shader.py -o build/delta_net.spv
  * Runtime requires Vulkan >=1.2 and shaderInt64, not any 64-bit atomics.

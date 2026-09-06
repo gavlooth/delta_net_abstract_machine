@@ -5173,19 +5173,15 @@ fn DeltaHostDisposition accept_independent_graph(DeltaHostCall* call, void* cont
  return DELTA_HOST_READY;
 }
 
-fn void computed_native_operand_progresses_while_an_independent_pure_call_blocks() @test
+fn DeltaHostDisposition fail_after_independent_graph(DeltaHostCall* call, void* context)
 {
- String source = `effect IO:
-  wait() of I64
-  ready(value of I64) of I64
-end
-double(value of I64) of I64:
-  value + value
-end
-main():
-  arrayOf(I64, IO.wait(), IO.ready(double(21)))
-end
-`;
+ DeltaHostDisposition result = await_independent_graph(call, context);
+ if (result != DELTA_HOST_READY) return result;
+ return reject_test_host_call(call, "earlier native failure");
+}
+
+fn void assert_independent_graph_progress(String source, String expected)
+{
  MitosParseResult parsed = mitos::parse_program(source, mem);
  defer parsed.deinit();
  assert(parsed.ok());
@@ -5205,5 +5201,252 @@ end
  assert(execution.host.register_handler(1, &accept_independent_graph,
   { .observation = HOST_PURE, .reentrant = true }, &state));
  assert(execution.drive() == DELTA_REDUCTION_DONE);
- assert(execution.formatted == "[10, 42]");
+ assert(execution.formatted == expected);
+}
+
+fn void computed_native_operand_progresses_while_an_independent_pure_call_blocks() @test
+{
+ assert_independent_graph_progress(`effect IO:
+  wait() of I64
+  ready(value of I64) of I64
+end
+double(value of I64) of I64:
+  value + value
+end
+main():
+  arrayOf(I64, IO.wait(), IO.ready(double(21)))
+end
+`, "[10, 42]");
+}
+
+fn void recursive_nominal_operand_progresses_while_an_independent_pure_call_blocks() @test
+{
+ assert_independent_graph_progress(`effect IO:
+  wait() of I64
+  ready(value of I64) of I64
+end
+enum Nat:
+  Zero
+  Next(rest of Nat)
+end
+value(number of Nat) of I64:
+  match number:
+    Zero: 40
+    Next(rest): 1 + value(rest)
+  end
+end
+main():
+  arrayOf(I64, IO.wait(), IO.ready(value(Next(Next(Zero())))))
+end
+`, "[10, 42]");
+}
+
+fn void wide_independent_operands_progress_while_a_pure_native_call_blocks() @test
+{
+ DString source;
+ source.init(mem);
+ defer source.free();
+ source.append_string("effect IO:\n wait() of I64\n ready(value of I64) of I64\nend\n"
+  "double(value of I64) of I64: value + value end\nmain():\n arrayOf(I64, IO.wait()");
+ DString expected;
+ expected.init(mem);
+ defer expected.free();
+ expected.append_string("[10");
+ for (uint i = 0; i < 40; i++)
+ {
+  source.append_string(", 0");
+  expected.append_string(", 0");
+ }
+ source.append_string(", IO.ready(double(21)))\nend\n");
+ expected.append_string(", 42]");
+ assert_independent_graph_progress(source.str_view(), expected.str_view());
+}
+
+fn void native_failure_precedes_later_nominal_errors() @test
+{
+ String[2] computations = {
+  "take(Box(dynamic()))",
+  "match boxed():\n    Zero: 0\n    Next(rest): 1\n  end",
+ };
+ foreach (computation : computations)
+ {
+  char[2048] buffer;
+  String source = (String)io::bprintf(buffer[..], `effect IO:
+  fail() of I64
+  ready(value of I64) of I64
+end
+enum Nat:
+  Zero
+  Next(rest of Nat)
+end
+enum Boxed:
+  Box(value of I64)
+end
+dynamic() of Any: "bad" end
+boxed() of Any: Box(0) end
+take(value of Boxed) of I64: 0 end
+bad() of I64:
+  %s
+end
+main():
+  arrayOf(I64, IO.fail(), bad(), IO.ready(42))
+end
+`, computation)!!;
+  MitosParseResult parsed = mitos::parse_program(source, mem);
+  defer parsed.deinit();
+  assert(parsed.ok());
+  DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+  defer lowered.deinit();
+  assert(lowered.ok());
+  DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+  defer compiled.deinit();
+  assert(compiled.ok());
+  IndependentGraphHost state;
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  execution.config.workers = 4;
+  assert(execution.host.register_handler(0, &fail_after_independent_graph,
+   { .observation = HOST_PURE, .reentrant = true, .blocking = true }, &state));
+  assert(execution.host.register_handler(1, &accept_independent_graph,
+   { .observation = HOST_PURE, .reentrant = true }, &state));
+  assert(execution.drive() == DELTA_REDUCTION_RULE_ERROR);
+  assert(execution.runtime.diagnostic.message == "earlier native failure");
+ }
+}
+
+fn void recursive_nominal_dispatch_with_captured_closure_stays_bounded() @test
+{
+	assert_net_and_native_result(
+		`enum Tree:
+  Leaf(value of I64)
+  Branch(left of Tree, right of Tree)
+end
+visit(value of I64, project of Function) of I64:
+  project(value)
+end
+visit(tree of Tree, project of Function) of I64:
+  match tree:
+    Leaf(value): visit(value, project)
+    Branch(left, right): visit(left, project) + visit(right, project)
+  end
+end
+main():
+  bias := 3
+  project := do(value of I64) of I64:
+    value + bias
+  end
+  arrayOf(I64, visit(Branch(Leaf(1), Leaf(1)), project),
+    visit(Branch(Leaf(1), Leaf(1)), project))
+end
+`,
+		"[8, 8]"
+	);
+}
+
+fn void recursive_specialization_retains_callback_effect_requirements() @test
+{
+	String[2] requirements = { "Reader", "Quiet" };
+	foreach (required : requirements)
+	{
+		char[2048] buffer;
+		String source = (String)io::bprintf(buffer[..],
+			`effect Reader:
+  read() of I64
+end
+effect Quiet:
+  noop() of Unit
+end
+enum Nat:
+  Zero
+  Next(rest of Nat)
+end
+first(value of Nat, f of Function) of I64:
+  second(value, do() of I64:
+    f()
+  end)
+end
+second(value of Nat, f of Function) of I64:
+  match value:
+    Zero: f()
+    Next(rest): first(rest, do() of I64 effect Reader:
+      Reader.read()
+    end)
+  end
+end
+run() of I64 effect %s:
+  first(Next(Zero()), do() of I64:
+    0
+  end)
+end
+main():
+  handle run():
+    Reader.read(): resume(42)
+    return(value of I64): value
+  end
+end
+`, required)!!;
+		MitosParseResult parsed = mitos::parse_program(source, mem);
+		defer parsed.deinit();
+		assert(parsed.ok());
+		DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+		defer lowered.deinit();
+		// A recursion cutoff must retain the callback's effect dependency,
+		// not invent purity. The identical valid contract also excludes a
+		// work-budget failure from satisfying the negative assertion.
+		assert(lowered.ok() == (required == "Reader"));
+		if (required == "Reader") assert_net_and_native_result(source, "42");
+	}
+}
+
+fn DeltaHostDisposition blocking_text_result(DeltaHostCall* call, void* context)
+{
+ bool* fail = context;
+ if (*fail)
+ {
+  call.diagnostic = "worker failure";
+  return DELTA_HOST_FAIL;
+ }
+ call.result = { .kind = HOST_STRING, .type_id = mitos::TYPE_ID_STRING,
+  .bytes = (char[])"worker payload" };
+ return DELTA_HOST_READY;
+}
+
+fn void blocking_native_bytes_and_failures_retire_on_the_coordinator() @test
+{
+ MitosParseResult parsed = mitos::parse_program(`effect IO:
+  text() of String
+end
+main(): IO.text() end
+`, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ for (uint mode = 0; mode < 2; mode++)
+ {
+  bool fail = mode != 0;
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  execution.config.workers = 4;
+  assert(execution.host.register_handler(0, &blocking_text_result,
+   { .observation = HOST_PURE, .reentrant = true, .blocking = true }, &fail));
+  DeltaReductionStatus status = execution.drive();
+  if (fail)
+  {
+   assert(status == DELTA_REDUCTION_RULE_ERROR);
+   assert(execution.runtime.diagnostic.message == "worker failure");
+  }
+  else
+  {
+   assert(status == DELTA_REDUCTION_DONE);
+   assert(execution.formatted == "\"worker payload\"");
+  }
+  assert(execution.host.counters.owned_bytes == 0);
+ }
 }

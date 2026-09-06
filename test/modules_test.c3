@@ -75,6 +75,19 @@ fn void assert_module_result(String path, String expected)
 	assert(execution.formatted == expected);
 }
 
+fn void missing_source_file_reports_failure_without_invalid_free() @test
+{
+	ModuleFixture fixture; fixture.init(); defer fixture.deinit();
+	DString missing;
+	missing.init(mem);
+	defer missing.free();
+	missing.append_string(fixture.directory);
+	missing.append_string("/missing.mitos");
+	MitosParseResult parsed = mitos::load_source_program(missing.str_view(), mem);
+	defer parsed.deinit();
+	assert(!parsed.ok());
+}
+
 fn void source_modules_diamond_aliases_preserve_private_helper_scope() @test
 {
 	ModuleFixture fixture; fixture.init(); defer fixture.deinit();

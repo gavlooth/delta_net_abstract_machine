@@ -170,7 +170,12 @@ uint mv_decay(CX uint n) {
   mv_link(CA n,kept,port);mv_set64(CA p+8u,uint64_t(kept++));
  }
  d[n+7u]=kept;
- if(kept==0u) d[n+4u]=2u;
+ if(kept==0u) {
+  d[n+4u]=2u;
+#ifdef MV_DEVICE_SCHEDULE
+  mv_note_eraser(n);
+#endif
+ }
  else if(kept==1u && mv_u64(CA mv_p(CA mv_aux(CA n,0u))+10u)==uint64_t(0)) {
   uint principal=d[n+5u],aux=mv_aux(CA n,0u);
   mv_splice(CA principal,aux);d[mv_p(CA principal)+2u]=0u;d[mv_p(CA aux)+2u]=0u;d[n+2u]=0u;
@@ -314,75 +319,31 @@ uint mv_leaf_rule(CX uint n) {
  d[H_ERROR_NODE]=mv_leaf_dependency(CA n);
  if(d[H_ERROR_NODE]!=MV_NONE) return 0u;
  uint kind=d[n+4u];
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 25
  if(kind==MV_DEMAND) {
   uint aux=mv_aux(CA n,0u);mv_splice(CA d[n+5u],aux);d[mv_p(CA d[n+5u])+2u]=0u;d[mv_p(CA aux)+2u]=0u;d[n+2u]=0u;d[H_PRACTICAL]++;return 1u;
  }
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL < 25 || MV_LEAF_KERNEL == 26
  if(kind==MV_OPERATION) {
   uint op=mv_op(CA d[n+17u]);
-#if defined(MV_LEAF_KERNEL) && MV_LEAF_KERNEL == 26
-  if(d[op]<=24u) return 3u;
-#elif defined(MV_LEAF_KERNEL)
-  if(d[op]!=uint(MV_LEAF_KERNEL)) return 3u;
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 14
   if(d[op]==14u) return mv_handle(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 15
   if(d[op]==15u) return mv_perform(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 16 || MV_LEAF_KERNEL == 17
   if(d[op]==16u || d[op]==17u) return mv_resume(CA n,op,d[op]==17u);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 20
   if(d[op]==20u) return mv_handler_return(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 21
   if(d[op]==21u) return mv_for_each_next(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 18
   if(d[op]==18u) return mv_join_begin(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 22
   if(d[op]==22u) return mv_join_wait(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 24
   if(d[op]==24u) return mv_auto_join(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 2 || MV_LEAF_KERNEL == 8 || MV_LEAF_KERNEL == 9 || MV_LEAF_KERNEL == 10
   if(d[op]==2u || d[op]==8u || d[op]==9u || d[op]==10u) {
    for(uint i=0u;i<d[op+1u];i++) {uint affine=mv_affine(CA mv_aux(CA n,i));if(affine!=0u) return affine==2u?2u:3u;}
   }
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL <= 4
   if(d[op]<=4u && d[op+2u]==0u) {uint lifted=mv_lift(CA n,op);if(lifted!=0u) return lifted;}
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 8
   if(d[op]==8u) return mv_spread_make(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 9
   if(d[op]==9u) return mv_gather(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 13
   if(d[op]==13u) return mv_for_each_begin(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 0 || MV_LEAF_KERNEL == 23
   if(d[op]==0u || d[op]==23u) return mv_call(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 1
   if(d[op]==1u) return mv_generic(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 3
   if(d[op]==3u) return mv_match(CA n,op);
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 2 || (MV_LEAF_KERNEL >= 4 && MV_LEAF_KERNEL <= 7) || (MV_LEAF_KERNEL >= 10 && MV_LEAF_KERNEL <= 12) || MV_LEAF_KERNEL == 19 || MV_LEAF_KERNEL == 26
   return mv_data(CA n,op);
-#endif
  }
-#endif
-#if !defined(MV_LEAF_KERNEL) || MV_LEAF_KERNEL == 25
  if(mv_value_kind(CA n)) {
   if(kind==MV_CURSOR || kind==MV_CELL) return 4u;
   if(kind==MV_BRANCH) {
@@ -393,7 +354,6 @@ uint mv_leaf_rule(CX uint n) {
   if(kind==MV_FUNCTION) {uint lifted=mv_function_lift(CA n);if(lifted!=0u) return lifted;}
   return 4u;
  }
-#endif
  return 0u;
 }
 uint mv_leaf(CX uint n) {

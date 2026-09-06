@@ -73,20 +73,28 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   graph reductions. Unspecialized work stays on the same graph runtime.
 - REPL and source-free AOT use executable graph images. The old recursive
   evaluators, result-reification path, and runtime-helper ABI have been removed.
-- Bounded CPU/Vulkan execution now demonstrates an independent computed operand
-  reaching a pure native call while another pure call is blocked. An earlier
-  native failure still wins over a later division failure. Retained-completion
-  probes separately cover authentication, cancellation acknowledgement, exactly-once
-  release, and conservative ordering for unknown conflict domains.
+- Bounded CPU/Vulkan execution demonstrates an independent computed operand
+  reaching a pure native call while another pure call is blocked, including
+  recursive nominal dispatch and wide ordinary-source joins. Earlier native
+  failures retain precedence over later arithmetic and nominal errors.
+  Retained-completion probes cover authentication, cancellation acknowledgement,
+  exactly-once release, and conservative ordering for unknown conflict domains.
+- Four workload families pass 20 exact-output comparisons through public serial,
+  CPU4, JIT, Vulkan, and source-free AOT routes. Assurance passes 163 regressions
+  and bounded fuzz campaigns; 55 focused graph/native tests pass under TSan.
 - DR-08 remains unaccepted. The recursive 16-by-depth-4 control still loses to
-  serial execution on both CPU4 and Vulkan. Reducing device dependency-discovery
-  dispatches from 424,276 to 102,516 preserved its 5,405 rewrites and result; that
-  improvement is not CPU scaling or a Vulkan end-to-end benefit.
+  serial execution on both CPU4 and Vulkan. The persistent device scheduler uses
+  322 dispatches for the same 5,405 device rewrites; 20 warm-process device drives
+  take 9.46–9.63 seconds. Five-repeat serial drives take 31.60–41.59 ms and CPU4
+  37.55–44.09 ms. Fewer dispatches and overlapping rewrites are not scaling or
+  Vulkan end-to-end benefit.
 - Shared device buffers retain `coherent` as well as disjoint-range `restrict`
   qualifiers and explicit Vulkan visibility barriers. The attempted non-coherent
   optimization was reverted because its memory-model equivalence was not proved.
-  Restored-coherence runs pass the bounded device comparisons but remain slower
-  than serial; same-device parity is not a portability proof.
+  One 32-lane workgroup runs bounded persistent cycles; a touched-claim log and
+  eraser index avoid repeated bookkeeping scans except on saturation. Preflight
+  requires the module's 26,956-byte shared-memory footprint. Same-device parity
+  is not a portability proof.
 - Assurance tools under `tools/fuzz/` and `scripts/` remain bounded checks.
   Neither code presence nor a small passing corpus establishes DR-08 scaling,
   cross-backend lifecycle coverage, or universal optimality.

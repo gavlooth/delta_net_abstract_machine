@@ -6,7 +6,12 @@ void mv_cell_release(CX uint owner) {
  d[mv_w(CA wire)+2u]=0u;d[mv_p(CA principal)+2u]=0u;d[mv_p(CA principal)+5u]=MV_NONE;
  d[mv_p(CA boundary)+2u]=0u;d[mv_p(CA boundary)+5u]=MV_NONE;d[root+2u]=0u;
  if(d[mv_p(CA content)+5u]==MV_NONE) {d[mv_p(CA content)+2u]=0u;d[holder+2u]=0u;}
- else {d[holder+4u]=2u;d[holder+5u]=content;d[holder+7u]=0u;d[mv_p(CA content)+6u]=0u;d[mv_p(CA content)+12u]=0u;}
+ else {
+  d[holder+4u]=2u;d[holder+5u]=content;d[holder+7u]=0u;d[mv_p(CA content)+6u]=0u;d[mv_p(CA content)+12u]=0u;
+#ifdef MV_DEVICE_SCHEDULE
+  mv_note_eraser(holder);
+#endif
+ }
  d[owner+22u]=MV_NONE;d[owner+23u]=0u;d[owner+24u]=MV_NONE;
 }
 bool mv_authority_shareable(CX uint source,uint copies) {

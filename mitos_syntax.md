@@ -83,7 +83,7 @@ end
 
 A single uppercase identifier in a method signature is an implicit method type variable; repeated occurrences must bind consistently. Unannotated parameters and results mean `Any`. Annotations assert runtime contracts without implicit conversion.
 
-An explicit result annotation such as `of I64` is a result contract. The [planned validation improvement](docs/DELTA_RUNTIME_PLAN.md) will reject known contradictions before execution and retain runtime enforcement for unknown results; early rejection is not claimed implemented, and this does not introduce a general static type checker.
+An explicit result annotation such as `of I64` is a result contract. Validation rejects known contradictory function and lambda results before execution; unresolved and generic results retain runtime enforcement at return boundaries. This is not a general static type checker. See the [runtime contract](docs/DELTA_RUNTIME_PLAN.md).
 
 ## Generic methods and dispatch
 

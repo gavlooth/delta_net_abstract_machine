@@ -8,6 +8,22 @@ void mv_native_boundary(CX uint boundary) {
 }
 /* Enumerate erasers without consuming the bounded dependency stack. */
 uint mv_previous_eraser(CX uint before) {
+#ifdef MV_DEVICE_SCHEDULE
+ if(s[S_ERASER_VALID]!=0u) {
+  uint low=0u,high=s[S_ERASER_COUNT];
+  while(low<high) {
+   uint middle=low+(high-low)/2u;
+   if(s[S_ERASER_NODES+middle]<before) low=middle+1u;else high=middle;
+  }
+  while(low!=0u) {
+   uint id=s[S_ERASER_NODES+--low],n=mv_n(id);
+   if(d[n+2u]==0u || d[n+4u]!=2u) continue;
+   uint peer=mv_p(mv_other(d[n+5u]));
+   if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u) return id;
+  }
+  return MV_NONE;
+ }
+#endif
  for(uint i=before;i!=0u;i--) {
   uint n=mv_n(CA i-1u);if(d[n+2u]==0u || d[n+4u]!=2u) continue;
   uint peer=mv_p(CA mv_other(CA d[n+5u]));
@@ -80,8 +96,8 @@ void mv_batch(CX uint limit) {
  }
 }
 #else
-/* The device coordinator only walks graph dependencies. Each candidate crosses
- * a dispatch barrier before a separately compiled rule kernel can mutate it.
+/* Lane zero walks dependencies and executes serial rule phases. Parallel
+ * claims, selection, rewriting and retirement use explicit workgroup publication.
  * The bounded traversal survives submissions in private descriptor storage. */
 /* Port/wire marks belong to one traversal, not the imported graph. Scratch is
  * zeroed on every new lease; clear imported marks before issuing epoch two.
@@ -175,7 +191,7 @@ void mv_serial_scan() {
   if(mv_host_pending(d[p+4u])!=0u) {s[S_BOUNDARY]=n;d[H_DEFERRED]=1u;continue;}
   /* Skip only a proved blocked leaf with no principal pair or auxiliary
    * sharing commutation. This executes no rule and publishes no result;
-   * every actual mutation still crosses the existing phase barrier. */
+   * the coordinator executes mutations in the ordered serial rule phases. */
   uint peer=mv_p(mv_other(d[n+5u]));
   if(d[n+4u]>2u && (d[peer+4u]==MV_NONE || d[peer+6u]!=0u) && s[S_USED]<512u) {
    uint demand=mv_leaf_dependency(n);

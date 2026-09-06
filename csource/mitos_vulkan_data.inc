@@ -30,11 +30,7 @@ uint mv_equal(CX uint left,uint right) {
  return 1u;
 }
 uint mv_data(CX uint n,uint op) {
-#if defined(MV_LEAF_KERNEL)
- uint kind=uint(MV_LEAF_KERNEL),arity=d[op+1u];
-#else
  uint kind=d[op],arity=d[op+1u];
-#endif
  if(d[op+2u]!=0u || d[n+7u]!=arity+2u) return 3u;
  uint value=MV_NONE,result_kind=MV_I64,type=4u,fields=0u,first_field=0u,removed=MV_NONE;
  uint64_t payload=uint64_t(0);

@@ -1,6 +1,30 @@
-/* Independent dispatch entries: discovery, priority claims, winner selection,
+/* Device phases: discovery, priority claims, winner selection,
  * allocation-free rewrite, retirement, and a resumable rooted coordinator.
- * No entry reaches both the coordinator and the practical rule call graph. */
+ * The persistent entry executes every phase within one workgroup. */
+/* Resolve the one mutable owner from either wire endpoint. A principal pair
+ * and an eligible unpaired merge retain their coordinator rule precedence;
+ * auxiliary erasers likewise require ordinary decay, not identity splicing. */
+uint mv_parallel_unary(uint wire) {
+ uint w=mv_w(wire);if(d[w+2u]==0u) return MV_NONE;
+ for(uint side=0u;side<2u;side++) {
+  uint principal=d[w+4u+side],p=mv_p(principal),peer=mv_p(d[w+5u-side]);
+  if(d[p+4u]==MV_NONE || d[p+6u]!=0u || (d[peer+4u]!=MV_NONE && d[peer+6u]==0u)) continue;
+  uint n=mv_n(d[p+4u]);
+  if(d[n+2u]==0u || d[n+4u]!=0u || d[n+5u]!=principal || d[n+7u]!=1u
+   || d[n+10u]!=0u || d[n+11u]!=0u) continue;
+  uint aux=mv_aux(n,0u),ap=mv_p(aux);
+  if(mv_u64(ap+10u)!=uint64_t(0) || mv_host_touches(n)) continue;
+  uint owner=d[peer+4u];
+  if(owner!=MV_NONE && d[peer+6u]==3u) {
+   uint other=mv_n(owner);
+   if(other!=n && d[other+4u]==0u && d[other+10u]==0u && d[other+11u]==0u) continue;
+  }
+  owner=d[mv_p(mv_other(aux))+4u];
+  if(owner!=MV_NONE && d[mv_n(owner)+4u]==2u) continue;
+  return n;
+ }
+ return MV_NONE;
+}
 bool mv_parallel_pair(uint wire) {
  uint w=mv_w(wire);if(d[w+2u]==0u) return false;
  uint ap=mv_p(d[w+4u]),bp=mv_p(d[w+5u]);
@@ -16,6 +40,9 @@ bool mv_parallel_pair(uint wire) {
  }
  for(uint i=0u;i<d[a+7u];i++) if(mv_u64(mv_p(mv_aux(a,i))+10u)!=mv_u64(mv_p(mv_aux(b,i))+10u)) return false;
  return true;
+}
+bool mv_parallel_eligible(uint wire) {
+ return mv_parallel_unary(wire)!=MV_NONE || mv_parallel_pair(wire);
 }
 uint mv_frontier_push(uint port,uint used) {
  if(used==MV_NONE || used==512u) return MV_NONE;s[S_PENDING+used++]=mv_other(port);return used;
@@ -77,6 +104,7 @@ void mv_frontier_prepare(uint stop) {
  if(d[H_CANCEL]!=0u) {d[H_STATE]=MV_CANCELLED;return;}
  if(mv_host_ordered()) {mv_host_boundary();return;}
  d[H_DEFERRED]=0u;d[H_HOST_COUNT]=0u;
+ s[S_CLAIM_COUNT]=0u;mv_refresh_erasers();
  mv_traversal_begin();
  uint used=mv_frontier_push(d[d[H_ROFF]+d[H_ROOT_INDEX]*MV_ROOT_WORDS],0u),visited=0u;
  uint maximum=min(d[H_QCAP],stop-d[H_STEPS]);
@@ -84,18 +112,20 @@ void mv_frontier_prepare(uint stop) {
   * its live-eraser upper bound for the descending serial scan; in particular,
   * an eraser-free graph needs no second node scan. Zero capacity skips discovery. */
  s[S_ERASER_CURSOR]=maximum==0u?d[H_NODES]:0u;
- for(uint i=0u;i<d[H_NODES] && d[H_FRONTIER_COUNT]<maximum;i++) {
-  uint n=mv_n(i);if(d[n+2u]==0u || d[n+4u]!=2u) continue;
-  s[S_ERASER_CURSOR]=i+1u;
+ uint erasers=s[S_ERASER_VALID]!=0u?s[S_ERASER_COUNT]:d[H_NODES];
+ for(uint i=0u;i<erasers && d[H_FRONTIER_COUNT]<maximum;i++) {
+  uint id=s[S_ERASER_VALID]!=0u?s[S_ERASER_NODES+i]:i,n=mv_n(id);
+  if(d[n+2u]==0u || d[n+4u]!=2u) continue;
+  s[S_ERASER_CURSOR]=id+1u;
   uint wire=d[mv_p(d[n+5u])+5u];
-  if(d[mv_w(wire)+6u]!=s[S_EPOCH] && mv_parallel_pair(wire)) mv_frontier_enqueue(wire);
+  if(d[mv_w(wire)+6u]!=s[S_EPOCH] && mv_parallel_eligible(wire)) mv_frontier_enqueue(wire);
  }
  while(used!=0u && used!=MV_NONE && d[H_FRONTIER_COUNT]<maximum) {
   if(++visited>65536u) {used=MV_NONE;break;}
   uint incoming=s[S_PENDING+--used],p=mv_p(incoming);if((d[p+13u]&~1u)==s[S_EPOCH]) continue;d[p+13u]=s[S_EPOCH];
   if(d[p+4u]==MV_NONE) continue;
   uint n=mv_n(d[p+4u]),principal=d[n+5u],pp=mv_p(principal),wire=d[pp+5u],w=mv_w(wire),kind=d[n+4u];
-  if(d[w+6u]!=s[S_EPOCH] && mv_parallel_pair(wire)) mv_frontier_enqueue(wire);
+  if(d[w+6u]!=s[S_EPOCH] && mv_parallel_eligible(wire)) mv_frontier_enqueue(wire);
   if(incoming==principal && d[H_FRONTIER_COUNT]==1u && s[S_PREPARATIONS]<32u && mv_frontier_call(n)) {
    uint q=d[H_QOFF];
    d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_INFLIGHT;
@@ -121,21 +151,34 @@ void mv_frontier_prepare(uint stop) {
  else {d[H_STATE]=MV_YIELDED;d[H_DISPATCHES]++;}
 }
 bool mv_claim_word(uint word,uint priority,bool claim) {
- if(claim) {atomicMax(d[word],priority);return true;}
+ if(claim) {
+  // Exactly the first claimant logs this word. The shared atomic count and
+  // coherent SSBO log are both published by the phase barrier before selection;
+  // bounded-log overflow retains the complete table-clear retirement path.
+  if(atomicMax(d[word],priority)==0u) {
+   uint index=atomicAdd(s[S_CLAIM_COUNT],1u);
+   if(index<MV_CLAIM_WORD_CAPACITY) scheduler[S_CLAIM_WORDS+index]=word;
+  }
+  return true;
+ }
  return d[word]==priority;
 }
 bool mv_footprint(uint wire,uint priority,bool claim) {
- uint w=mv_w(wire);
- uint a=mv_n(d[mv_p(d[w+4u])+4u]),b=mv_n(d[mv_p(d[w+5u])+4u]);
- if(d[a+7u]>32u || d[b+7u]>32u || mv_host_touches(a) || mv_host_touches(b)) return false;
- for(uint side=0u;side<2u;side++) {
+ uint w=mv_w(wire),unary=mv_parallel_unary(wire),a=unary,b=MV_NONE;
+ if(unary==MV_NONE) {
+  if(!mv_parallel_pair(wire)) return false;
+  a=mv_n(d[mv_p(d[w+4u])+4u]);b=mv_n(d[mv_p(d[w+5u])+4u]);
+ }
+ /* Boundary owners are immutable during these allocation-free rules. Claim
+  * each touched endpoint, not its whole collector. A rule consuming that
+  * collector claims every owned port, so it still conflicts with this job. */
+ for(uint side=0u;side<(unary==MV_NONE?2u:1u);side++) {
   uint n=side==0u?a:b;
   if(!mv_claim_word(n+3u,priority,claim)) return false;
   for(uint i=0u;i<=d[n+7u];i++) {
-   uint id=i==0u?d[n+5u]:mv_aux(n,i-1u),p=mv_p(id),peer=mv_p(mv_other(id)),boundary_owner=d[peer+4u];
+   uint id=i==0u?d[n+5u]:mv_aux(n,i-1u),p=mv_p(id),peer=mv_p(mv_other(id));
    if(!mv_claim_word(p+3u,priority,claim) || !mv_claim_word(peer+3u,priority,claim)
     || !mv_claim_word(mv_w(d[p+5u])+3u,priority,claim)) return false;
-   if(boundary_owner!=MV_NONE && !mv_claim_word(mv_n(boundary_owner)+3u,priority,claim)) return false;
   }
  }
  return true;
@@ -159,6 +202,14 @@ void mv_frontier_select(uint index) {
  } else {d[q+3u]=MV_QUEUE_DEFERRED;atomicAdd(d[H_DEFERRED],1u);atomicAdd(d[H_CLAIM_CONFLICTS],1u);}
 }
 uint mv_parallel_apply(uint wire) {
+ uint unary=mv_parallel_unary(wire);
+ if(unary!=MV_NONE) {
+  uint principal=d[unary+5u],aux=mv_aux(unary,0u);
+  mv_splice(principal,aux);
+  d[mv_p(principal)+2u]=0u;d[mv_p(aux)+2u]=0u;d[unary+2u]=0u;
+  MV_COUNT(H_DECAY);return 1u;
+ }
+ if(!mv_parallel_pair(wire)) return 3u;
  uint w=mv_w(wire),a=mv_n(d[mv_p(d[w+4u])+4u]),b=mv_n(d[mv_p(d[w+5u])+4u]);
  uint kind=d[a+4u];
  if(kind==2u) {mv_retire_pair(a,b,wire);MV_COUNT(H_ERASER_ERASER);return 1u;}
@@ -186,42 +237,16 @@ void mv_frontier_rewrite(uint index) {
 }
 void mv_frontier_retire(uint index,uint stride) {
  if(s[S_MODE]!=S_IDLE) return;
- for(uint i=index;i<d[H_NODES];i+=stride) d[mv_n(i)+3u]=0u;
- for(uint i=index;i<d[H_PORTS];i+=stride) d[mv_p(i)+3u]=0u;
- for(uint i=index;i<d[H_WIRES];i+=stride) d[mv_w(i)+3u]=0u;
+ uint claims=s[S_CLAIM_COUNT];
+ if(claims<=MV_CLAIM_WORD_CAPACITY) {
+  for(uint i=index;i<claims;i+=stride) d[scheduler[S_CLAIM_WORDS+i]]=0u;
+ } else {
+  for(uint i=index;i<d[H_NODES];i+=stride) d[mv_n(i)+3u]=0u;
+  for(uint i=index;i<d[H_PORTS];i+=stride) d[mv_p(i)+3u]=0u;
+  for(uint i=index;i<d[H_WIRES];i+=stride) d[mv_w(i)+3u]=0u;
+ }
  if(index==0u) {
   if(d[H_FRONTIER_COMMITTED]>1u) d[H_PARALLEL_ROUNDS]++;
   d[H_FRONTIER_COUNT]=0u;d[H_INFLIGHT]=0u;d[H_QUEUED]=0u;
  }
-}
-/* Only the device selects entries. Each argument is consumed after a complete
- * compute/indirect phase barrier; FINISH is always last, including failures.
- * PREPARE clears X each cycle; Y/Z remain one for the whole graph lease. */
-void mv_schedule_serial() {
- uint mode=s[S_MODE],kernel;
- if(mode==S_SCAN) kernel=MV_KERNEL_SCAN;
- else if(mode==S_MERGE) kernel=MV_KERNEL_MERGE;
- else if(mode==S_PAIR) kernel=MV_KERNEL_PAIR;
- else if(mode==S_RESULT) kernel=MV_KERNEL_FINISH;
- else if(mode==S_LEAF) {
-  uint n=s[S_NODE];kernel=MV_KERNEL_VALUE;
-  if(d[n+4u]==MV_OPERATION) {
-   uint op=d[mv_op(d[n+17u])];
-   kernel=op<=24u?MV_KERNEL_OPERATION+op:MV_KERNEL_UNSUPPORTED;
-  }
- } else return;
- s[S_DISPATCH+kernel*3u]=1u;
-}
-void mv_schedule_prepare(uint retirement_groups) {
- for(uint kernel=0u;kernel<MV_KERNEL_COUNT;kernel++) s[S_DISPATCH+kernel*3u]=0u;
- mv_frontier_prepare(s[S_STOP]);
- uint count=d[H_FRONTIER_COUNT];
- if(count!=0u) {
-  uint groups=(count+31u)/32u;
-  s[S_DISPATCH+MV_KERNEL_CLAIM*3u]=groups;
-  s[S_DISPATCH+MV_KERNEL_SELECT*3u]=groups;
-  s[S_DISPATCH+MV_KERNEL_PARALLEL*3u]=groups;
-  s[S_DISPATCH+MV_KERNEL_RETIRE*3u]=retirement_groups;
- }
- mv_schedule_serial();
 }

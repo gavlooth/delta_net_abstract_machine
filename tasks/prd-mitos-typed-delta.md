@@ -52,9 +52,9 @@ roadmap.
   candidate signatures. Type failures identify expected/actual nominal types and
   preserve source origin/position; type-variable conflicts identify the binding.
 - Typed bindings, fields, constructor payloads, and function/lambda results enforce
-  their runtime contracts. Known-contradiction result validation remains a planned
-  DR-00/DR-02 obligation, not a completed general static type checker; unknown results
-  retain runtime enforcement rather than being rejected merely for being unknown.
+  their runtime contracts. Validation rejects known contradictory function/lambda
+  results; this is not a general static type checker. Unknown results retain runtime
+  enforcement rather than being rejected merely for being unknown.
 - Reflection consists of first-class nominal type values, `typeOf`, type identity
   equality/dispatch, and `assertType`. Canonical formatting uses `Type of T` and `of`
   applications, not a mutable registry or unrestricted metadata API.

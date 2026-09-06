@@ -69,6 +69,8 @@ struct DeltaReductionConfig
  void* leaf_context;
  DeltaLeafPreparation prepare_leaf;
  uint workers;
+ // Bounded frontier capacity, independent of worker count; zero selects the
+ // CPU scheduler default. Each worker may commit several disjoint jobs.
  uint cpu_batch_size;
  // Invoked only at coordinator quiescence. Cross-thread request publication
  // belongs to the callback (for example an atomic flag); callbacks never run
@@ -120,6 +122,9 @@ fn void DeltaReductionResult.deinit(&self)
 struct DeltaSerialVisit @private
 {
  NetRef port;
+ // CPU discovery retains the generation-bearing source across coordinator
+ // preparations; the serial traversal still consumes the cached target.
+ NetRef outgoing;
  bool leave;
 }
 
@@ -246,11 +251,10 @@ fn void delta_serial_coordinator_end(Net* net) @private
  net.nodes.end_coordinator();
 }
 
-// Epoch marks discard the previous rooted traversal in O(1), including marks
-// for retired/reused slot IDs. No cursor survives a rewrite.
-fn void DeltaSerialWalk.reset(&self)
+// CPU discovery may retain pending source ports across a preparation, but no
+// visited slot mark survives mutation: destroyed IDs may already be reused.
+fn void DeltaSerialWalk.invalidate(&self)
 {
- self.used = 0;
  self.cycle = false;
  if (self.epoch >= uint::max - 2)
  {
@@ -259,6 +263,12 @@ fn void DeltaSerialWalk.reset(&self)
   self.epoch = 0;
  }
  self.epoch += 2;
+}
+
+fn void DeltaSerialWalk.reset(&self)
+{
+ self.used = 0;
+ self.invalidate();
 }
 
 fn bool delta_serial_walk_bytes(usz ports, usz nodes, bool erasers, usz* bytes) @private
@@ -395,7 +405,7 @@ fn void delta_serial_push(Net* net, DeltaSerialWalk* walk, NetRef outgoing) @pri
 {
  NetRef target = delta_serial_peer(net, outgoing);
  if (walk.ports_seen[(usz)target.id] == walk.epoch + 1) return;
- walk.pending[walk.used++] = { .port = target };
+ walk.pending[walk.used++] = { .port = target, .outgoing = outgoing };
 }
 
 // Compose the ordered auxiliary vector in place of A[i]: d(A[i])+d(B[j]).
@@ -1099,6 +1109,10 @@ fn DeltaReductionResult delta_serial_run(Net* net, NetRef root_interface,
     result.status = DELTA_REDUCTION_DONE;
     return result;
    }
+   // A bounded CPU preparation interval promises a serial turn, not global
+   // quiescence. If that turn blocks, finish discovery before waiting for
+   // native work; the next frontier clears this flag before doing any work.
+   if (cpu && cpu.frontier_yielded) continue;
    delta_serial_error(&result, DELTA_REDUCTION_BLOCKED, "Demanded practical result has no available local rewrite");
    return result;
   }

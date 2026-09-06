@@ -563,7 +563,7 @@ fn bool aot_net_signature_valid(DeltaExecutableImage* image, mitos::DeltaProgram
  DeltaNetSignature* signature) @private
 {
  if (signature.span > metadata.spans.len || signature.call_operation >= image.operations.len
-  || signature.parameters.len > 256 || signature.lexical_captures > DELTA_NET_COMPILE_MAX_NODES
+  || signature.parameters.len > mitos::MITOS_MAX_PARAMETERS || signature.lexical_captures > DELTA_NET_COMPILE_MAX_NODES
   || signature.type_variables.len + signature.captured_type_variables.len > mitos::MITOS_MAX_METHOD_VARIABLES
   || (signature.runtime_type && !aot_valid_type(metadata, signature.runtime_type))
   || !aot_valid_effect_row(metadata, &signature.effects)

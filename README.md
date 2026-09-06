@@ -27,11 +27,15 @@ python3 tools/build_delta_shader.py -o build/delta_net.spv
 build/mitos vulkan examples/iteration.mitos build/delta_net.spv
 ```
 
-The builder links and validates all specialized entries before publishing the
-indexed ABI **4** module. Rebuild older modules; mismatched entry sets fail before
-device execution. Vulkan requires a supported Vulkan 1.2 device with `shaderInt64`.
-One execution retains its device and pipelines across native host boundaries.
-The device selects indirect dispatches; explicit phase barriers publish rewrites.
+The builder compiles and validates one complete persistent reducer before
+publishing the indexed ABI **4**, scheduler ABI **1** module. Rebuild older
+modules; a mismatched scheduler descriptor fails before buffer binding or device
+execution. Vulkan requires a supported Vulkan 1.2 device with `shaderInt64` and
+at least 26,956 bytes of compute shared memory; preflight rejects lower limits.
+One execution retains its device, pipeline, and reusable command buffer across
+native host boundaries. One 32-lane workgroup runs bounded scheduling cycles;
+workgroup and Vulkan barriers publish rewrites. A touched-claim log and eraser
+index avoid repeated whole-graph bookkeeping; saturation uses a complete scan.
 Device failure never switches to CPU interpretation.
 
 ## Modules and ordered iteration

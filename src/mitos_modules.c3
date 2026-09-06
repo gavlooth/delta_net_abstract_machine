@@ -76,21 +76,21 @@ fn void source_module_error(SourceModuleLoader* loader, String message, MitosSpa
 
 fn String source_canonical_path(String path, Allocator allocator) @private
 {
-	if (!path.len || path.len > MITOS_MAX_SOURCE_PATH_BYTES) return "";
-	foreach (byte : path) if (!byte) return "";
+	if (!path.len || path.len > MITOS_MAX_SOURCE_PATH_BYTES) return {};
+	foreach (byte : path) if (!byte) return {};
 	ZString input = path.zstr_copy(allocator);
 	defer alloc::free(allocator, input);
 	ZString resolved = mitos_source_realpath(input, null);
-	if (!resolved) return "";
+	if (!resolved) return {};
 	defer mitos_source_libc_free(resolved);
 	String canonical = resolved.str_view();
-	if (canonical.len > MITOS_MAX_SOURCE_PATH_BYTES) return "";
+	if (canonical.len > MITOS_MAX_SOURCE_PATH_BYTES) return {};
 	return canonical.copy(allocator);
 }
 
 fn String source_relative_path(String parent, String relative, Allocator allocator) @private
 {
-	if (!relative.len || relative[0] == '/' || relative.len > MITOS_MAX_SOURCE_PATH_BYTES) return "";
+	if (!relative.len || relative[0] == '/' || relative.len > MITOS_MAX_SOURCE_PATH_BYTES) return {};
 	usz directory = 0;
 	foreach (index, byte : parent) if (byte == '/') directory = (usz)index + 1;
 	DString joined;

@@ -2383,3 +2383,135 @@ fn void stale_stored_string_drop_preserves_the_handle() @test
 	assert(practical.storage == stale);
 }
 
+fn DeltaLeafResult shared_collector_dependencies(Net* net, NetRef incoming, bool commit, void* context)
+{
+	Node* node = net.nodes.get_ref(net.ports.get_ref(incoming).node_id);
+	if (node.type == I64_AGENT) return { .status = DELTA_LEAF_DONE };
+	assert(node.type == ARRAY_AGENT && !commit);
+	foreach (port : node.agent.practical.auxiliaries)
+	{
+		Wire* wire = net.wires.get_ref(net.ports.get_ref(port).wire_id);
+		NetRef peer = wire.a == port ? wire.b : wire.a;
+		Node* value = net.nodes.get_ref(net.ports.get_ref(peer).node_id);
+		if (value.type != I64_AGENT)
+		{
+			return { .status = DELTA_LEAF_BLOCKED,
+				.demand_port = port,
+				.demand_ports = node.agent.practical.auxiliaries };
+		}
+	}
+	return { .status = DELTA_LEAF_DONE };
+}
+
+fn void run_shared_collector_rewrites(bool intersecting, uint batch_size = 0, ulong max_steps = 64,
+ bool mixed = false)
+{
+	Net net;
+	net.init();
+	defer net.free();
+	// Six independent jobs exercise multiple jobs per worker and partial stripes.
+	usz count = intersecting ? 2 : 6;
+	NetRef[2] variables;
+	NetRef[2] arguments;
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, count);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	for (usz i = 0; i < count; i++)
+	{
+		NetRef value = delta_net_abstract_machine::new_practical_agent(
+			&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20 + (long)i * 2);
+		if (mixed && i % 2 == 0)
+		{
+			long[1] deltas = { 0 };
+			NetRef identity = delta_net_abstract_machine::new_replicator(&net, 0, deltas[..], UNPAIRED, PARENT);
+			Replicator* rep = &net.nodes.get_ref(identity).agent.replicator;
+			connect(&net, rep.principal, array.auxiliaries[i]);
+			connect(&net, rep.auxiliaries[0], net.nodes.get_ref(value).agent.practical.principal);
+			continue;
+		}
+		NetRef lambda = delta_net_abstract_machine::new_fan(&net, PARENT);
+		NetRef application = delta_net_abstract_machine::new_fan(&net, CHILD);
+		Fan a = net.nodes.get_ref(lambda).agent.fan;
+		Fan b = net.nodes.get_ref(application).agent.fan;
+		if (intersecting)
+		{
+			// The two redexes have distinct collector ports but share wires
+			// through each other's bound-variable/application-argument ports.
+			connect(&net, a.left, net.nodes.get_ref(value).agent.practical.principal);
+			variables[i] = a.right;
+			arguments[i] = b.right;
+		}
+		else
+		{
+			connect(&net, a.left, a.right);
+			connect(&net, b.right, net.nodes.get_ref(value).agent.practical.principal);
+		}
+		connect(&net, a.principal, b.principal);
+		connect(&net, b.left, array.auxiliaries[i]);
+	}
+	if (intersecting)
+	{
+		connect(&net, variables[0], arguments[1]);
+		connect(&net, variables[1], arguments[0]);
+	}
+	DeltaReductionResult reduced = delta_net_abstract_machine::delta_reduce_net_cpu(
+		&net, root, { .workers = 4, .cpu_batch_size = batch_size, .max_steps = max_steps,
+			.max_nodes = 256, .max_metadata_bytes = 8 * 1024 * 1024,
+			.leaf = &shared_collector_dependencies }, mem);
+	defer reduced.deinit();
+	assert(reduced.steps == (max_steps < count ? max_steps : count));
+	if (max_steps < count)
+	{
+		assert(reduced.status == DELTA_REDUCTION_STEP_LIMIT);
+		assert(delta_net_abstract_machine::validate_net(&net));
+		DeltaReductionResult resumed = delta_net_abstract_machine::delta_reduce_net_cpu(
+			&net, root, { .workers = 4, .cpu_batch_size = batch_size,
+				.max_steps = count - max_steps, .max_nodes = 256,
+				.max_metadata_bytes = 8 * 1024 * 1024,
+				.leaf = &shared_collector_dependencies }, mem);
+		defer resumed.deinit();
+		assert(resumed.status == DELTA_REDUCTION_DONE);
+		assert(resumed.steps == count - max_steps);
+	}
+	else
+	{
+		assert(reduced.status == DELTA_REDUCTION_DONE);
+	}
+	if (!intersecting && max_steps >= count)
+	{
+		assert(reduced.cpu.rewrites == count, "Every independent collector branch must enter a worker wave");
+	}
+	foreach (i, port : array.auxiliaries)
+	{
+		Wire* wire = net.wires.get_ref(net.ports.get_ref(port).wire_id);
+		NetRef peer = wire.a == port ? wire.b : wire.a;
+		Node* value = net.nodes.get_ref(net.ports.get_ref(peer).node_id);
+		assert(value.type == I64_AGENT && value.agent.practical.payload == 20 + (long)i * 2);
+	}
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void independent_beta_rewrites_preserve_shared_collector_ports() @test
+{
+	run_shared_collector_rewrites(false);
+	run_shared_collector_rewrites(false, 2);
+}
+
+fn void intersecting_beta_rewrites_preserve_shared_boundary_wires() @test
+{
+	run_shared_collector_rewrites(true);
+}
+
+fn void bounded_cpu_waves_preserve_resumable_collector_wires() @test
+{
+	run_shared_collector_rewrites(false, 6, 0);
+	run_shared_collector_rewrites(false, 6, 5);
+	run_shared_collector_rewrites(false, 6, 6);
+}
+
+fn void mixed_unary_and_beta_waves_preserve_resumable_collector_wires() @test
+{
+	run_shared_collector_rewrites(false, 6, 5, true);
+	run_shared_collector_rewrites(false, 6, 6, true);
+}

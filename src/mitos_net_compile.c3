@@ -491,7 +491,9 @@ fn bool DeltaNetCompileContext.independent_operands(&self, DeltaNetOperand[] ope
  DeltaNetBinding* k, DeltaNetBinding* h, NetRef destination, ulong level)
 {
  usz count = operands.len;
- if (count < 2 || count > 32) return false;
+ // The collector needs one parameter per operand; worker width is not a
+ // language-level independence limit.
+ if (count < 2 || count > (usz)mitos::MITOS_MAX_PARAMETERS) return false;
  bool work = false;
  bool effect_roots = false;
  foreach (operand : operands)

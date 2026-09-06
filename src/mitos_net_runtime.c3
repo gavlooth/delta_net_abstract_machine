@@ -520,6 +520,30 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
  return result;
 }
 
+// Selection is a pure metadata query shared by the rule and off-order
+// admission. Only the demanded rule publishes a missing/invalid branch error.
+fn sz delta_net_match_branch(DeltaNetRuntime* runtime, DeltaNetOperation* metadata,
+ Node* input, String* error) @private
+{
+ foreach (index, constructor : metadata.constructors)
+ {
+  if (constructor == uint::max) return index;
+  if (constructor >= runtime.program.constructors.len)
+  { *error = "invalid match constructor identity"; return -1; }
+  mitos::DeltaConstructorDescriptor* descriptor = &runtime.program.constructors[constructor];
+  bool matches = input.type == CONSTRUCTOR_AGENT && input.agent.practical.descriptor == constructor;
+  if (input.type == I64_AGENT && descriptor.runtime_type == (mitos::TypeId)input.agent.practical.type_id)
+  {
+   matches = descriptor.runtime_type == mitos::TYPE_ID_UNIT
+    || descriptor.runtime_type == mitos::TYPE_ID_BOOL
+     && descriptor.name == (input.agent.practical.payload ? "True" : "False");
+  }
+  if (matches) return index;
+ }
+ *error = "match has no branch for the runtime constructor";
+ return -1;
+}
+
 fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef reference, bool commit)
 {
  Net* net = runtime.net;
@@ -540,23 +564,9 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  NetRef wrapped = delta_net_value_at(net, operation.auxiliaries[0]);
  NetRef value = delta_net_unwrap(net, wrapped);
  Node* input = net.nodes.get_ref(value);
- sz selected = -1;
- foreach (index, constructor : metadata.constructors)
- {
-  if (constructor == uint::max) { selected = index; break; }
-  if (constructor >= runtime.program.constructors.len)
-  { return delta_net_rule_error(runtime, "invalid match constructor identity", span); }
-  mitos::DeltaConstructorDescriptor* descriptor = &runtime.program.constructors[constructor];
-  bool matches = input.type == CONSTRUCTOR_AGENT && input.agent.practical.descriptor == constructor;
-  if (input.type == I64_AGENT && descriptor.runtime_type == (mitos::TypeId)input.agent.practical.type_id)
-  {
-   matches = descriptor.runtime_type == mitos::TYPE_ID_UNIT
-    || descriptor.runtime_type == mitos::TYPE_ID_BOOL
-      && descriptor.name == (input.agent.practical.payload ? "True" : "False");
-  }
-  if (matches) { selected = index; break; }
- }
- if (selected < 0) { return delta_net_rule_error(runtime, "match has no branch for the runtime constructor", span); }
+ String error;
+ sz selected = delta_net_match_branch(runtime, metadata, input, &error);
+ if (selected < 0) { return delta_net_rule_error(runtime, error, span); }
  usz arity = metadata.branch_arities[selected];
  bool wildcard = metadata.constructors[selected] == uint::max;
  if ((wildcard && arity > 1)
@@ -640,9 +650,10 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
 // Off-order discovery must prove that the actual rule either names a demand or
 // cannot raise a semantic error. Never invoke an error-publishing probe merely
 // to discover whether it was safe. Structural preparation copies immutable
-// data, never hidden callable or resource authority.
-fn bool delta_net_preparable_value(Net* net, NetRef reference, usz* remaining, usz depth = 0) @private
+// data and proven closed callables, never live resource authority.
+fn bool delta_net_preparable_value(DeltaNetRuntime* runtime, NetRef reference, usz* remaining, usz depth = 0) @private
 {
+ Net* net = runtime.net;
  if (!*remaining || depth >= 256 || !net.nodes.contains_ref(reference)) return false;
  (*remaining)--;
  Node* node = net.nodes.get_ref(reference);
@@ -651,11 +662,31 @@ fn bool delta_net_preparable_value(Net* net, NetRef reference, usz* remaining, u
   case I64_AGENT:
   case STRING_AGENT:
   case TYPE_VALUE_AGENT: return true;
+  case NET_FUNCTION_AGENT:
+   PracticalAgent* function = &node.agent.practical;
+   if (function.descriptor >= runtime.image.signatures.len
+    || function.text.len || function.storage != mitos_storage::INVALID_STORAGE_HANDLE
+    || (!function.effect_epoch && runtime.next_origin == ulong::max)) return false;
+   DeltaNetSignature* signature = &runtime.image.signatures[function.descriptor];
+   mitos::TypeDescriptor* type = mitos::type_descriptor(&runtime.program.types,
+    (mitos::TypeId)function.type_id);
+   if (!type || type.kind != mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+    || signature.effects.required.len || signature.effects.has_tail
+    || signature.type_variables.len || signature.captured_type_variables.len
+    || function.auxiliaries.len != 1 + (sz)signature.lexical_captures) return false;
+   // Control closures can retain authority in their Fan body, not just in
+   // explicit captures. Do not traverse or speculate through that body.
+   foreach (&authority : runtime.effects.authorities[:runtime.effects.used])
+    if (authority.state == NET_AUTH_LIVE) return false;
+   foreach (capture : function.auxiliaries[1..])
+    if (!delta_net_preparable_value(runtime, delta_net_value_at(net, capture), remaining, depth + 1))
+    { return false; }
+   return true;
   case ARRAY_AGENT:
   case CONSTRUCTOR_AGENT:
    foreach (field : node.agent.practical.auxiliaries)
    {
-    if (!delta_net_preparable_value(net, delta_net_value_at(net, field), remaining, depth + 1))
+    if (!delta_net_preparable_value(runtime, delta_net_value_at(net, field), remaining, depth + 1))
     { return false; }
    }
    return true;
@@ -703,8 +734,9 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   }
   else
   {
+   // Sharing a callable does not invoke its body. User and internal closures
+   // obey the same copy rule; live authority still forbids speculative copying.
    if (value.auxiliaries.len != 1 || value.descriptor >= runtime.image.signatures.len
-    || !runtime.image.signatures[value.descriptor].internal
     || (!value.effect_epoch && runtime.next_origin == ulong::max)) { return false; }
    foreach (&authority : runtime.effects.authorities[:runtime.effects.used])
    { if (authority.state == NET_AUTH_LIVE) { return false; } }
@@ -741,7 +773,11 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   {
    NetRef value = delta_net_value_at(net, argument);
    usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_preparable_value(net, value, &remaining)) return false;
+   // Lifting checks readiness in this order. Earlier admitted values are bare,
+   // so follow this real dependency before attempting dispatch or publication.
+   if (!delta_net_ready(net, value, &remaining)) return true;
+   remaining = DELTA_NET_MAX_READ_NODES;
+   if (!delta_net_preparable_value(runtime, value, &remaining)) return false;
    actual[index] = delta_net_value_type(net, value);
   }
   mitos::GenericFunction* generic = &runtime.program.methods.generics[(sz)metadata.target];
@@ -760,6 +796,70 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   }
   return false;
  }
+ if (metadata.kind == NET_CONSTRUCT)
+ {
+  if (metadata.internal || metadata.arity > DELTA_NET_MAX_ALTERNATIVES
+   || operation.auxiliaries.len != (sz)metadata.arity + 2) return false;
+  // The data rule demands every operand before checking payload ownership or
+  // nominal fields. Following an actual blocked operand cannot raise either.
+  foreach (argument : operation.auxiliaries[:metadata.arity])
+  {
+   usz remaining = DELTA_NET_MAX_READ_NODES;
+   if (!delta_net_ready(net, delta_net_value_at(net, argument), &remaining)) return true;
+  }
+  if (metadata.target >= runtime.program.constructors.len) return false;
+  mitos::DeltaConstructorDescriptor* constructor = &runtime.program.constructors[metadata.target];
+  if (constructor.parameters.len || constructor.fields.len != metadata.arity
+   || constructor.field_types.len != metadata.arity) return false;
+  foreach (index, argument : operation.auxiliaries[:metadata.arity])
+  {
+   NetRef value = delta_net_value_at(net, argument);
+   usz remaining = DELTA_NET_MAX_READ_NODES;
+   if (!delta_net_preparable_value(runtime, value, &remaining)
+    || !mitos::type_is_subtype(&runtime.program.types,
+     delta_net_value_type(net, value), constructor.field_types[index])) return false;
+  }
+  return true;
+ }
+ if (metadata.kind == NET_TYPE_VALUE)
+ {
+  return !metadata.internal && !metadata.arity && operation.auxiliaries.len == 2
+   && mitos::type_id_is_valid(&runtime.program.types,
+    operation.payload > 0 ? (mitos::TypeId)operation.payload : metadata.type_id);
+ }
+ if (metadata.kind == NET_MATCH)
+ {
+  if (metadata.internal || metadata.arity != metadata.constructors.len + 1
+   || metadata.branch_arities.len != metadata.constructors.len
+   || operation.auxiliaries.len != (sz)metadata.arity + 2) return false;
+  // Matching moves existing fields and selects a dormant branch. Exclude
+  // provenance lifting and live authority rather than speculating through them.
+  foreach (&authority : runtime.effects.authorities[:runtime.effects.used])
+   if (authority.state == NET_AUTH_LIVE) return false;
+  foreach (argument : operation.auxiliaries)
+  {
+   NetRef value = delta_net_value_at(net, argument);
+   usz remaining = DELTA_NET_MAX_READ_NODES;
+   // Earlier operands are bare, so lifting cannot publish an assignment error
+   // before this actual demand. Recheck eligibility once it becomes ready.
+   if (!delta_net_ready(net, value, &remaining)) return true;
+   if (!net.nodes.contains_ref(value) || net.nodes.get_ref(value).type == REPLICATOR
+    || net.nodes.get_ref(value).type == NET_BRANCH_AGENT) return false;
+  }
+  Node* input = net.nodes.get_ref(delta_net_value_at(net, operation.auxiliaries[0]));
+  if (input.type != CONSTRUCTOR_AGENT && input.type != I64_AGENT) return false;
+  String error;
+  sz selected = delta_net_match_branch(runtime, metadata, input, &error);
+  if (selected < 0) return false;
+  usz arity = metadata.branch_arities[selected];
+  bool wildcard = metadata.constructors[selected] == uint::max;
+  if (wildcard ? arity > 1 : arity != (usz)input.agent.practical.auxiliaries.len) return false;
+  Node* function = net.nodes.get_ref(delta_net_value_at(net, operation.auxiliaries[selected + 1]));
+  if (function.type != NET_FUNCTION_AGENT
+   || function.agent.practical.descriptor >= runtime.image.signatures.len) return false;
+  DeltaNetSignature* signature = &runtime.image.signatures[function.agent.practical.descriptor];
+  return !signature.internal && signature.parameters.len == arity;
+ }
  if (metadata.kind == NET_RETURN || metadata.kind == NET_ASSERT_TYPE || metadata.kind == NET_PRIMITIVE)
  {
   if (metadata.internal || operation.auxiliaries.len != (sz)metadata.arity + 2
@@ -776,8 +876,8 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   Node* first = net.nodes.get_ref(value);
   if (metadata.kind != NET_PRIMITIVE)
   {
-   if (first.type != I64_AGENT && first.type != STRING_AGENT && first.type != TYPE_VALUE_AGENT)
-   { return false; }
+   usz remaining = DELTA_NET_MAX_READ_NODES;
+   if (!delta_net_preparable_value(runtime, value, &remaining)) { return false; }
    return metadata.kind == NET_RETURN
     || mitos::type_is_subtype(&runtime.program.types, delta_net_value_type(net, value),
      operation.payload > 0 ? (mitos::TypeId)operation.payload : metadata.type_id);
@@ -860,7 +960,7 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
  foreach (capture : box.auxiliaries[1..])
  {
   usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_preparable_value(net, delta_net_value_at(net, capture), &remaining)) return false;
+  if (!delta_net_preparable_value(runtime, delta_net_value_at(net, capture), &remaining)) return false;
  }
  foreach (argument : operation.auxiliaries)
  {

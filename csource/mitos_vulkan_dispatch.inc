@@ -17,7 +17,7 @@ size_t mitos_vulkan_net_scratch_bytes(void) {return MV_SCRATCH_WORDS*4u;}
  X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) \
  X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) \
  X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkCmdPipelineBarrier) X(vkCmdBindPipeline) \
- X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) X(vkCmdDispatch) X(vkCmdDispatchIndirect) \
+ X(vkCmdBindDescriptorSets) X(vkCmdDispatch) \
  X(vkCreateFence) X(vkDestroyFence) X(vkResetFences) X(vkWaitForFences) X(vkQueueSubmit)
 struct MitosVulkanSession {
  void *loader;
@@ -30,7 +30,7 @@ struct MitosVulkanSession {
  VkShaderModule shader;
  VkDescriptorSetLayout descriptor_layout;
  VkPipelineLayout pipeline_layout;
- VkPipeline pipelines[MV_KERNEL_COUNT];
+ VkPipeline pipeline;
  bool failed;
 #define MV_MEMBER(name) PFN_##name name;
  MV_FUNCTIONS(MV_MEMBER)
@@ -41,8 +41,7 @@ struct MitosVulkanSession {
 static void mitos_vulkan_session_release(MitosVulkanSession *session) {
  if(session->device) {
   session->vkDeviceWaitIdle(session->device);
-  for(uint32_t kernel=0;kernel<MV_KERNEL_COUNT;kernel++)
-   if(session->pipelines[kernel]) session->vkDestroyPipeline(session->device,session->pipelines[kernel],NULL);
+  if(session->pipeline) session->vkDestroyPipeline(session->device,session->pipeline,NULL);
   if(session->pipeline_layout) session->vkDestroyPipelineLayout(session->device,session->pipeline_layout,NULL);
   if(session->descriptor_layout) session->vkDestroyDescriptorSetLayout(session->device,session->descriptor_layout,NULL);
   if(session->shader) session->vkDestroyShaderModule(session->device,session->shader,NULL);
@@ -68,25 +67,23 @@ void mitos_vulkan_session_deinit(MitosVulkanSession **session) {
  free(*session);*session=NULL;
 }
 
-/* Missing entry points are invalid Vulkan usage, not a driver feature probe.
- * Check the versioned entry contract before handing a module to the driver. */
-static bool mitos_vulkan_module_entries(const uint32_t *spirv,size_t bytes) {
- bool entries[MV_KERNEL_COUNT]={0};size_t words=bytes/4,found=0;
+/* The graph image and private scheduler descriptor have separate versions.
+ * Reject stale scratch layouts before buffer binding or device execution. */
+static bool mitos_vulkan_module_entry(const uint32_t *spirv,size_t bytes) {
+ bool found=false;size_t words=bytes/4;
+ char expected[48];snprintf(expected,sizeof(expected),"mv_v%u_persistent_s%u",MV_VERSION,MV_SCHEDULER_VERSION);
  for(size_t at=5;at<words;) {
   uint32_t count=spirv[at]>>16,opcode=spirv[at]&0xffffu;
   if(!count || count>words-at) return false;
   if(opcode==15u && count>=4u && spirv[at+1]==5u) {
    const char *name=(const char *)(spirv+at+3);
    if(!memchr(name,0,(count-3u)*4u)) return false;
-   for(uint32_t kernel=0;kernel<MV_KERNEL_COUNT;kernel++) {
-    char expected[48];snprintf(expected,sizeof(expected),"mv_v%u_kernel_%u",MV_VERSION,kernel);
-    if(strcmp(name,expected)) continue;
-    if(entries[kernel]) return false;entries[kernel]=true;found++;break;
-   }
+   if(strcmp(name,expected) || found) return false;
+   found=true;
   }
   at+=count;
  }
- return found==MV_KERNEL_COUNT;
+ return found;
 }
 
 int mitos_vulkan_session_init(MitosVulkanSession **out,const uint32_t *spirv,size_t spirv_bytes,
@@ -95,9 +92,9 @@ int mitos_vulkan_session_init(MitosVulkanSession **out,const uint32_t *spirv,siz
  if(!out || *out || !spirv || spirv_bytes<20 || spirv_bytes%4 || spirv[0]!=0x07230203u
   || (!diagnostic && capacity))
   return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,"invalid Vulkan session output or shader");
- if(!mitos_vulkan_module_entries(spirv,spirv_bytes))
+ if(!mitos_vulkan_module_entry(spirv,spirv_bytes))
   return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,
-   "kernel module does not provide the complete indexed ABI %u entry set; rebuild with tools/build_delta_shader.py",MV_VERSION);
+   "kernel module does not provide indexed ABI %u scheduler ABI %u; rebuild with tools/build_delta_shader.py",MV_VERSION,MV_SCHEDULER_VERSION);
 #if !defined(__linux__)
  (void)device_index;
  return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_UNSUPPORTED_PLATFORM,"Vulkan execution requires Linux loader support");
@@ -105,10 +102,13 @@ int mitos_vulkan_session_init(MitosVulkanSession **out,const uint32_t *spirv,siz
  MitosVulkanCapabilities caps;
  int status=mitos_vulkan_probe(device_index,&caps,diagnostic,capacity);if(status) return status;
  if(caps.effective_api_version<VK_API_VERSION_1_2 || !caps.shader_int64
-  || caps.max_push_constants_size<8
   || caps.max_descriptor_set_storage_buffers<2 || caps.max_per_stage_descriptor_storage_buffers<2
   || caps.max_storage_buffer_range<MV_SCRATCH_WORDS*4u)
   return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,"indexed shader requires Vulkan 1.2, shaderInt64 and a fitting storage buffer");
+ if(caps.max_compute_shared_memory_size<MV_SCHEDULER_SHARED_BYTES)
+  return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,
+   "indexed shader requires %u bytes of compute shared memory; selected device supports %u",
+   MV_SCHEDULER_SHARED_BYTES,caps.max_compute_shared_memory_size);
  MitosVulkanSession *session=calloc(1,sizeof(*session));
  if(!session) return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_OUT_OF_MEMORY,"cannot allocate Vulkan session");
  session->loader=dlopen("libvulkan.so.1",RTLD_NOW|RTLD_LOCAL);
@@ -125,7 +125,7 @@ int mitos_vulkan_session_init(MitosVulkanSession **out,const uint32_t *spirv,siz
 #undef MV_DECLARE
  VkInstance instance=VK_NULL_HANDLE;VkDevice device=VK_NULL_HANDLE;
  VkShaderModule shader=VK_NULL_HANDLE;VkDescriptorSetLayout descriptor_layout=VK_NULL_HANDLE;
- VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;VkPipeline pipelines[MV_KERNEL_COUNT]={0};
+ VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;VkPipeline pipeline=VK_NULL_HANDLE;
  VkPhysicalDevice *devices=NULL;VkResult result=VK_SUCCESS;
 #define MV_CHECK(call) do {result=(call);if(result!=VK_SUCCESS) {status=mitos_vulkan_error(diagnostic,capacity, \
  result==VK_ERROR_OUT_OF_HOST_MEMORY||result==VK_ERROR_OUT_OF_DEVICE_MEMORY?MITOS_VULKAN_OUT_OF_MEMORY:MITOS_VULKAN_API_ERROR, \
@@ -157,13 +157,12 @@ int mitos_vulkan_session_init(MitosVulkanSession **out,const uint32_t *spirv,siz
   {.binding=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.descriptorCount=1,.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT}};
  VkDescriptorSetLayoutCreateInfo slci={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,.bindingCount=2,.pBindings=bindings};
  MV_CHECK(vkCreateDescriptorSetLayout(device,&slci,NULL,&descriptor_layout));
- VkPushConstantRange push={.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT,.offset=0,.size=8};
- VkPipelineLayoutCreateInfo plci={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&descriptor_layout,.pushConstantRangeCount=1,.pPushConstantRanges=&push};
+ VkPipelineLayoutCreateInfo plci={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,.pSetLayouts=&descriptor_layout};
  MV_CHECK(vkCreatePipelineLayout(device,&plci,NULL,&pipeline_layout));
- for(uint32_t kernel=0;kernel<MV_KERNEL_COUNT;kernel++) {
-  char entry[48];snprintf(entry,sizeof(entry),"mv_v%u_kernel_%u",MV_VERSION,kernel);
+ {
+  char entry[48];snprintf(entry,sizeof(entry),"mv_v%u_persistent_s%u",MV_VERSION,MV_SCHEDULER_VERSION);
   VkComputePipelineCreateInfo pci={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,.stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_COMPUTE_BIT,.module=shader,.pName=entry},.layout=pipeline_layout};
-  result=vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&pci,NULL,&pipelines[kernel]);
+  result=vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&pci,NULL,&pipeline);
   if(result!=VK_SUCCESS) {
    status=mitos_vulkan_error(diagnostic,capacity,
     result==VK_ERROR_OUT_OF_HOST_MEMORY||result==VK_ERROR_OUT_OF_DEVICE_MEMORY?MITOS_VULKAN_OUT_OF_MEMORY:MITOS_VULKAN_API_ERROR,
@@ -176,7 +175,7 @@ int mitos_vulkan_session_init(MitosVulkanSession **out,const uint32_t *spirv,siz
  done:
  session->instance=instance;session->device=device;session->shader=shader;
  session->descriptor_layout=descriptor_layout;session->pipeline_layout=pipeline_layout;
- memcpy(session->pipelines,pipelines,sizeof(pipelines));
+ session->pipeline=pipeline;
  free(devices);
  if(status) mitos_vulkan_session_deinit(&session);
  else *out=session;
@@ -209,7 +208,7 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
  VkQueue queue=session->queue;uint32_t family=session->family;
  VkDescriptorSetLayout descriptor_layout=session->descriptor_layout;
  VkPipelineLayout pipeline_layout=session->pipeline_layout;
- VkPipeline *pipelines=session->pipelines;
+ VkPipeline pipeline=session->pipeline;
  VkBuffer buffer=VK_NULL_HANDLE;VkDeviceMemory memory=VK_NULL_HANDLE;
  VkDescriptorPool descriptor_pool=VK_NULL_HANDLE;VkCommandPool command_pool=VK_NULL_HANDLE;
  VkFence fence=VK_NULL_HANDLE;void *mapped=NULL;VkResult result=VK_SUCCESS;
@@ -225,7 +224,7 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
  }
  scratch_offset+=padding;
  VkDeviceSize storage_bytes=scratch_offset+MV_SCRATCH_WORDS*4u;
- VkBufferCreateInfo bci={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=storage_bytes,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
+ VkBufferCreateInfo bci={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=storage_bytes,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
  MV_CHECK(vkCreateBuffer(device,&bci,NULL,&buffer));VkMemoryRequirements requirements;vkGetBufferMemoryRequirements(device,buffer,&requirements);
  if(requirements.size>config->max_buffer_bytes) {
   status=mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_OUT_OF_MEMORY,"aligned Vulkan allocation exceeds buffer byte budget");goto done;
@@ -242,9 +241,6 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
  MV_CHECK(vkMapMemory(device,memory,0,VK_WHOLE_SIZE,0,&mapped));memcpy(mapped,words,count*4);
  memset((unsigned char *)mapped+scratch_offset,0,MV_SCRATCH_WORDS*4u);
  uint32_t *scratch=(uint32_t *)((unsigned char *)mapped+scratch_offset);
- for(uint32_t kernel=0;kernel<MV_KERNEL_COUNT;kernel++) {
-  scratch[S_DISPATCH+kernel*3u+1u]=1u;scratch[S_DISPATCH+kernel*3u+2u]=1u;
- }
  for(uint32_t i=0;i<words[H_HOST_COUNT];i++) {
   const uint32_t *record=&words[words[H_HOST_OFF]+i*MV_QUEUE_WORDS];
   if(record[3]!=MV_HOST_PENDING_PURE && record[3]!=MV_HOST_PENDING_ORDERED) continue;
@@ -272,36 +268,21 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
  VkFenceCreateInfo fci={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};MV_CHECK(vkCreateFence(device,&fci,NULL,&fence));
  uint32_t initial_steps=words[H_STEPS];
  uint32_t *d=mapped;
- uint32_t parallel_groups=(d[H_QCAP]+31u)/32u;
- if(!parallel_groups) parallel_groups=1;
- if(parallel_groups>properties.limits.maxComputeWorkGroupCount[0]) {
-  status=mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,"frontier queue exceeds device dispatch grid");goto done;
- }
- uint32_t retirement_groups=properties.limits.maxComputeWorkGroupCount[0]<256?properties.limits.maxComputeWorkGroupCount[0]:256;
- /* Record the bounded schedule once per graph lease. PREPARE writes indirect
-  * grids on the device; zero-sized grids skip idle entries without host opcode
-  * decisions. Core Vulkan dispatch-indirect needs no optional device feature.
-  * Every cycle still ends after FINISH, with no live claim at a checkpoint. */
+ /* One dispatch runs at most 64 complete scheduler cycles in one workgroup.
+  * The shader uniformly loads/saves the ABI-1 scheduler prefix around that
+  * batch; its touched-claim log and graph remain coherent descriptor storage.
+  * All claim/select/rewrite/retire participants fit via strided lanes; shader
+  * buffer/shared-memory/execution barriers replace inter-dispatch barriers,
+  * never synchronize distinct workgroups. Every submission ends without live
+  * claims and returns to the host cancellation checkpoint. The barriers below
+  * also publish the saved prefix between dispatches and host S_STOP updates. */
  VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
  MV_CHECK(vkBeginCommandBuffer(command,&begin));
- VkMemoryBarrier before={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
- vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,1,&before,0,NULL,0,NULL);
+ VkMemoryBarrier before={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT};
+ vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
  vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&descriptor,0,NULL);
- uint32_t push_words[2]={retirement_groups,0};
- vkCmdPushConstants(command,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,0,8,push_words);
- VkMemoryBarrier phase_barrier={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
- for(uint32_t cycle=0;cycle<8;cycle++) {
-  /* FINISH follows every rule entry, not its numeric entry ordinal. Include
-   * DRAW_INDIRECT in both scopes: publish argument writes before their fetch,
-   * and finish earlier fetches before the next cycle overwrites those words. */
-  for(uint32_t ordinal=0;ordinal<MV_KERNEL_COUNT;ordinal++) {
-   uint32_t kernel=ordinal<MV_KERNEL_FINISH?ordinal:ordinal==MV_KERNEL_COUNT-1?MV_KERNEL_FINISH:ordinal+1;
-   vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipelines[kernel]);
-   if(kernel==MV_KERNEL_PREPARE) vkCmdDispatch(command,1,1,1);
-   else vkCmdDispatchIndirect(command,buffer,scratch_offset+(S_DISPATCH+kernel*3u)*4u);
-   vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,1,&phase_barrier,0,NULL,0,NULL);
-  }
- }
+ vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+ vkCmdDispatch(command,1,1,1);
  VkMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_HOST_WRITE_BIT};
  vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
  MV_CHECK(vkEndCommandBuffer(command));

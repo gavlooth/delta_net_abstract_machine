@@ -156,7 +156,8 @@
  * claim, endpoints[2], reserved[2]. Root: port, kind, reserved[2].
  * Queue: wire, generation64, lifecycle. Boundary: node, generation64, reason.
  * Links are stable auxiliary port indices in named/source order.
- * Parallel frontiers claim node, wire and boundary-owner/port footprints.
- * Separate device dispatches provide global claim/commit/retirement quiescence.
- */
+ * Parallel frontiers claim consumed nodes and every touched wire/endpoint;
+ * distinct ports of an immutable boundary owner do not conflict by ownership.
+ * Device phase barriers provide claim/commit/retirement quiescence; persistent
+ * scheduling confines every phase participant to the same workgroup. */
 #endif
