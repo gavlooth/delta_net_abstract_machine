@@ -87,6 +87,10 @@ shared uint mv_batch_frontier;
 // lockstep, or host polling of a running dispatch is assumed.
 void mv_phase_barrier() { memoryBarrierBuffer();memoryBarrierShared();barrier(); }
 void mv_persistent_batch(uint lane) {
+ // After a complete empty discovery, amortize its rooted scan across at most
+ // 15 serial reductions. Queued frontiers and administrative preparations
+ // never start this delay; each bounded submission resets it.
+ uint discovery_delay=0u;
  // Bound submission amortization to 64 cycles, retaining every cycle's state,
  // step and cancellation checks. Each finishes retirement or FINISH before
  // yielding; suspended scans retain only their private stack.
@@ -94,7 +98,7 @@ void mv_persistent_batch(uint lane) {
   if(lane==0u) {
    mv_batch_active=d[H_STATE]!=MV_FAILED && d[H_STATE]!=MV_BOUNDARY
     && d[H_STATE]!=MV_CANCELLED && d[H_STATE]!=MV_QUIESCENT && d[H_STEPS]<s[S_STOP]?1u:0u;
-   if(mv_batch_active!=0u) mv_frontier_prepare(s[S_STOP]);
+   if(mv_batch_active!=0u) mv_frontier_prepare(s[S_STOP],discovery_delay);
    mv_batch_frontier=d[H_FRONTIER_COUNT];
   }
   mv_phase_barrier();

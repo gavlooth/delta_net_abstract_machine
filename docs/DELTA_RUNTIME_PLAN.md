@@ -86,13 +86,22 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   CPU-scheduler control matches 2/4/8-worker runs at roughly 1.91–2.00 seconds.
   The apparent improvement over the serial scheduler is scheduling-order gain,
   not demonstrated worker scaling.
-- On the recursive 16-by-depth-4 control, cached mapped memory reduces warm
-  device drives from 9.24–9.53 seconds to 7.26–7.28 seconds, with the same
-  5,405 rewrites and 322 dispatches. Readback/cleanup falls from about 1.95
-  seconds to 37–41 ms; fence waiting still takes about 7.14 seconds. Initial
-  indexed validation takes about 50 microseconds and has not been removed.
-  These drive timings exclude initialization and do not establish Vulkan
-  end-to-end benefit.
+- Cached host mappings remove measured readback overhead: approximately 1.95
+  seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
+  indexed validation takes about 50 microseconds and remains intact.
+- Subgroup-clock diagnostics attribute 78.46% of the earlier device-phase ticks
+  to frontier preparation and 12.93% to serial scanning, versus about 6% to
+  practical reductions. These are instrumented phase proportions, not timings
+  of the subsequently optimized scheduler.
+- A complete empty frontier now permits at most 15 serial reductions before
+  rediscovery; incomplete bounded scans never start that delay. Cancellation,
+  native ordering, and eraser checks remain active, queued waves run immediately,
+  and each submission resets the private delay. Paired warm drives fall from
+  7.29–7.34 seconds to 3.02–3.10 seconds, with unchanged 5,405 rewrites and indexed
+  graph growth. Submissions rise from 322 to 364; recorded parallel rewrites
+  fall from 1,163 to 238, rounds from 24 to 17, and peak width remains two.
+  Fence waits still take 2.89–2.97 seconds. These drive timings exclude
+  initialization and do not establish Vulkan end-to-end benefit.
 - Shared device buffers retain `coherent` as well as disjoint-range `restrict`
   qualifiers and explicit Vulkan visibility barriers. The attempted removal of
   shader `coherent` was reverted because its memory-model equivalence was not

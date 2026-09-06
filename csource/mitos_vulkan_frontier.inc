@@ -97,7 +97,7 @@ void mv_frontier_enqueue(uint wire) {
  uint w=mv_w(wire),q=MV_QOFF+d[H_FRONTIER_COUNT]++*MV_QUEUE_WORDS;
  d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_QUEUED;d[w+6u]=s[S_EPOCH];
 }
-void mv_frontier_prepare(uint stop) {
+void mv_frontier_prepare(uint stop,INOUT uint discovery_delay) {
  if(s[S_MODE]!=S_IDLE) return;
  d[H_FRONTIER_COUNT]=0u;d[H_FRONTIER_COMMITTED]=0u;d[H_QUEUED]=0u;
  if(d[H_STATE]==MV_FAILED || d[H_STATE]==MV_BOUNDARY || d[H_STATE]==MV_CANCELLED || d[H_STATE]==MV_QUIESCENT || d[H_STEPS]>=stop) return;
@@ -105,6 +105,12 @@ void mv_frontier_prepare(uint stop) {
  if(mv_host_ordered()) {mv_host_boundary();return;}
  d[H_DEFERRED]=0u;d[H_HOST_COUNT]=0u;
  s[S_CLAIM_COUNT]=0u;mv_refresh_erasers();
+ // A recent empty frontier permits bounded serial work, not skipped rule,
+ // cancellation, native-ordering, or eraser checks. New erasers were indexed
+ // above; the complete descending lookup remains available on saturation.
+ if(discovery_delay!=0u) {
+  discovery_delay--;s[S_ERASER_CURSOR]=d[H_NODES];mv_serial_begin();return;
+ }
  mv_traversal_begin();
  uint used=mv_frontier_push(d[MV_ROFF+d[H_ROOT_INDEX]*MV_ROOT_WORDS],0u),visited=0u;
  uint maximum=min(d[H_QCAP],stop-d[H_STEPS]);
@@ -147,7 +153,11 @@ void mv_frontier_prepare(uint stop) {
  }
  d[H_QUEUED]=d[H_FRONTIER_COUNT];
  s[S_PREPARATIONS]=0u;
- if(d[H_FRONTIER_COUNT]==0u) mv_serial_begin();
+ if(d[H_FRONTIER_COUNT]==0u) {
+  // Exhaustion, not a bounded/overflowed partial traversal, proves emptiness.
+  if(used==0u && maximum!=0u) discovery_delay=15u;
+  mv_serial_begin();
+ }
  else {d[H_STATE]=MV_YIELDED;d[H_DISPATCHES]++;}
 }
 bool mv_claim_word(uint word,uint priority,bool claim) {
