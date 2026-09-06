@@ -109,6 +109,20 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   fall from 1,163 to 238, rounds from 24 to 17, and peak width remains two.
   Fence waits still take 2.89–2.97 seconds. These drive timings exclude
   initialization and do not establish Vulkan end-to-end benefit.
+- After bounded rediscovery, three instrumented runs attribute 38.50–38.53%
+  of phase ticks to preparation, 39.28–39.31% to serial scanning, 15.78% to
+  practical leaves and 0.35% to frontier rewriting. They retain 5,405 rewrites
+  and 364 submissions, with 20,629 persistent cycles. The earlier 78.46%
+  preparation share is not the current bottleneck distribution.
+- A bounded sharing witness computes one recursive Nat traversal before adding
+  its result to a spread, versus explicitly repeating the traversal in each
+  alternative. At widths two/eight, raising depth two to eight adds 84 beta
+  rewrites to the shared version at either width, versus 168/672 to the repeated
+  version. Serial, CPU4 and Vulkan agree on beta counts; 40 public-route output
+  checks pass, including JIT and source-free AOT. Indexed node growth for the
+  deeper traversal is 600 at either shared width, versus 1,200/4,800 when repeated.
+  This witnesses preserved computation sharing, not general optimality or
+  parallel speedup.
 - Shared device buffers retain `coherent` as well as disjoint-range `restrict`
   qualifiers and explicit Vulkan visibility barriers. The attempted removal of
   shader `coherent` was reverted because its memory-model equivalence was not
