@@ -243,7 +243,7 @@ fn SlotRef StableSlotArena.push(&self, Type value)
 }
 
 // Worker-safe membership: both generation and active lifecycle state must match.
-fn bool StableSlotArena.contains_ref(&self, SlotRef reference)
+fn bool StableSlotArena.contains_ref(&self, SlotRef reference) @inline
 {
 	assert(self.allocator != null, "stable slot arena is not initialized");
 	lock_arena(self);
@@ -280,7 +280,7 @@ fn Type StableSlotArena.get(&self, SlotRef reference)
 
 // The returned address never moves. A worker that retains it across calls must
 // hold the corresponding claim until it is done with the value.
-fn Type* StableSlotArena.get_ref(&self, SlotRef reference)
+fn Type* StableSlotArena.get_ref(&self, SlotRef reference) @inline
 {
 	assert(self.allocator != null, "stable slot arena is not initialized");
 	lock_arena(self);
@@ -295,7 +295,7 @@ fn Type* StableSlotArena.get_ref(&self, SlotRef reference)
 
 // Nullable lookup retains the same active-generation check and pointer lifetime
 // as get_ref: retained worker pointers still require the corresponding claim.
-fn Type* StableSlotArena.find_ref(&self, SlotRef reference)
+fn Type* StableSlotArena.find_ref(&self, SlotRef reference) @inline
 {
 	assert(self.allocator != null, "stable slot arena is not initialized");
 	lock_arena(self);

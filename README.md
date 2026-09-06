@@ -20,6 +20,16 @@ c3c build
 
 The executable is `build/mitos`. MIR is vendored under `lib/mir`; its generated kernels replace eligible checked graph reductions, not the graph executor.
 
+For optimized execution with contracts and bounds checks retained:
+
+```sh
+c3c build mitos -O2 --safe=yes --single-module=yes
+```
+
+Single-module compilation exposes checked arena accessors to cross-module
+inlining. The default build remains unoptimized for development; neither build
+selects another evaluator or weakens Mitos result/ownership contracts.
+
 Build the complete Vulkan kernel module with Vulkan SDK tools installed:
 
 ```sh

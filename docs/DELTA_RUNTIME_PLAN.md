@@ -102,6 +102,13 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   measure 1.876–1.944 seconds before the eraser change and 1.735–1.765 afterward
   (about 7.13% lower median). A final one-worker scheduling control still overlaps
   CPU4 timings, so this is less coordinator work, not demonstrated worker scaling.
+- Checked arena accessors are explicitly inline; the documented optimized build
+  uses `-O2 --safe=yes --single-module=yes`, retaining all checks and development
+  defaults. Within single-module controls, instruction references fall from
+  523.70M to 466.40M and substantial CPU4 medians from 1.562 to 1.470 seconds
+  across three pairs, with identical work/growth. Text grows by 175,776 bytes
+  (5.96%); separate-module annotations alone establish no gain. This compiler
+  optimization is not worker-scaling or Vulkan end-to-end evidence.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.
