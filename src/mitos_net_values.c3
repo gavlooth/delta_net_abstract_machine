@@ -3,6 +3,7 @@ module delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
 import delta_net_abstract_machine::mitos_storage;
 import std::io;
+import libc;
 
 const usz DELTA_NET_MAX_ALTERNATIVES = 65_536;
 const usz DELTA_NET_MAX_ASSIGNMENTS = 1_024;
@@ -521,7 +522,12 @@ fn bool delta_net_equal(DeltaNetRuntime* runtime, NetRef left, NetRef right, usz
  case TYPE_VALUE_AGENT: return x.payload == y.payload;
  case NET_FUNCTION_AGENT: return delta_net_closure_identity_equal(runtime, x, y);
  case STRING_AGENT:
-  if (x.storage == mitos_storage::INVALID_STORAGE_HANDLE && y.storage == mitos_storage::INVALID_STORAGE_HANDLE) { return x.text == y.text; }
+  if (x.storage == mitos_storage::INVALID_STORAGE_HANDLE && y.storage == mitos_storage::INVALID_STORAGE_HANDLE)
+  {
+   if (x.text.len != y.text.len) { return false; }
+   // Use bounded bulk comparison, preserving embedded NULs and empty slices.
+   return !x.text.len || libc::memcmp(x.text.ptr, y.text.ptr, x.text.len) == 0;
+  }
   if (x.storage != mitos_storage::INVALID_STORAGE_HANDLE && y.storage != mitos_storage::INVALID_STORAGE_HANDLE)
   {
    bool equal;
@@ -535,7 +541,7 @@ fn bool delta_net_equal(DeltaNetRuntime* runtime, NetRef left, NetRef right, usz
   defer alloc::free(runtime.allocator, lhs);
   if (!delta_net_string_bytes(runtime, right, &rhs)) { return false; }
   defer alloc::free(runtime.allocator, rhs);
-  return (String)lhs == (String)rhs;
+  return lhs.len == rhs.len && (!lhs.len || libc::memcmp(lhs.ptr, rhs.ptr, lhs.len) == 0);
  case CONSTRUCTOR_AGENT:
  case ARRAY_AGENT:
   if (a.type == CONSTRUCTOR_AGENT && x.descriptor != y.descriptor) { return false; }

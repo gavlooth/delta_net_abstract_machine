@@ -116,6 +116,12 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   foreign functions. Instruction references fall from 466.40M to 365.30M; five
   substantial CPU4 pairs lower the median from 1.492 to 1.186 seconds (20.48%),
   with unchanged work/growth. The renewed one-worker control above still wins.
+- Inline and mixed-storage String equality uses length-bounded libc comparison,
+  retaining empty-slice guards, stored-handle authentication and readback lifetimes.
+  Three CPU4 pairs on 16 independent depth-16 checks of 1 MiB Strings lower the
+  median drive from 0.984 to 0.774 seconds (21.35%), with identical output,
+  20,784 rewrites and graph growth. This is intrinsic-operation savings, not
+  additional-worker scaling.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.
@@ -146,6 +152,16 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   Malformed-image, saturation, shared/overlapping boundary, epoch-wrap,
   bounded-resume, cancellation and retained-native checks pass. This remains
   drive-time improvement, not Vulkan end-to-end benefit.
+- Indexed String equality compares whole packed words and masks the final partial
+  word. Three warm pairs on four depth-four checks of 16,387-byte Strings lower
+  median drive from 0.739 to 0.659 seconds (10.80%), retaining 1,520 rewrites,
+  103 submissions and graph growth. Separate fresh Mesa caches measure cold
+  initialization at 153.112 seconds for the byte loop and 152.322 for packed
+  words; warm initialization is 0.740–0.752 seconds. This pair does not show an
+  introduced cold-start penalty; both retain a serious cold compilation cost.
+  Empty, embedded-NUL, prefix-length and ignored-padding checks pass, as do
+  25 public-route comparisons including source-free AOT. Neither same-backend
+  String optimization satisfies the outstanding CPU-scaling/Vulkan-benefit gates.
 - A bounded sharing witness computes one recursive Nat traversal before adding
   its result to a spread, versus explicitly repeating the traversal in each
   alternative. At widths two/eight, raising depth two to eight adds 84 beta

@@ -7,10 +7,13 @@ uint mv_equal(CX uint left,uint right) {
   uint kind=d[a+4u];
   if(kind==MV_I64 || kind==MV_TYPE) {if(mv_u64(CA a+18u)!=mv_u64(CA b+18u)) return 0u;continue;}
   if(kind==MV_STRING) {
-   if(d[a+25u]!=d[b+25u]) return 0u;
-   for(uint i=0u;i<d[a+25u];i++) {
-    uint av=(d[MV_META_OFF+d[a+24u]+i/4u]>>(8u*(i%4u)))&255u;
-    uint bv=(d[MV_META_OFF+d[b+24u]+i/4u]>>(8u*(i%4u)))&255u;if(av!=bv) return 0u;
+   uint length=d[a+25u];if(length!=d[b+25u]) return 0u;
+   uint whole=length/4u,left_words=MV_META_OFF+d[a+24u],right_words=MV_META_OFF+d[b+24u];
+   for(uint i=0u;i<whole;i++) if(d[left_words+i]!=d[right_words+i]) return 0u;
+   uint tail=length%4u;
+   if(tail!=0u) {
+    uint mask=(1u<<(tail*8u))-1u;
+    if(((d[left_words+whole]^d[right_words+whole])&mask)!=0u) return 0u;
    }
    continue;
   }
