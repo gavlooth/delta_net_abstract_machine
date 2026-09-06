@@ -142,6 +142,7 @@ fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage
   execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
   execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
   execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+  execution.config.trusted_prepare = &mitos_jit::delta_net_native_prepare;
   execution.config.leaf_context = &native;
  }
  DeltaReductionStatus status = execution.drive();

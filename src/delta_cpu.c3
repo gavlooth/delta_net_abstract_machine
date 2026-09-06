@@ -617,10 +617,11 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
    if (off_order)
    {
     if (!config.prepare_leaf) continue;
-    bool coordinator = net.nodes.has_coordinator();
-    if (coordinator) delta_serial_coordinator_end(net);
+    bool release_coordinator = net.nodes.has_coordinator()
+     && (!config.trusted_prepare || config.trusted_prepare != config.prepare_leaf);
+    if (release_coordinator) delta_serial_coordinator_end(net);
     bool prepared = config.prepare_leaf(net, incoming, config.leaf_context);
-    if (coordinator) delta_serial_coordinator_begin(net);
+    if (release_coordinator) delta_serial_coordinator_begin(net);
     if (!delta_serial_trusted(config)
      && !delta_serial_checkpoint(net, root, config, result, walk.bytes)) return -1;
     if (!prepared) continue;

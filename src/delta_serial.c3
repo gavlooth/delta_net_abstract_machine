@@ -68,6 +68,10 @@ struct DeltaReductionConfig
  DeltaLeafRewrite trusted_leaf;
  void* leaf_context;
  DeltaLeafPreparation prepare_leaf;
+ // Matching integrated classifiers may retain an existing coordinator lease.
+ // They must only inspect metadata: no foreign calls, blocking, graph mutation
+ // or escaping pointers. Replacing prepare_leaf revokes this capability.
+ DeltaLeafPreparation trusted_prepare;
  uint workers;
  // Bounded frontier capacity, independent of worker count; zero selects the
  // CPU scheduler default. Each worker may commit several disjoint jobs.

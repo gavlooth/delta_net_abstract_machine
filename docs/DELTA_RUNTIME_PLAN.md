@@ -80,12 +80,12 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   Retained-completion probes cover authentication, cancellation acknowledgement,
   exactly-once release, and conservative ordering for unknown conflict domains.
 - Four workload families pass 20 exact-output comparisons through public serial,
-  CPU4, JIT, Vulkan, and source-free AOT routes. Assurance passes 164 regressions
-  and bounded fuzz campaigns; 55 focused graph/native tests pass under TSan.
+  CPU4, JIT, Vulkan, and source-free AOT routes. Assurance passes 165 regressions
+  and bounded fuzz campaigns; 56 focused graph/native/classifier tests pass under TSan.
 - DR-08 remains unaccepted. On 64 independent depth-16 traversals, a one-worker
-  CPU-scheduler control matches 2/4/8-worker runs at roughly 1.91–2.00 seconds.
-  The apparent improvement over the serial scheduler is scheduling-order gain,
-  not demonstrated worker scaling.
+  CPU-scheduler control takes 1.131–1.167 seconds after the current optimizations,
+  versus 1.156–1.225 for 2/4/8 workers. Concurrency is observed, but additional
+  workers do not reduce time.
 - Method selection considers only populated applicable candidates, including when
   an earlier same-type generic method rejects heterogeneous arguments. Counted
   binding and spread-assignment scratch no longer clears unused array tails.
@@ -109,6 +109,13 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   across three pairs, with identical work/growth. Text grows by 175,776 bytes
   (5.96%); separate-module annotations alone establish no gain. This compiler
   optimization is not worker-scaling or Vulkan end-to-end evidence.
+- An exact `trusted_prepare`/`prepare_leaf` match retains an existing coordinator
+  lease only for integrated metadata-only classifiers. Unknown/replaced callbacks
+  still run unlocked; the revocation regression waits for another thread's
+  actual graph observation. Generic and native metadata adapters opt in, not
+  foreign functions. Instruction references fall from 466.40M to 365.30M; five
+  substantial CPU4 pairs lower the median from 1.492 to 1.186 seconds (20.48%),
+  with unchanged work/growth. The renewed one-worker control above still wins.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.
@@ -128,8 +135,17 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
 - After bounded rediscovery, three instrumented runs attribute 38.50–38.53%
   of phase ticks to preparation, 39.28–39.31% to serial scanning, 15.78% to
   practical leaves and 0.35% to frontier rewriting. They retain 5,405 rewrites
-  and 364 submissions, with 20,629 persistent cycles. The earlier 78.46%
-  preparation share is not the current bottleneck distribution.
+  and 364 submissions, with 20,629 persistent cycles. These phase proportions
+  precede indexed eraser-refresh reuse; attribution after that change is not yet measured.
+- During bounded discovery delay, a valid eraser index whose scanned watermark
+  equals the append-only node count remains complete. In-place conversions
+  register themselves and every use still rejects dead entries; new nodes,
+  invalidity/saturation and rooted discovery force refresh. Three warm pairs
+  fall from 2.956–2.990 to 2.774–2.783 seconds (6.62% lower median), retaining
+  5,405 rewrites, 364 submissions, 238 parallel steps, 17 rounds and peak two.
+  Malformed-image, saturation, shared/overlapping boundary, epoch-wrap,
+  bounded-resume, cancellation and retained-native checks pass. This remains
+  drive-time improvement, not Vulkan end-to-end benefit.
 - A bounded sharing witness computes one recursive Nat traversal before adding
   its result to a spread, versus explicitly repeating the traversal in each
   alternative. At widths two/eight, raising depth two to eight adds 84 beta

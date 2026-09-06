@@ -699,7 +699,7 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
 {
  DeltaNetRuntime* runtime = (DeltaNetRuntime*)context;
  if (!runtime || runtime.net != net || runtime.failed || !runtime.effects) { return false; }
- // The scheduler enters callbacks without leases. This classifier only reads
+ // Raw callbacks enter without leases. This classifier only reads
  // graph/dispatch metadata; it never invokes foreign code. Acquire once for
  // the whole probe instead of locking every generation-checked arena lookup.
  bool coordinator = !net.nodes.has_coordinator();
@@ -1082,7 +1082,8 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
   .net = &self.net, .next_origin = (ulong)1 << 63 };
  self.config = { .max_steps = 10_000_000, .max_nodes = 2_000_000,
   .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime,
-  .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite };
+  .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite,
+  .trusted_prepare = &delta_net_prepare_leaf };
  if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
  { delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
  self.root = new_interface(&self.net, ROOT, "");

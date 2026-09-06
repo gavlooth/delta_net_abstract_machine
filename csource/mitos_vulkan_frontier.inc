@@ -104,7 +104,12 @@ void mv_frontier_prepare(uint stop,INOUT uint discovery_delay) {
  if(d[H_CANCEL]!=0u) {d[H_STATE]=MV_CANCELLED;return;}
  if(mv_host_ordered()) {mv_host_boundary();return;}
  d[H_DEFERRED]=0u;d[H_HOST_COUNT]=0u;
- s[S_CLAIM_COUNT]=0u;mv_refresh_erasers();
+ s[S_CLAIM_COUNT]=0u;
+ // During the delay, a valid append-only watermark proves index completeness.
+ // In-place eraser conversions register themselves; lookup rejects dead entries.
+ // Refresh on new records, invalidity/saturation, or the next rooted discovery.
+ if(discovery_delay==0u || s[S_ERASER_VALID]==0u
+  || s[S_ERASER_SCANNED]!=d[H_NODES]) mv_refresh_erasers();
  // A recent empty frontier permits bounded serial work, not skipped rule,
  // cancellation, native-ordering, or eraser checks. New erasers were indexed
  // above; the complete descending lookup remains available on saturation.

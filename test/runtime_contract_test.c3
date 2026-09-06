@@ -338,6 +338,7 @@ fn void assert_compiled_net_result(mitos::DeltaProgram* metadata,
     execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
     execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
     execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+    execution.config.trusted_prepare = &mitos_jit::delta_net_native_prepare;
     execution.config.leaf_context = &native;
    }
    defer { if (mode) native.deinit(); }
@@ -385,6 +386,7 @@ fn void assert_net_and_native_failure(String source)
    execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
    execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
    execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+   execution.config.trusted_prepare = &mitos_jit::delta_net_native_prepare;
    execution.config.leaf_context = &native;
   }
   defer { if (mode) native.deinit(); }
@@ -3254,6 +3256,7 @@ end
    execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
    execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
    execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+   execution.config.trusted_prepare = &mitos_jit::delta_net_native_prepare;
    execution.config.leaf_context = &native;
   }
   defer { if (mode) native.deinit(); }
@@ -4155,6 +4158,7 @@ end
    execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
    execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
    execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+   execution.config.trusted_prepare = &mitos_jit::delta_net_native_prepare;
    execution.config.leaf_context = &native;
   }
   defer { if (mode) native.deinit(); }
@@ -5466,4 +5470,87 @@ main(): IO.text() end
   }
   assert(execution.host.counters.owned_bytes == 0);
  }
+}
+
+struct ClassifierLeaseProbe
+{
+ DeltaNetRuntime* runtime;
+ Net* net;
+ NetRef incoming;
+ Thread observer;
+ Atomic{uint} finished;
+ bool attempted;
+ bool started;
+ bool found;
+ bool observed_before_return;
+}
+
+fn int classifier_lease_observer(void* context)
+{
+ ClassifierLeaseProbe* probe = (ClassifierLeaseProbe*)context;
+ probe.found = probe.net.ports.contains_ref(probe.incoming);
+ probe.finished.store(1);
+ return 0;
+}
+
+fn DeltaLeafResult classifier_lease_leaf(Net* net, NetRef incoming, bool commit, void* context)
+{
+ ClassifierLeaseProbe* probe = (ClassifierLeaseProbe*)context;
+ return delta_net_abstract_machine::delta_net_rewrite(net, incoming, commit, probe.runtime);
+}
+
+fn bool classifier_lease_prepare(Net* net, NetRef incoming, void* context)
+{
+ ClassifierLeaseProbe* probe = (ClassifierLeaseProbe*)context;
+ return delta_net_abstract_machine::delta_net_prepare_leaf(net, incoming, probe.runtime);
+}
+
+fn bool classifier_replacement_prepare(Net* net, NetRef incoming, void* context)
+{
+ ClassifierLeaseProbe* probe = (ClassifierLeaseProbe*)context;
+ if (!probe.attempted)
+ {
+  probe.attempted = true;
+  probe.net = net;
+  probe.incoming = incoming;
+  if (catch probe.observer.create(&classifier_lease_observer, probe, { .stack_size = 64 * 1024 }))
+  { return false; }
+  probe.started = true;
+  for (uint i = 0; i < 5000 && !probe.finished.load(); i++) { thread::sleep_ms(1)!!; }
+  probe.observed_before_return = probe.finished.load() != 0;
+ }
+ return classifier_lease_prepare(net, incoming, context);
+}
+
+fn void replaced_preparation_classifier_can_wait_for_external_graph_observation() @test
+{
+ MitosParseResult parsed = mitos::parse_program(
+  "double(value of I64) of I64: value + value end\n"
+  "main(): arrayOf(I64, double(21), double(21)) end", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ defer execution.deinit();
+ ClassifierLeaseProbe probe = { .runtime = &execution.runtime };
+ defer if (probe.started) { (void)probe.observer.join(); }
+ execution.config.workers = 4;
+ execution.config.leaf = &classifier_lease_leaf;
+ execution.config.trusted_leaf = &classifier_lease_leaf;
+ execution.config.leaf_context = &probe;
+ execution.config.prepare_leaf = &classifier_lease_prepare;
+ execution.config.trusted_prepare = &classifier_lease_prepare;
+ // Replacing only the callback must revoke the earlier capability.
+ execution.config.prepare_leaf = &classifier_replacement_prepare;
+ DeltaReductionStatus status = execution.drive();
+ if (probe.started) { (void)probe.observer.join(); probe.started = false; }
+ assert(status == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "[42, 42]");
+ assert(probe.observed_before_return && probe.found);
 }
