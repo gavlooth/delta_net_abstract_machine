@@ -1863,4 +1863,57 @@ Signature: openai-codex/gpt-6-astra
 - Completion boundary/recommendation: the reviewed functional transition has no identified remaining defect, so stop rather than manufacture another optimization or API project. Prior sharing/concurrency/native/device lifecycle evidence remains applicable but was not all remeasured here. No fresh sanitizer, race-detector, general optimality, CPU scaling, or Vulkan end-to-end speedup claim is made. DR-08's separate performance gates remain open; resuming those experiments requires explicit scope, not an earlier assistant recommendation.
 - Dependencies/restart: C3, Python/Hypothesis, shader tools and this Vulkan device worked. No functional verification blocker remains. This pass does not establish live activation of the newly configured scope advisor; its reload/new-session requirement from the previous entry remains.
 
+### Self-contained negative witness reproduction
+
+The retained JSON includes these sources, but reproduction need not depend on `/tmp`
+surviving. Save the following as `/tmp/dynamic-result.mitos`:
+
+```text
+bad(value) of I64:
+  value
+end
+main():
+  bad("wrong")
+end
+```
+
+Save the second source as `/tmp/negative-index.mitos`:
+
+```text
+main():
+  at(arrayOf(I64, 42), -1)
+end
+```
+
+Build prerequisites once:
+
+```sh
+/home/heefoo/.c3/c3c build mitos
+python3 tools/build_delta_shader.py -o /tmp/mitos-functional-resume.spv
+```
+
+Run this sequence once with each source path assigned to `SOURCE`. The four direct
+executions and final AOT execution intentionally exit 1; do not use fail-fast shell
+mode. AOT creation must exit 0. Renaming the source before `aot-run` makes its
+original path unavailable; restore it afterward.
+
+```sh
+SOURCE=/tmp/dynamic-result.mitos
+# Repeat with SOURCE=/tmp/negative-index.mitos.
+build/mitos run "$SOURCE" --threads 1
+build/mitos run "$SOURCE" --threads 4
+build/mitos jit "$SOURCE"
+build/mitos vulkan "$SOURCE" /tmp/mitos-functional-resume.spv
+build/mitos aot "$SOURCE" "$SOURCE.mita"
+mv "$SOURCE" "$SOURCE.saved"
+build/mitos aot-run "$SOURCE.mita"
+mv "$SOURCE.saved" "$SOURCE"
+```
+
+Expected: empty stdout and byte-identical stderr across the five routes for each
+source. The first diagnostic is at `1:1`, `type assertion failed: expected I64,
+received String`; the second is at `2:3`, `Array index out of bounds`. The filename
+prefix follows the source path used for reproduction. These are the already-run
+witnesses, documented here without another runtime experiment.
+
 Signature: openai-codex/gpt-6-astra
