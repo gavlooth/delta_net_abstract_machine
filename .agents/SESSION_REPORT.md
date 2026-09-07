@@ -1930,3 +1930,13 @@ Signature: openai-codex/gpt-6-astra
 - Next action/limits: obtain an explicit choice of the application-led milestone before implementation. Keep CPU/Vulkan performance gates separately unaccepted and paused. No runtime blocker or restart requirement was investigated.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-07T10:59:28+03:00 — Trampoline-style execution versus proper tail-call guarantees
+
+- Objective/workspace: answer whether the Mitos core has a trampoline; read-only architecture inspection in this repository.
+- Evidence: `DeltaNetExecution.drive` in `src/mitos_net_runtime.c3:1153-1228` loops over host progress and selected graph reduction. `src/delta_serial.c3:938-1003` uses an explicit `DeltaSerialWalk` and pending work records. Function application stages and connects Fan/continuation nodes (`src/mitos_net_runtime.c3:387-438`) instead of recursively evaluating arbitrary source bodies on the C3 call stack.
+- Conclusion: Mitos has the relevant trampoline-style execution organization through its net reducer, not a separate user-facing trampoline primitive or conventional loop over returned thunks. Language-call progress and continuations are explicit graph state.
+- Limit: this is not proof of proper tail recursion with constant live graph/heap space, unlimited recursion, or stack safety of every helper/foreign call. The existing 2048-element iteration test does not establish an arbitrary tail-recursion space guarantee. Do not add a redundant trampoline layer or claim such a guarantee from the reducer loop alone.
+- Changes/coverage: report only; 100% of the bounded source assessment, no implementation or new execution experiment. No tuning or new feature was authorized. No immediate implementation action or restart is required.
+
+Signature: openai-codex/gpt-6-astra
