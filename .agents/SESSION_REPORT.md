@@ -2333,4 +2333,164 @@ Signature: openai-codex/gpt-6-astra
   require overlapping-boundary, stale-completion, in-flight quiescence, ordered
   observation, sharing/resource, and serial-parity evidence before acceptance.
   Speedup remains unproved; no dependency or restart is needed for this assessment.
+- User follow-up: agreed with the conceptual assessment, asked whether to implement
+  it, then explicitly requested saving the recommendation. This is a record-only
+  request, not authorization to resume scheduler implementation or optimization.
+- Saved implementation recommendation: do not rewrite the scheduler now. Retain
+  bounded waves; adding channels around the same protocol supplies no demonstrated
+  benefit. Allowing progress without a whole-wave join would require redesigning
+  graph observation, publication, allocation, and reclamation ownership, not merely
+  replacing the handoff mechanism.
+- Conditional future direction: if the user explicitly resumes scheduler work,
+  investigate a demonstrated limitation before choosing an event-driven change.
+  The discussion suggested ready-work width, coordinator/idle time, and wave-tail
+  waiting as possible evidence, not an approved measurement campaign. No experiment,
+  implementation task, or additional acceptance gate is activated by saving this
+  note; the existing canonical roadmap and paused-work boundary remain unchanged.
+- Save operation: preserve the previously described assessment with `jj new`,
+  update this same session entry in place, then immediately run `jj describe`.
+  Documentation only; no behavioral verification or runtime restart required.
+Signature: openai-codex/gpt-6-astra
+
+## 2026-09-07 — Legacy cleanup and language maturity plan
+
+- Timestamp/workspace: `2026-09-07T17:47:36+03:00`,
+  `/home/heefoo/Documents/code/c3-experiments/mito`.
+- Objective: audit every supported source route for a surviving legacy
+  evaluator or compatibility ABI, remove only proven obsolete graph-era
+  surfaces, preserve the active graph runtime and its independent references,
+  and add an ordered language-maturity plan without authorizing its future
+  implementation.
+
+### Findings and scoped source changes
+
+No recursive/source evaluator, result-reification implementation,
+runtime-helper compatibility ABI, old-version decoder, or upgrader survives in
+production source or build inputs. Historical mentions remain evidence rather
+than live code. Every supported source route compiles a `DeltaExecutableImage`
+and executes through `DeltaNetExecution`; JIT fallback is the generic graph
+rewrite, not source evaluation, and the Vulkan route retains its device
+boundary without CPU/source evaluator fallback.
+
+The accepted cleanup deleted 172 lines across four source files:
+
+- `src/mitos_net_values.c3`: removed the unused seven-line
+  `delta_net_finish_value` wrapper; active transactional
+  `delta_net_prepare_finish`/`delta_net_commit_finish` callers remain.
+- `src/mitos_net_iteration.c3`: removed
+  `DeltaNetIndependentDemand`, `delta_net_iteration_demands`, and their
+  function-specific comments (34 lines); CPU scheduling continues to consume
+  `DeltaLeafResult.demand_ports`.
+- `src/mitos_net_effects.c3`: removed the unused
+  `delta_net_effect_roots` helper and its function-specific comment (13
+  lines); live Cells remain graph-owned `RESOURCE_ROOT` interfaces.
+- `src/mitos_delta_program.c3`: removed the unconsumed
+  `DeltaApplyProvenanceSummary`/`DeltaApplyProvenanceResult` reporting surface,
+  `apply_summaries`, `delta_note_apply_provenance`, its two call sites, and
+  `delta_program_apply_provenance` (118 lines). The compile-time provenance
+  traversal and `delta_program_closure_features` remain active and unchanged.
+
+An attempted removal of `../../src/mitos_aot.c3` from
+`examples/symbolic/project.json` was reverted. The required standalone build
+failed without it because active `mitos_net_image.c3` consumes
+`MITOS_AOT_MAX_EDGES` and `AotWriter`/`AotReader` from that unit. A clean
+rebuild with the input restored passed, proving that it is an active
+image-serialization dependency rather than a legacy evaluator. The project
+file therefore has no net change.
+
+The serial reference, indexed C validator/reference, active CPU/Vulkan/JIT
+graph paths, FFI host API, independent fuzz oracle, AOT schema 6 decoder,
+compile-time closure analysis, historical evidence, vendored internals, and
+unrelated `.agents/PLAN.md` remain.
+
+### Reproduction commands and observed contracts
+
+The maintained `examples/symbolic` sources make the route proof reproducible:
+
+```sh
+MITOS_C3C=/home/heefoo/.c3/c3c scripts/run-assurance.sh
+
+rm -rf /tmp/mitos-legacy-sourcefree
+mkdir /tmp/mitos-legacy-sourcefree
+cp examples/symbolic/*.mitos /tmp/mitos-legacy-sourcefree/
+./build/mitos run /tmp/mitos-legacy-sourcefree/main.mitos --threads 1
+./build/mitos run /tmp/mitos-legacy-sourcefree/main.mitos --threads 4
+./build/mitos jit /tmp/mitos-legacy-sourcefree/main.mitos
+./build/mitos vulkan /tmp/mitos-legacy-sourcefree/main.mitos build/delta_net.spv
+./build/mitos aot /tmp/mitos-legacy-sourcefree/main.mitos \
+  /tmp/mitos-legacy-sourcefree/symbolic.aot
+rm /tmp/mitos-legacy-sourcefree/*.mitos
+./build/mitos aot-run /tmp/mitos-legacy-sourcefree/symbolic.aot
+
+/home/heefoo/.c3/c3c --path examples/symbolic \
+  --build-dir /tmp/mitos-symbolic-c3-build \
+  --output-dir /tmp/mitos-symbolic-c3-output \
+  build symbolic-embedding
+/tmp/mitos-symbolic-c3-output/symbolic-embedding \
+  examples/symbolic/native_main.mitos serial
+/tmp/mitos-symbolic-c3-output/symbolic-embedding \
+  examples/symbolic/native_main.mitos cpu
+/tmp/mitos-symbolic-c3-output/symbolic-embedding \
+  examples/symbolic/native_main.mitos jit
+/tmp/mitos-symbolic-c3-output/symbolic-embedding \
+  examples/symbolic/native_main.mitos vulkan \
+  /home/heefoo/Documents/code/c3-experiments/mito/build/delta_net.spv
+```
+
+Serial, CPU4, JIT, actual Vulkan, and source-free AOT each printed:
+
+```text
+SymbolicResult(1, \x40mitos\x3asource\x3asymbolic_core\x3aLit(9), \x40mitos\x3asource\x3asymbolic_core\x3aLit(3), [5, 6, 5, 5, -6], 4)
+```
+
+The AOT artifact was created after the four source-backed runs, then every
+copied `.mitos` file was deleted and absence was confirmed before
+`aot-run`. The standalone `native_main.mitos` executable printed `5` on
+serial, CPU, JIT, and actual Vulkan. Replacing `native_main.mitos` with
+`native_min_error.mitos` on each of those four routes printed
+`IO.abs rejects I64 minimum before libc llabs` and exited 1.
+
+Full assurance rebuilt the CLI, passed 171/171 C3 tests with zero
+failed/skipped, and passed both the differential campaign and mandatory
+stateful arithmetic, `effect_abort`, `effect_multi`, `effect_parallel`,
+`storage_string`, and `storage_record` coverage. Exact-symbol search after the
+edit found no live production/build reference to any retired surface. No new
+permanent test was added: observable contracts did not change, and the
+existing regressions plus actual route smoke covered the affected boundaries.
+Raw inventory, commands, failed dependency experiment, and output were
+retained in `/tmp/mitos-legacy-cleanup-evidence.txt`; the temporary copied
+sources, AOT artifact, standalone build/output directories, and duplicate log
+were cleaned after the evidence was consolidated.
+
+### Plan, coverage, and remaining limits
+
+`docs/DELTA_RUNTIME_PLAN.md` now records the ordered CMS sequence:
+
+- CMS-0 accepts only this bounded legacy cleanup.
+- CMS-1 lets concrete seed-application needs select minimal library additions.
+- CMS-2 covers local packaging, tooling, documentation, and clean-consumer
+  source-free artifact use.
+- CMS-3 deliberately keeps reflection minimal.
+- CMS-4 deliberately retains immutable bindings, explicit State snapshots,
+  and affine Cells.
+- CMS-5 requires a dated capability/resource-limit matrix and separate
+  resource-bearing recursion evidence.
+- CMS-6 keeps the substantial-workload CPU scaling gate paused.
+- CMS-7 keeps the end-to-end Vulkan benefit gate paused.
+
+Coverage is 100% of the authorized bounded cleanup and planning scope, not
+100% language/runtime maturity and not acceptance of another DR gate.
+Implementing CMS-1/2/5, changing the language positions in CMS-3/4, and
+starting CMS-6/7 require future explicit authorization. Package management,
+new APIs, model/config changes, optimizer work, broad standard-library work,
+and performance tuning were not part of this change.
+
+No fresh performance benchmark or sanitizer campaign was run, and no timing,
+scaling, speedup, unrestricted-capacity, or unlimited-recursion claim is made.
+Existing 128/1,024 tail-live-space windows and 1,024-host/128-indexed
+traversal limits remain bounded evidence; resource-bearing recursion and the
+DR-08 CPU/Vulkan end-to-end gates remain unproved. There are no blockers and
+no runtime restart is recommended. Future work should begin only from an
+explicitly authorized CMS item and its stated acceptance evidence.
+
 Signature: openai-codex/gpt-6-astra

@@ -206,19 +206,6 @@ fn void delta_net_effect_erase(DeltaNetRuntime* runtime, NetRef node)
  }
 }
 
-// Scheduler reachability roots: Cell content is held behind RESOURCE_ROOT, never a host value.
-fn usz delta_net_effect_roots(DeltaNetRuntime* runtime, NetRef[] roots)
-{
- if (!delta_net_effect_control_valid(runtime)) { return 0; }
- usz count;
- foreach (&record : runtime.effects.authorities[:runtime.effects.used])
- {
-  if (record.kind != NET_AUTH_CELL || record.state != NET_AUTH_LIVE || !record.aliases) { continue; }
-  if (count < roots.len) { roots[count] = record.holder; }
-  count++;
- }
- return count;
-}
 
 struct DeltaNetEffectWire { NetRef from; NetRef to; NetRef retained; }
 struct DeltaNetEffectPlan

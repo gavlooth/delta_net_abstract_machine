@@ -647,23 +647,49 @@ allowed without a stated calculus, cost model, and proof beyond these measuremen
 
 ## Cleanup and language maturity sequence
 
-Authorized 2026-09-07: the user authorizes legacy cleanup and this plan NOW.
+Authorized 2026-09-07: the user authorizes legacy cleanup and this plan.
 This authorizes neither implementing every future item below nor resuming
 benchmarks/tuning. CPU scaling and Vulkan end-to-end benefit stay paused until
-future explicit authorization. This section sequences work; it neither redefines
-DR gates nor accepts any milestone.
+future explicit authorization. This section sequences CMS work; it does not
+redefine or accept other DR gates.
 
-### CMS-0 — legacy cleanup acceptance (IN PROGRESS)
-The old recursive evaluators are reported already gone; no deleted paths are
-claimed here and no fresh 171 run is claimed yet. A source/callsite audit
-result is pending. Deliverable: enumerated removed paths, zero LIVE
-production/build references to retired APIs (historical documentation remains),
-callers migrated to executable-net routes.
-Dependency: that audit result. Acceptance: dated finding plus the existing
-assurance entrypoint green on the cleanup tree. Non-goals: semantic change;
-removing active serial/indexed validators, compiler traversals, FFI/host-ABI
-code, vendored code, historical evidence, or `.agents/PLAN.md` (a separate
-Neovim/Jujutsu plugin plan, per Authority item 6).
+### CMS-0 — legacy cleanup acceptance (ACCEPTED for bounded cleanup, 2026-09-07)
+Audit finding (2026-09-07): no legacy source evaluator, result reifier, or
+runtime-helper ABI implementation exists in the tree. The retained AOT
+major-version rejection and the active host ABI 3.0 are not obsolete.
+Removal list (four unused graph-era source surfaces, 172 lines total, zero
+retired exact-symbol production references):
+- `fn bool delta_net_finish_value(DeltaNetRuntime*, NetRef, NetRef)` in
+  `src/mitos_net_values.c3`.
+- `struct DeltaNetIndependentDemand` and
+  `fn usz delta_net_iteration_demands(DeltaNetRuntime*, NetRef, DeltaNetIndependentDemand[])`
+  in `src/mitos_net_iteration.c3`.
+- `fn usz delta_net_effect_roots(DeltaNetRuntime*, NetRef[])` in
+  `src/mitos_net_effects.c3`.
+- `struct DeltaApplyProvenanceSummary`, `struct DeltaApplyProvenanceResult`,
+  the `apply_summaries` field, `fn void delta_note_apply_provenance(...)`, and
+  `fn DeltaApplyProvenanceResult delta_program_apply_provenance(...)` in
+  `src/mitos_delta_program.c3`.
+`examples/symbolic/project.json` has no net change: the attempted
+`mitos_aot.c3` input removal failed standalone build because active
+`mitos_net_image.c3` needs `MITOS_AOT_MAX_EDGES` and `AotWriter`/`AotReader`
+from `mitos_aot.c3`; it is retained as an active image-serialization
+dependency, not a legacy evaluator. Retained: the active compile-time closure
+capability analyzer, serial/indexed reference, JIT generic graph path, and AOT
+decoder. Verification: fresh full assurance 171/171 plus differential and
+mandatory stateful campaigns passed; fresh CLI symbolic-main matched the exact
+result on five routes: serial, CPU4, JIT, actual Vulkan, and source-free AOT.
+The AOT artifact executed only after all copied `.mitos` sources were deleted;
+active AOT input passed; `native_main` on all four routes
+(serial/CPU/JIT/Vulkan) gave result 5 and `native_min_error` on all four gave
+the expected diagnostic exit 1. No live production/build references to the
+retired surfaces remain (historical documentation references stay). Chronology:
+[session report](../.agents/SESSION_REPORT.md) entry "2026-09-07 — Legacy
+cleanup and language maturity plan". This accepts the bounded
+cleanup only, not any other DR gate.
+Non-goals: semantic change; removing active serial/indexed validators,
+compiler traversals, FFI/host-ABI code, vendored code, historical evidence, or
+`.agents/PLAN.md` (a separate Neovim/Jujutsu plugin plan, per Authority item 6).
 
 ### CMS-1 — application-led minimal library
 Seed is the existing examples/symbolic application with eval/simplify plus

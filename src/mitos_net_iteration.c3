@@ -5,13 +5,6 @@ import delta_net_abstract_machine::mitos;
 // A cursor owns one element and its remaining tail. The terminal is Unit, with
 // the input assignment wrappers retained. Neither control owns host execution
 // state: suspending, resuming, or erasing its continuation acts on these wires.
-struct DeltaNetIndependentDemand
-{
- NetRef port;
- usz root_index;
- usz source_order;
- uint span;
-}
 
 fn bool delta_net_iteration_callable(DeltaNetRuntime* runtime, NetRef value, usz arity)
 {
@@ -404,33 +397,6 @@ fn DeltaLeafResult delta_net_join_wait(DeltaNetRuntime* runtime, NetRef operatio
  return result;
 }
 
-// Returns the total number of eligible demands, writing at most output.len.
-// Pure inspection: no registry interning, allocations, or demand execution.
-// root_index is the stable source-root order even once its application reduces.
-fn usz delta_net_iteration_demands(DeltaNetRuntime* runtime, NetRef operation,
- DeltaNetIndependentDemand[] output)
-{
- Net* net = runtime.net;
- if (!net.nodes.contains_ref(operation) || net.nodes.get_ref(operation).type != NET_OPERATION_AGENT) { return 0; }
- PracticalAgent* p = &net.nodes.get_ref(operation).agent.practical;
- if (p.descriptor >= runtime.image.operations.len) { return 0; }
- DeltaNetOperation* op = &runtime.image.operations[p.descriptor];
- if (op.kind != NET_JOIN_WAIT || !op.arity || op.arity > DELTA_NET_MAX_ALTERNATIVES
-  || p.auxiliaries.len != (sz)op.arity + 2) { return 0; }
- usz used = 0;
- foreach (i, port : p.auxiliaries[:op.arity - 1])
- {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (delta_net_ready(net, delta_net_value_at(net, port), &remaining)) { continue; }
-  if (used < output.len)
-  {
-   output[used] = { .port = port, .root_index = (usz)i,
-    .source_order = (usz)op.source_order, .span = op.span ? op.span : p.semantic_id };
-  }
-  used++;
- }
- return used;
-}
 
 fn DeltaLeafResult delta_net_iteration_rule(Net* net, NetRef incoming_port, bool commit, DeltaNetRuntime* runtime)
 {

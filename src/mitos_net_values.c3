@@ -273,13 +273,6 @@ fn bool delta_net_commit_finish(DeltaNetFinish* finish, NetRef value)
  return true;
 }
 
-fn bool delta_net_finish_value(DeltaNetRuntime* runtime, NetRef operation, NetRef value)
-{
- if (!delta_net_is_value(runtime.net, value)) { delta_net_fail(runtime, "Delta completion requires a value"); return false; }
- DeltaNetFinish finish;
- if (!delta_net_prepare_finish(runtime, operation, &finish)) { return false; }
- return delta_net_commit_finish(&finish, value);
-}
 
 fn DeltaLeafResult delta_net_rule_error(DeltaNetRuntime* runtime, String message, uint span = 0)
 {
