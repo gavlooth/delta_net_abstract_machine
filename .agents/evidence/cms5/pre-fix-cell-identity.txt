@@ -1,0 +1,13 @@
+Existing isolated probe, before the source fix:
+
+/tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-parameter-minimal.mitos serial 42
+lower: method declaration identity does not match its canonical type signature
+Wall time: 0.04 seconds
+Command exited with code 11
+
+/tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-008.mitos serial 42
+lower: method declaration identity does not match its canonical type signature
+Wall time: 0.03 seconds
+Command exited with code 11
+
+Raw provenance: history://resource-capability-evidence, tool results at resource-capability-evidence.jsonl lines 446 and 472.

@@ -156,16 +156,29 @@ typedef struct MitosVulkanNetLimits {
 } MitosVulkanNetLimits;
 
 typedef struct MitosVulkanRunConfig {
+    /* Each logical checkpoint admits at most steps_per_dispatch semantic
+     * rewrites. max_dispatches caps those checkpoints, not shader commands or
+     * queue submissions; one checkpoint may need several of either. */
     uint32_t steps_per_dispatch;
     uint32_t max_dispatches;
     uint32_t max_steps;
     /* Hard cap for graph, scheduler scratch and Vulkan allocation padding. */
     uint64_t max_buffer_bytes;
-    /* Called only between completed dispatches. Nonzero requests cancellation.
-     * It must not mutate the graph or perform language effects. */
+    /* Called only between completed queue submissions. Nonzero requests
+     * cancellation. It must not mutate the graph or perform language effects. */
     int (*cancel)(void *);
     void *cancel_context;
 } MitosVulkanRunConfig;
+
+/* Counts of entered logical checkpoints and attempted host API calls remain
+ * valid when reduction returns an error. Calls that fail are included; the
+ * returned status identifies their outcome. Device-authored shader-dispatch
+ * accounting remains in the indexed image. */
+typedef struct MitosVulkanRunStats {
+    uint64_t logical_checkpoints;
+    uint64_t queue_submit_calls;
+    uint64_t fence_wait_calls;
+} MitosVulkanRunStats;
 
 uint32_t *mitos_vulkan_net_create(const MitosVulkanNetLimits *limits,
                                  size_t *word_count);
@@ -187,10 +200,14 @@ int mitos_vulkan_net_reference(uint32_t *words, size_t word_count,
  * Configuration has no shader/device mutation: use a new execution/session to
  * change either identity. Initialization failure leaves the pointer NULL.
  * Each reduce call releases its graph/scratch/padding allocation before return.
+ * stats is required, is zeroed before validation, and retains entered
+ * checkpoints plus attempted host API call counts on every return.
  * Driver/lease errors and cancellation poison the session, which rejects
  * further reduction until deinit. Never retry unpublished work after an error.
- * Shut down any host workers before destroying graph/session owners; deinit
- * releases retained device resources exactly once, also for poisoned sessions. */
+ * Shut down any host workers before destroying
+ * graph/session owners; deinit releases retained device resources exactly once,
+ * also for poisoned sessions.
+ */
 typedef struct MitosVulkanSession MitosVulkanSession;
 int mitos_vulkan_session_init(MitosVulkanSession **session,
                               const uint32_t *spirv, size_t spirv_bytes,
@@ -199,6 +216,7 @@ void mitos_vulkan_session_deinit(MitosVulkanSession **session);
 int mitos_vulkan_net_reduce(MitosVulkanSession *session,
                             uint32_t *words, size_t word_count,
                             const MitosVulkanRunConfig *config,
+                            MitosVulkanRunStats *stats,
                             char *diagnostic, size_t capacity);
 
 #ifdef __cplusplus

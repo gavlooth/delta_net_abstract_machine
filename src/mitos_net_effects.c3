@@ -511,89 +511,185 @@ fn bool delta_net_capture_push(Net* net, NetRef port, NetRef[] pending, usz* cou
 // Structural capability reachability, not demand or evaluation: inspect Fan
 // wiring without entering user code. Binder outputs do not make their defining
 // contexts reachable. Unrelated live Cells in other branches are not rejected.
-fn bool delta_net_effect_captures_affine(DeltaNetRuntime* runtime, NetRef input)
+fn bool delta_net_effect_claim_affine_captures(
+	DeltaNetRuntime* runtime,
+	NetRef input,
+	uint[] owners,
+	uint owner,
+	bool* conflict
+)
 {
- bool has_authority;
- if (!runtime.effects) { return false; }
- foreach (&record : runtime.effects.authorities[:runtime.effects.used])
- {
-  if (record.state == NET_AUTH_LIVE && record.aliases
-   && (record.kind == NET_AUTH_CELL || !record.multi)) { has_authority = true; break; }
- }
- if (!has_authority) { return false; }
- Net* net = runtime.net;
- usz port_capacity = net.ports.live_count;
- if (port_capacity > DELTA_NET_EFFECT_ALIAS_LIMIT) { port_capacity = DELTA_NET_EFFECT_ALIAS_LIMIT; }
- usz node_capacity = net.nodes.live_count;
- if (node_capacity > DELTA_NET_EFFECT_ALIAS_LIMIT) { node_capacity = DELTA_NET_EFFECT_ALIAS_LIMIT; }
- if (!port_capacity || !node_capacity) { delta_net_fail(runtime, "Empty affine capture graph"); return true; }
- NetRef[]? pending_allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)port_capacity);
- if (catch pending_allocation) { delta_net_fail(runtime, "Could not allocate affine capture worklist"); return true; }
- NetRef[] pending = pending_allocation;
- defer alloc::free(runtime.allocator, pending);
- NetRef[]? seen_allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)node_capacity * 2);
- if (catch seen_allocation) { delta_net_fail(runtime, "Could not allocate affine capture visited set"); return true; }
- NetRef[] seen = seen_allocation;
- defer alloc::free(runtime.allocator, seen);
- usz count;
- usz visited;
- if (!delta_net_capture_push(net, input, pending[..], &count))
- { delta_net_fail(runtime, "Malformed affine capture boundary"); return true; }
- while (count)
- {
-  NetRef port = pending[--count];
-  if (!net.ports.contains_ref(port)) { delta_net_fail(runtime, "Stale affine capture wire"); return true; }
-  Port* incoming = net.ports.get_ref(port);
-  NetRef reference = incoming.node_id;
-  if (!net.nodes.contains_ref(reference)) { continue; }
-  Node* node = net.nodes.get_ref(reference);
-  if (node.type == FAN && port == node.agent.fan.right
-   && net.ports.get_ref(node.agent.fan.principal).polarity == PARENT) { continue; }
-  usz bucket = delta_net_alias_bucket(reference) % (usz)seen.len;
-  while (seen[bucket].generation && seen[bucket] != reference) { bucket = (bucket + 1) % (usz)seen.len; }
-  if (seen[bucket] == reference) { continue; }
-  seen[bucket] = reference;
-  if (++visited > node_capacity) { delta_net_fail(runtime, "Affine capture graph exceeds its traversal bound"); return true; }
-  if (node.type == NET_CELL_AGENT || node.type == NET_RESUMPTION_AGENT)
-  {
-   DeltaNetAuthority* authority = delta_net_authority(runtime, reference);
-   if (!authority) { delta_net_fail(runtime, "Graph capture contains forged affine authority"); return true; }
-   if (authority.state == NET_AUTH_LIVE && (authority.kind == NET_AUTH_CELL || !authority.multi)) { return true; }
-  }
-  bool valid = true;
-  switch (node.type)
-  {
-  case FAN:
-   if (net.ports.get_ref(node.agent.fan.principal).polarity == PARENT)
-   { valid = delta_net_capture_push(net, node.agent.fan.left, pending[..], &count); }
-   else
-   {
-    valid = delta_net_capture_push(net, node.agent.fan.principal, pending[..], &count)
-     && delta_net_capture_push(net, node.agent.fan.right, pending[..], &count);
-   }
-  case REPLICATOR:
-   if (net.ports.get_ref(node.agent.replicator.principal).polarity == CHILD)
-   { valid = delta_net_capture_push(net, node.agent.replicator.principal, pending[..], &count); }
-   else
-   {
-    foreach (aux : node.agent.replicator.auxiliaries)
-    { if (!delta_net_capture_push(net, aux, pending[..], &count)) { valid = false; break; } }
-   }
-  case NET_DEMAND_AGENT:
-   // Executable bodies enter a demand adapter through its PARENT auxiliary.
-   // Its dependency is the CHILD principal, unlike ordinary practical values.
-   valid = node.agent.practical.auxiliaries.len == 1
-    && delta_net_capture_push(net, node.agent.practical.principal, pending[..], &count);
-  case ERASER: break;
-  default:
-   if (!is_practical_agent_type(node.type)) { valid = false; break; }
-   foreach (aux : node.agent.practical.auxiliaries)
-   { if (!delta_net_capture_push(net, aux, pending[..], &count)) { valid = false; break; } }
-  }
-  if (!valid) { delta_net_fail(runtime, "Affine capture graph exceeds its traversal bound or has an open wire"); return true; }
- }
- return false;
+	*conflict = false;
+	if (!runtime.effects) return true;
+	bool has_authority;
+	foreach (&record : runtime.effects.authorities[:runtime.effects.used])
+	{
+		if (record.state == NET_AUTH_LIVE && record.aliases
+			&& (record.kind == NET_AUTH_CELL || !record.multi))
+		{ has_authority = true; break; }
+	}
+	if (!has_authority) return true;
+	if (!owner || owners.len < runtime.effects.used)
+	{
+		delta_net_fail(runtime, "Invalid affine capture ownership table");
+		return false;
+	}
+	Net* net = runtime.net;
+	usz port_capacity = net.ports.live_count;
+	if (port_capacity > DELTA_NET_EFFECT_ALIAS_LIMIT)
+	{ port_capacity = DELTA_NET_EFFECT_ALIAS_LIMIT; }
+	usz node_capacity = net.nodes.live_count;
+	if (node_capacity > DELTA_NET_EFFECT_ALIAS_LIMIT)
+	{ node_capacity = DELTA_NET_EFFECT_ALIAS_LIMIT; }
+	if (!port_capacity || !node_capacity)
+	{
+		delta_net_fail(runtime, "Empty affine capture graph");
+		return false;
+	}
+	NetRef[]? pending_allocation =
+		alloc::new_array_try(runtime.allocator, NetRef, (sz)port_capacity);
+	if (catch pending_allocation)
+	{
+		delta_net_fail(runtime, "Could not allocate affine capture worklist");
+		return false;
+	}
+	NetRef[] pending = pending_allocation;
+	defer alloc::free(runtime.allocator, pending);
+	NetRef[]? seen_allocation =
+		alloc::new_array_try(runtime.allocator, NetRef, (sz)node_capacity * 2);
+	if (catch seen_allocation)
+	{
+		delta_net_fail(runtime, "Could not allocate affine capture visited set");
+		return false;
+	}
+	NetRef[] seen = seen_allocation;
+	defer alloc::free(runtime.allocator, seen);
+	usz count;
+	usz visited;
+	if (!delta_net_capture_push(net, input, pending[..], &count))
+	{
+		delta_net_fail(runtime, "Malformed affine capture boundary");
+		return false;
+	}
+	while (count)
+	{
+		NetRef port = pending[--count];
+		if (!net.ports.contains_ref(port))
+		{
+			delta_net_fail(runtime, "Stale affine capture wire");
+			return false;
+		}
+		Port* incoming = net.ports.get_ref(port);
+		NetRef reference = incoming.node_id;
+		if (!net.nodes.contains_ref(reference)) continue;
+		Node* node = net.nodes.get_ref(reference);
+		if (node.type == FAN && port == node.agent.fan.right
+			&& net.ports.get_ref(node.agent.fan.principal).polarity == PARENT)
+		{ continue; }
+		usz bucket = delta_net_alias_bucket(reference) % (usz)seen.len;
+		while (seen[bucket].generation && seen[bucket] != reference)
+		{ bucket = (bucket + 1) % (usz)seen.len; }
+		if (seen[bucket] == reference) continue;
+		seen[bucket] = reference;
+		if (++visited > node_capacity)
+		{
+			delta_net_fail(runtime,
+				"Affine capture graph exceeds its traversal bound");
+			return false;
+		}
+		if (node.type == NET_CELL_AGENT || node.type == NET_RESUMPTION_AGENT)
+		{
+			DeltaNetAuthority* authority = delta_net_authority(runtime, reference);
+			if (!authority)
+			{
+				delta_net_fail(runtime,
+					"Graph capture contains forged affine authority");
+				return false;
+			}
+			if (authority.state == NET_AUTH_LIVE
+				&& (authority.kind == NET_AUTH_CELL || !authority.multi))
+			{
+				usz index = (usz)(authority
+					- &runtime.effects.authorities[0]);
+				if (index >= owners.len)
+				{
+					delta_net_fail(runtime,
+						"Affine capture authority is outside its ownership table");
+					return false;
+				}
+				if (owners[index] && owners[index] != owner)
+				{ *conflict = true; return true; }
+				owners[index] = owner;
+			}
+		}
+		bool valid = true;
+		switch (node.type)
+		{
+		case FAN:
+			if (net.ports.get_ref(node.agent.fan.principal).polarity == PARENT)
+			{ valid = delta_net_capture_push(net, node.agent.fan.left,
+				pending[..], &count); }
+			else
+			{
+				valid = delta_net_capture_push(net, node.agent.fan.principal,
+					pending[..], &count)
+					&& delta_net_capture_push(net, node.agent.fan.right,
+						pending[..], &count);
+			}
+		case REPLICATOR:
+			if (net.ports.get_ref(node.agent.replicator.principal).polarity
+				== CHILD)
+			{ valid = delta_net_capture_push(net,
+				node.agent.replicator.principal, pending[..], &count); }
+			else
+			{
+				foreach (aux : node.agent.replicator.auxiliaries)
+				{
+					if (!delta_net_capture_push(net, aux, pending[..], &count))
+					{ valid = false; break; }
+				}
+			}
+		case NET_DEMAND_AGENT:
+			// Executable bodies enter a demand adapter through its PARENT
+			// auxiliary. Its dependency is the CHILD principal.
+			valid = node.agent.practical.auxiliaries.len == 1
+				&& delta_net_capture_push(net,
+					node.agent.practical.principal, pending[..], &count);
+		case ERASER: break;
+		default:
+			if (!is_practical_agent_type(node.type))
+			{ valid = false; break; }
+			foreach (aux : node.agent.practical.auxiliaries)
+			{
+				if (!delta_net_capture_push(net, aux, pending[..], &count))
+				{ valid = false; break; }
+			}
+		}
+		if (!valid)
+		{
+			delta_net_fail(runtime,
+				"Affine capture graph exceeds its traversal bound or has an open wire");
+			return false;
+		}
+	}
+	return true;
 }
+fn bool delta_net_effect_captures_affine(
+	DeltaNetRuntime* runtime,
+	NetRef input
+)
+{
+	if (!runtime.effects) return false;
+	uint[DELTA_NET_EFFECT_LIMIT] owners;
+	foreach (&entry : owners) *entry = 0;
+	bool conflict;
+	if (!delta_net_effect_claim_affine_captures(runtime, input,
+		owners[..], 1, &conflict)) return true;
+	foreach (owner : owners[:runtime.effects.used])
+	{ if (owner) return true; }
+	return false;
+}
+
 
 fn DeltaLeafResult delta_net_resume_rule(DeltaNetRuntime* runtime, NetRef operation, bool commit, bool abort)
 {

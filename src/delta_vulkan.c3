@@ -8,7 +8,10 @@ import delta_net_abstract_machine::mitos_storage;
 // never calls the serial reducer or a practical leaf callback as a fallback.
 struct DeltaVulkanCounters
 {
- ulong dispatches;
+ ulong kernel_dispatches;
+ ulong logical_checkpoints;
+ ulong queue_submit_calls;
+ ulong fence_wait_calls;
  ulong device_steps;
  ulong practical;
  uint queued;
@@ -30,7 +33,10 @@ struct DeltaVulkanCounters
 
 fn void DeltaVulkanCounters.accumulate(&self, DeltaVulkanCounters* batch)
 {
- self.dispatches += batch.dispatches;
+ self.kernel_dispatches += batch.kernel_dispatches;
+ self.logical_checkpoints += batch.logical_checkpoints;
+ self.queue_submit_calls += batch.queue_submit_calls;
+ self.fence_wait_calls += batch.fence_wait_calls;
  self.device_steps += batch.device_steps;
  self.practical += batch.practical;
  self.completed += batch.completed;
@@ -92,6 +98,12 @@ struct VulkanRunConfig @private
  VulkanCancellation cancel;
  void* cancel_context;
 }
+struct VulkanRunStats @private
+{
+ ulong logical_checkpoints;
+ ulong queue_submit_calls;
+ ulong fence_wait_calls;
+}
 fn int delta_vk_cancel(void* context) @private
 {
  DeltaReductionConfig* config = (DeltaReductionConfig*)context;
@@ -105,7 +117,7 @@ extern fn int mitos_vulkan_session_init(void** session, uint* spirv, usz spirv_b
  uint device_index, char* diagnostic, usz capacity);
 extern fn void mitos_vulkan_session_deinit(void** session);
 extern fn int mitos_vulkan_net_reduce(void* session, uint* words, usz count,
- VulkanRunConfig* config, char* diagnostic, usz capacity);
+ VulkanRunConfig* config, VulkanRunStats* stats, char* diagnostic, usz capacity);
 extern fn int mitos_vulkan_net_reference(uint* words, usz count, uint steps, char* diagnostic, usz capacity);
 
 fn void delta_vk_put64(uint* words, usz offset, ulong value) @private
@@ -649,7 +661,15 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
   .max_dispatches = (uint)((config.max_steps + 63) / 64), .max_steps = (uint)config.max_steps,
   .max_buffer_bytes = config.max_metadata_bytes,
   .cancel = &delta_vk_cancel, .cancel_context = &config };
- int status = mitos_vulkan_net_reduce(session.handle, words.ptr, (usz)words.len, &run, &message[0], message.len);
+ VulkanRunStats run_stats;
+ int status = mitos_vulkan_net_reduce(session.handle, words.ptr, (usz)words.len,
+  &run, &run_stats, &message[0], message.len);
+ if (counters)
+ {
+  counters.logical_checkpoints = run_stats.logical_checkpoints;
+  counters.queue_submit_calls = run_stats.queue_submit_calls;
+  counters.fence_wait_calls = run_stats.fence_wait_calls;
+ }
  if (status)
  {
   usz length = 0; while (length < message.len && message[length]) length++;
@@ -657,7 +677,9 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
   return result;
  }
  uint* d = words.ptr;
- if (counters) *counters = { .dispatches = delta_vk_get64(d, 74), .device_steps = d[28], .practical = d[45],
+ if (counters) *counters = { .kernel_dispatches = delta_vk_get64(d, 74),
+  .logical_checkpoints = run_stats.logical_checkpoints, .queue_submit_calls = run_stats.queue_submit_calls,
+  .fence_wait_calls = run_stats.fence_wait_calls, .device_steps = d[28], .practical = d[45],
   .queued = d[20], .in_flight = d[21], .deferred = d[22], .completed = d[23], .failed = d[24],
   .host_boundaries = d[25], .state = d[3], .error = d[39], .boundary = INVALID_NET_REF,
   .boundary_reason = d[25] ? d[d[26] + 3] : 0, .parallel_steps = d[64], .parallel_rounds = d[65],

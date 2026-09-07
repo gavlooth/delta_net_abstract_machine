@@ -1,0 +1,9 @@
+type Handle
+effect IO:
+  create() of Handle
+  finish(resource of Handle) of I64
+end
+main():
+  resource := IO.create()
+  IO.finish(resource)
+end

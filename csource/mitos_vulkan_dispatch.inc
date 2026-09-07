@@ -192,12 +192,17 @@ int mitos_vulkan_session_init(MitosVulkanSession **out,const uint32_t *spirv,siz
 #endif
 }
 
+enum { MV_KERNELS_PER_QUEUE_SUBMIT=8 };
+
 int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t count,
- const MitosVulkanRunConfig *config,char *diagnostic,size_t capacity) {
+ const MitosVulkanRunConfig *config,MitosVulkanRunStats *stats,char *diagnostic,size_t capacity) {
+ if(stats) memset(stats,0,sizeof(*stats));
+ if(!stats || (!diagnostic && capacity))
+  return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,"Vulkan run stats output and diagnostic storage must be valid");
  int status=mitos_vulkan_net_validate(words,count,diagnostic,capacity);
  if(status) return status;
  if(!session || !config || !config->steps_per_dispatch || !config->max_dispatches || !config->max_steps
-  || !config->max_buffer_bytes || (!diagnostic && capacity)
+  || !config->max_buffer_bytes
   || config->max_steps>UINT32_MAX-words[H_STEPS]
   || config->max_steps>UINT32_MAX-words[H_DISPATCHES])
   return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,"invalid Vulkan session, limits, or exhausted counters");
@@ -287,21 +292,27 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
  VkFenceCreateInfo fci={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};MV_CHECK(vkCreateFence(device,&fci,NULL,&fence));
  uint32_t initial_steps=words[H_STEPS];
  uint32_t *d=mapped;
- /* One dispatch runs at most 64 complete scheduler cycles in one workgroup.
-  * The shader uniformly loads/saves the ABI-1 scheduler prefix around that
-  * batch; its touched-claim log and graph remain coherent descriptor storage.
-  * All claim/select/rewrite/retire participants fit via strided lanes; shader
-  * buffer/shared-memory/execution barriers replace inter-dispatch barriers,
-  * never synchronize distinct workgroups. Every submission ends without live
-  * claims and returns to the host cancellation checkpoint. The barriers below
-  * also publish the saved prefix between dispatches and host S_STOP updates. */
+ /* Each kernel runs at most 64 complete scheduler cycles in one workgroup and
+  * uniformly loads/saves the ABI-1 scheduler prefix. A bounded queue submission
+  * contains eight such kernels, with explicit compute-to-compute visibility.
+  * Reaching S_STOP or a terminal state makes the remaining recorded kernels
+  * no-ops except for their truthful device dispatch accounting. All claim,
+  * select, rewrite and retire participants fit via strided lanes; shader
+  * buffer/shared-memory/execution barriers never synchronize workgroups.
+  * Every kernel ends without live claims. The barriers below publish the saved
+  * prefix between kernels and between the final kernel and host checkpoint. */
  VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
  MV_CHECK(vkBeginCommandBuffer(command,&begin));
  VkMemoryBarrier before={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT};
  vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&before,0,NULL,0,NULL);
  vkCmdBindDescriptorSets(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_layout,0,1,&descriptor,0,NULL);
  vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
- vkCmdDispatch(command,1,1,1);
+ VkMemoryBarrier between={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT};
+ for(uint32_t kernel=0;kernel<MV_KERNELS_PER_QUEUE_SUBMIT;kernel++) {
+  vkCmdDispatch(command,1,1,1);
+  if(kernel+1<MV_KERNELS_PER_QUEUE_SUBMIT)
+   vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&between,0,NULL,0,NULL);
+ }
  VkMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT,.dstAccessMask=VK_ACCESS_HOST_READ_BIT|VK_ACCESS_HOST_WRITE_BIT};
  vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
  MV_CHECK(vkEndCommandBuffer(command));
@@ -312,6 +323,7 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
  for(uint32_t dispatch=0;dispatch<config->max_dispatches;dispatch++) {
   if(d[H_STATE]==MV_FAILED || d[H_STATE]==MV_CANCELLED || d[H_STATE]==MV_BOUNDARY || d[H_STATE]==MV_QUIESCENT) break;
   uint32_t remaining=config->max_steps-(d[H_STEPS]-initial_steps);if(!remaining) break;
+  stats->logical_checkpoints++;
   uint32_t steps=remaining<config->steps_per_dispatch?remaining:config->steps_per_dispatch;
   /* The stop atom also contains device-owned scheduler words. Refresh it
    * before the host write so its flush cannot replay stale adjacent words. */
@@ -327,7 +339,10 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
     break;
    }
    MV_CHECK(vkResetFences(device,1,&fence));
-   MV_CHECK(vkQueueSubmit(queue,1,&submit,fence));MV_CHECK(vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX));
+   stats->queue_submit_calls++;
+   MV_CHECK(vkQueueSubmit(queue,1,&submit,fence));
+   stats->fence_wait_calls++;
+   MV_CHECK(vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX));
    if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&header_range));
   }
  }

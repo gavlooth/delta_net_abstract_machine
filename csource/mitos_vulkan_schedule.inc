@@ -20,7 +20,8 @@ uint mv_previous_eraser(CX uint before) {
    uint id=s[S_ERASER_NODES+--low],n=mv_n(id);
    if(d[n+2u]==0u || d[n+4u]!=2u) continue;
    uint peer=mv_p(mv_other(d[n+5u]));
-   if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u) return id;
+   if(d[peer+4u]!=MV_NONE
+    && (d[peer+6u]==0u || mv_auxiliary_demand(n)!=MV_NONE)) return id;
   }
   return MV_NONE;
  }
@@ -28,7 +29,8 @@ uint mv_previous_eraser(CX uint before) {
  for(uint i=before;i!=0u;i--) {
   uint n=mv_n(CA i-1u);if(d[n+2u]==0u || d[n+4u]!=2u) continue;
   uint peer=mv_p(CA mv_other(CA d[n+5u]));
-  if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u) return i-1u;
+  if(d[peer+4u]!=MV_NONE
+   && (d[peer+6u]==0u || mv_auxiliary_demand(CA n)!=MV_NONE)) return i-1u;
  }
  return MV_NONE;
 }
@@ -57,6 +59,8 @@ void mv_batch(CX uint limit) {
    uint q=MV_QOFF;d[q]=wire;d[q+1u]=d[w];d[q+2u]=d[w+1u];d[q+3u]=MV_QUEUE_QUEUED;
    d[H_QUEUED]=1u;d[q+3u]=MV_QUEUE_INFLIGHT;d[H_INFLIGHT]=1u;
    uint action=mv_merge(CA n);
+   if(action==0u && mv_auxiliary_demand(CA n)!=MV_NONE)
+    action=mv_erase_demand_aux(CA n);
    if(action==0u && d[peer+4u]!=MV_NONE && d[peer+6u]==0u) action=mv_rewrite(CA wire);
    if(action==0u && (d[n+4u]>2u || (d[n+4u]==0u&&d[n+11u]!=0u))) {
     action=mv_leaf(CA n);

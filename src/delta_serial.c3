@@ -878,9 +878,21 @@ fn int delta_serial_practical_erase(Net* net, NetRef root_interface,
   index++;
   NetRef peer = delta_serial_peer(net, node.agent.eraser.principal);
   Port* port = net.ports.get_ref(peer);
-  if (port.slot.type != PRINCIPAL) { continue; }
   Node* opponent = net.nodes.find_ref(port.node_id);
   if (!opponent) { continue; }
+  if (port.slot.type != PRINCIPAL)
+  {
+   if (port.slot.type != AUXILIARY || opponent.type != NET_DEMAND_AGENT
+    || opponent.agent.practical.auxiliaries.len != 1
+    || opponent.agent.practical.auxiliaries[0] != peer) { continue; }
+   if (!delta_serial_reserve(net, config, result, scratch,
+    0, 0, 0, 0)) { return -1; }
+   splice(net, opponent.agent.practical.principal, peer);
+   destroy_node(net, port.node_id);
+   result.steps++;
+   result.counters.practical++;
+   return 1;
+  }
   bool leaf_boundary = is_practical_agent_type(opponent.type)
    || opponent.type == REPLICATOR && opponent.agent.replicator.observable;
   if (!leaf_boundary)

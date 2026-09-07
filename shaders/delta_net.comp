@@ -69,8 +69,11 @@ void mv_phase_merge() {
 void mv_phase_pair() {
  if(s[S_MODE]!=S_PAIR || !mv_serial_valid()) return;
  uint n=s[S_NODE],q=MV_QOFF,peer=mv_p(mv_other(d[n+5u]));
- uint action=0u;
- if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u && mv_host_pending(d[peer+4u])==0u) action=mv_rewrite(d[q]);
+ uint action=0u,demand=mv_auxiliary_demand(n);
+ if(demand!=MV_NONE && !mv_discarded_demand_host_touches(demand))
+  action=mv_erase_demand_aux(n);
+ else if(d[peer+4u]!=MV_NONE && d[peer+6u]==0u
+  && mv_host_pending(d[peer+4u])==0u) action=mv_rewrite(d[q]);
  if(action!=0u) {s[S_ACTION]=action;s[S_MODE]=S_RESULT;}
  else if(d[n+4u]>2u || (d[n+4u]==0u && d[n+11u]!=0u)) s[S_MODE]=S_LEAF;
  else {s[S_ACTION]=0u;s[S_MODE]=S_RESULT;}

@@ -483,6 +483,7 @@ void mv_finish(CX uint n,uint value) {
  d[mv_p(CA d[n+5u])+2u]=0u;d[mv_p(CA mv_aux(CA n,arity))+2u]=0u;d[mv_p(CA mv_aux(CA n,arity+1u))+2u]=0u;d[n+2u]=0u;
 }
 uint mv_affine(CX uint input);
+uint mv_claim_affine(CX uint input,uint root);
 #include "mitos_vulkan_collections.inc"
 #include "mitos_vulkan_data.inc"
 #include "mitos_vulkan_dispatch_rules.inc"

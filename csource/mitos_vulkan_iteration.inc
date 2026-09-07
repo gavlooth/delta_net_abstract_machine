@@ -81,8 +81,16 @@ uint mv_join_begin(CX uint n,uint op) {
  for(uint i=0u;i<operands;i++) {
   uint value=mv_value_at(CA mv_aux(CA n,i));if(!mv_ready(CA value)) {d[H_ERROR_NODE]=mv_aux(CA n,i);return 0u;}
   if(mv_callable(CA value,i==count?count:0u)==MV_NONE) return 3u;
-  if(i<count) {uint affine=mv_affine(CA mv_aux(CA n,i));if(affine!=0u) return affine==2u?2u:3u;}
  }
+ for(uint i=0u;i<d[H_NODES];i++) d[mv_n(CA i)+31u]=0u;
+ for(uint i=0u;i<count;i++) {
+  uint affine=mv_claim_affine(CA mv_aux(CA n,i),i+1u);
+  if(affine!=0u) {
+   for(uint j=0u;j<d[H_NODES];j++) d[mv_n(CA j)+31u]=0u;
+   return affine==2u?2u:3u;
+  }
+ }
+ for(uint i=0u;i<d[H_NODES];i++) d[mv_n(CA i)+31u]=0u;
  if(!mv_space(CA 2u+count*6u,count*18u+6u,count*8u+1u,count*11u+4u)) return 2u;
  uint collector=mv_n(CA mv_fresh(CA MV_OPERATION,count+3u,0u));d[collector+17u]=d[op+3u];mv_site(CA collector,n,op);
  uint share=mv_n(CA mv_fresh(CA 0u,count+1u,1u));mv_move(CA mv_aux(CA n,count+2u),d[share+5u]);

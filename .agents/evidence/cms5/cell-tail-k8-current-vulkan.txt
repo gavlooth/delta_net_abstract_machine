@@ -1,0 +1,4 @@
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=418 cell_commits=2 device_authority_retired=true host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=56 device_steps=418

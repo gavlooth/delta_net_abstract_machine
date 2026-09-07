@@ -1425,6 +1425,7 @@ fn bool DeltaNetExecution.init_vulkan(&self, uint[] spirv, uint device_index = u
  return false;
 }
 
+
 // A device checkpoint may expose a native request, never a CPU language rule.
 fn bool delta_net_publish_device_boundary(DeltaNetExecution* self) @private
 {

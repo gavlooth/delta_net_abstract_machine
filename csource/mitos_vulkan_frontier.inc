@@ -2,10 +2,22 @@
  * allocation-free rewrite, retirement, and a resumable rooted coordinator.
  * The persistent entry executes every phase within one workgroup. */
 /* Resolve the one mutable owner from either wire endpoint. A principal pair
- * and an eligible unpaired merge retain their coordinator rule precedence;
- * auxiliary erasers likewise require ordinary decay, not identity splicing. */
+ * and an eligible unpaired merge retain their coordinator rule precedence.
+ * A Demand discarded through its sole auxiliary is the same allocation-free
+ * identity splice, but retains the practical-rule counter. */
+bool mv_discarded_demand_host_touches(uint demand) {
+ if(mv_host_touches(demand)) return true;
+ uint peer=mv_p(mv_other(d[demand+5u])),owner=d[peer+4u];
+ return owner!=MV_NONE && mv_host_touches(mv_n(owner));
+}
 uint mv_parallel_unary(uint wire) {
  uint w=mv_w(wire);if(d[w+2u]==0u) return MV_NONE;
+ for(uint side=0u;side<2u;side++) {
+  uint endpoint=d[w+4u+side],p=mv_p(endpoint);
+  if(d[p+4u]==MV_NONE || d[p+6u]!=0u) continue;
+  uint eraser=mv_n(d[p+4u]),demand=mv_auxiliary_demand(eraser);
+  if(demand!=MV_NONE && !mv_discarded_demand_host_touches(demand)) return demand;
+ }
  for(uint side=0u;side<2u;side++) {
   uint principal=d[w+4u+side],p=mv_p(principal),peer=mv_p(d[w+5u-side]);
   if(d[p+4u]==MV_NONE || d[p+6u]!=0u || (d[peer+4u]!=MV_NONE && d[peer+6u]==0u)) continue;
@@ -219,10 +231,11 @@ void mv_frontier_select(uint index) {
 uint mv_parallel_apply(uint wire) {
  uint unary=mv_parallel_unary(wire);
  if(unary!=MV_NONE) {
-  uint principal=d[unary+5u],aux=mv_aux(unary,0u);
+  uint principal=d[unary+5u],aux=mv_aux(unary,0u),kind=d[unary+4u];
   mv_splice(principal,aux);
   d[mv_p(principal)+2u]=0u;d[mv_p(aux)+2u]=0u;d[unary+2u]=0u;
-  MV_COUNT(H_DECAY);return 1u;
+  if(kind==MV_DEMAND) MV_COUNT(H_PRACTICAL);else MV_COUNT(H_DECAY);
+  return 1u;
  }
  if(!mv_parallel_pair(wire)) return 3u;
  uint w=mv_w(wire),a=mv_n(d[mv_p(d[w+4u])+4u]),b=mv_n(d[mv_p(d[w+5u])+4u]);

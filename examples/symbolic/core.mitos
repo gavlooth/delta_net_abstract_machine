@@ -1,4 +1,5 @@
 module symbolic_core
+import "collections.mitos" as collections
 
 // The base library owns the expression nominal and the generic operations.
 // Any children let imported modules extend the language without changing this file.
@@ -14,6 +15,12 @@ export eval(value of Expr) of I64:
     Add(left, right): eval(left) + eval(right)
     Div(left, right): eval(left) / eval(right)
   end
+end
+
+export sumEvaluations(values of Array of Expr) of I64:
+  collections.foldLeft(values, 0, do(total of I64, value of Expr) of I64:
+    total + eval(value)
+  end)
 end
 
 export simplify(value of Expr) of Any:

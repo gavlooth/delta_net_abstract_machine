@@ -6,6 +6,7 @@ export type SymbolicResult:
   evaluation of I64
   folded of Any
   cleaned of Any
+  batch_total of I64
   dispatch of Array of I64
   quotient of I64
 end
@@ -14,6 +15,11 @@ main() of SymbolicResult:
   expr := neg.Neg(core.Add(core.Lit(1), neg.Neg(core.Lit(2))))
   folded := core.simplify(core.Add(core.Lit(4), core.Add(core.Lit(2), core.Lit(3))))
   cleaned := core.simplify(neg.Neg(neg.Neg(core.Lit(3))))
+  batch := arrayOf(core.Expr,
+    core.Add(core.Lit(10), neg.Neg(core.Lit(3))),
+    core.Div(core.Lit(20), core.Lit(4)),
+    core.Lit(2)
+  )
   dispatch := arrayOf(I64,
     core.combine(2, 3),
     core.combine(core.Lit(3), core.Lit(3)),
@@ -21,6 +27,7 @@ main() of SymbolicResult:
     core.combine(4, expr),
     core.combine(neg.Neg(core.Lit(3)), neg.Neg(core.Lit(3)))
   )
-  SymbolicResult(core.eval(expr), folded, cleaned, dispatch,
+  SymbolicResult(core.eval(expr), folded, cleaned,
+    core.sumEvaluations(batch), dispatch,
     core.eval(core.Div(core.Lit(8), core.Lit(2))))
 end

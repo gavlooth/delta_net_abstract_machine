@@ -1,0 +1,1 @@
+resource_capacity accepted=256 rejected_next=True retains=256 releases=256 forged_rejected=True duplicate_release_rejected=True

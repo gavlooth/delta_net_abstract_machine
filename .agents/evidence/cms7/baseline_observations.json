@@ -1,0 +1,19 @@
+{
+  "status": "partial-baseline-negative-evidence",
+  "baseline_cli_sha256": "c0930afd032d1915a1abfd18fa60448698b8081a5aea123562651f5fc27d06b3",
+  "baseline_shader_sha256": "7fdcf857478dd3ce99c3a735465854841fcc9106fd39d9e239bc25bc006de72c",
+  "ordinary_source": "recursive_nat_closure.mitos",
+  "ordinary_source_sha256": "73b01e4222703fda9b19dd90cf3f8e889824cb151f371188edffab49e3e545b1",
+  "ordinary_source_shape": {"width": 8, "depth": 16, "features": ["ordinary-source", "recursive-nominal-match", "captured-closure", "fixed-small-output"]},
+  "expected_output": "[42, 42, 42, 42, 42, 42, 42, 42]",
+  "public_cli_observations": [
+    {"backend": "vulkan", "command": "mitos vulkan SOURCE SHADER", "wall_seconds": 5.84, "user_seconds": 0.12, "system_seconds": 0.13, "peak_rss_kib": 351808, "result": "pass"},
+    {"backend": "serial", "command": "mitos run SOURCE --threads 1", "wall_seconds": 0.12, "user_seconds": 0.11, "system_seconds": 0.00, "peak_rss_kib": 13316, "result": "pass"}
+  ],
+  "other_observations": [
+    {"source_shape": "recursive Tree traversal with one captured closure, shared generated tree, width 16 depth 3", "backend": "vulkan", "wall_seconds": 204.39, "user_seconds": 0.14, "system_seconds": 0.23, "peak_rss_kib": 318640, "result": "pass", "classification": "negative workload-selection evidence; do not repeat"},
+    {"source": "examples/parallel_match.mitos", "backend": "vulkan", "wall_seconds": 0.88, "user_seconds": 0.08, "system_seconds": 0.11, "peak_rss_kib": 311276, "output": "42", "classification": "device-health check only"},
+    {"source": "recursive_nat_closure.mitos", "backend": "vulkan", "wall_seconds": 5.87, "user_seconds": 0.10, "system_seconds": 0.14, "peak_rss_kib": 373400, "steps": 7657, "kernel_dispatches": 589, "beta": 1665, "practical": 2090, "parallel_steps": 273, "parallel_rounds": 25, "peak_claims": 2, "claim_conflicts": 0, "nodes_next": 2142, "nodes_live": 2135, "ports_next": 4778, "ports_live": 4762, "wires_next": 2389, "wires_live": 2381, "payload_bytes": 28960, "classification": "temporary-instrumented bounded profile; same frozen source/shader, not public-CLI primary timing"}
+  ],
+  "limitations": ["single observations, not seven-repeat baseline", "cold and warm cache not yet separated", "no CMS-7 acceptance claim"]
+}

@@ -49,6 +49,48 @@ uint mv_affine(CX uint input) {
  for(uint i=0u;i<d[H_NODES];i++) d[mv_n(CA i)+31u]=0u;
  return result;
 }
+/* Claim affine authority by sibling root. A single root may move it; two
+ * concurrently evaluated roots may not share the same owner. Word 31 keeps a
+ * temporary high-bit visit mark and the low-bit root ordinal, then is cleared
+ * by the join preflight before any publication. */
+uint mv_claim_affine(CX uint input,uint root) {
+ MV_LOCAL(pending,512,P_TRAVERSAL);
+ for(uint i=0u;i<d[H_NODES];i++) d[mv_n(CA i)+31u]&=0x7fffffffu;
+ uint count=mv_capture_push(CA input,pending,0u),visited=0u;
+ while(count!=0u) {
+  if(count==MV_NONE || ++visited>65536u) return 2u;
+  uint incoming=MV_AT(pending,--count),port=mv_p(CA incoming),id=d[port+4u];
+  if(id==MV_NONE) continue;
+  uint n=mv_n(CA id),kind=d[n+4u];
+  if(kind==1u && incoming==mv_aux(CA n,1u)
+   && d[mv_p(CA d[n+5u])+7u]==0u) continue;
+  if((d[n+31u]&0x80000000u)!=0u) continue;
+  d[n+31u]|=0x80000000u;
+  if(kind==MV_RESUMPTION || (kind==MV_CELL && d[n+7u]==0u)) {
+   uint owner=mv_n(CA d[n+29u]),flags=d[owner+30u];
+   if((flags&3u)==0u && (kind==MV_CELL || (flags&4u)==0u)) {
+    uint claimed=d[owner+31u]&0x7fffffffu;
+    if(claimed!=0u && claimed!=root) return 1u;
+    d[owner+31u]=(d[owner+31u]&0x80000000u)|root;
+   }
+  }
+  if(kind==1u) {
+   if(d[mv_p(CA d[n+5u])+7u]==0u)
+    count=mv_capture_push(CA mv_aux(CA n,0u),pending,count);
+   else {
+    count=mv_capture_push(CA d[n+5u],pending,count);
+    count=mv_capture_push(CA mv_aux(CA n,1u),pending,count);
+   }
+  } else if(kind==0u && d[mv_p(CA d[n+5u])+7u]==1u)
+   count=mv_capture_push(CA d[n+5u],pending,count);
+  else if(kind==MV_DEMAND)
+   count=mv_capture_push(CA d[n+5u],pending,count);
+  else if(kind!=2u) for(uint i=0u;i<d[n+7u];i++)
+   count=mv_capture_push(CA mv_aux(CA n,i),pending,count);
+ }
+ return 0u;
+}
+
 uint mv_handle(CX uint n,uint op) {
  uint clauses=d[op+13u],arity=d[op+1u];
  if(arity!=clauses+3u || d[n+7u]!=arity+2u || d[op+2u]!=0u || d[op+15u]>=d[H_OP_COUNT]) return 3u;

@@ -2494,3 +2494,126 @@ no runtime restart is recommended. Future work should begin only from an
 explicitly authorized CMS item and its stated acceptance evidence.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-07 — CMS-5 affine capability and resource completion
+
+### Authorization and scope
+
+The user explicitly reopened implementation of all maturity CMS items and the
+CPU/Vulkan scaling work. The earlier chronological entry remains an accurate
+record of the prior pause; this entry records only the bounded CMS-5
+capability/resource work completed before handing the exclusive build lease to
+CMS-2 packaging. CPU and device performance execution did not run during this
+lease.
+
+CMS-5 exposed three connected semantic defects rather than a benchmark-only
+gap:
+
+1. The parser-local builtin classifier omitted `Cell`, so
+   `finish(cell of Cell of I64)` encoded a source-module nominal key while the
+   canonical type registry encoded the core applied type. The duplicate
+   classifier was removed; method identity construction now reuses the
+   existing complete `source_builtin_type` classifier.
+2. Erasing an unused effectful match branch could leave an Eraser connected
+   to the sole auxiliary of a Demand. The Demand/perform component was then
+   physically disconnected and retained affine aliases after the root result
+   completed. Serial and indexed runtimes now perform the same local,
+   allocation-free Demand splice and normal effect erasure. No global
+   DONE-boundary sweep remains.
+3. AUTO_JOIN rejected any affine capture, including a resource moved through
+   exactly one automatically parallelized argument root. Host and indexed
+   implementations now claim authenticated authority by root ordinal: one
+   owning root is valid, the same authority reached from distinct sibling
+   ordinals fails closed, and malformed or over-bound traversals still reject.
+
+The indexed device mirror preserves claim footprints, host-touch fencing,
+capacity-free publication, and coherent retirement. The current K8 shader and
+`kernel_dispatches` RunStats field were built and exercised for correctness
+only; no CMS-7 timing or speedup claim is made.
+
+An intermediate Vulkan import change manufactured a host `RELEASED` authority
+record for a Cell created and completely retired inside one device lease. It
+was removed: the host authority table represents surviving host records, not a
+cumulative release counter, and reserving an audit-only slot could reject a
+valid saturated-table import with no live device authority. Final device-only
+Cell evidence instead requires the exact result, two ordered Cell commits, and
+zero live aliases, holders, resources, or requests. Existing foreign resources
+remain host-authenticated and require exactly one final release callback.
+
+### Regression and bounded route evidence
+
+`test/runtime_contract_test.c3` keeps the focused
+`affine_cells_freeze_and_reject_implicit_replication` regression. It now covers
+the canonical explicit-row `Cell of I64` parameter and a recursive discarded
+branch that must return `42` with zero global aliases before execution
+teardown; every surviving ledger record must be released with zero aliases,
+without pinning a slot count or slot number. The existing explicit duplicate
+parallel Cell case remains the negative ownership control.
+
+Raw fixtures, harnesses, commands, stdout/stderr, source hashes, and the final
+SPIR-V hash are retained under `.agents/evidence/cms5/`. The final shader hash
+is `383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15`.
+The bounded evidence matrix is:
+
+- 28/28 normal Cell executions passed across serial, CPU4, JIT, and Vulkan for
+  inline, tail 8/32/128, and non-tail 8/32/128 cases.
+- 21/21 serial/CPU4/JIT per-step Cell traces passed.
+- 12/12 normal retained foreign-resource tail executions passed across
+  serial, CPU4, JIT, and Vulkan; 9/9 host per-step foreign traces passed.
+- The final K8 Vulkan Cell witness returned `42`, retired all Demand and alias
+  state, recorded two ordered Cell commits, and reported device-only authority
+  retirement. The final K8 foreign witness suspended with one authenticated
+  live alias, then returned `42`, retired both requests, rejected duplicate
+  completions, released exactly once, and ended with no alias/resource lease.
+- Serial and Vulkan both rejected duplicate cross-root ownership with status
+  7. Completion-before-cancel and cancel-before-completion adverse cases
+  passed, including acknowledgement-gated teardown and exactly-once release.
+- The resource table accepted 256 authorities, rejected the next, retained and
+  released exactly 256, and rejected forged and duplicate release tokens.
+- Six disposable Cell tail/non-tail 8/32/128 source-free AOT executions passed
+  with exact `42`, `50`, `74`, and `170` results after source deletion.
+- Maintained State, Cells, and typed-dispatch/reflection examples matched
+  serial, CPU4, JIT, Vulkan, and source-free AOT; typed dispatch returned the
+  source-defined exact value `42`.
+
+Vulkan per-step export/import traces are explicit negative capability
+evidence, not passes: all seven Cell and three foreign cases returned status 4
+with `Vulkan graph allocation/queue capacity exhausted before rewrite
+publication`. The trace held `max_steps=1`, `max_nodes=2,000,000`,
+`max_metadata_bytes=268,435,456`, queue capacity 256, and therefore the
+documented exported growth bound of 72 nodes. The equivalent host traces pass
+through depth 128, and normal uninterrupted Vulkan runs prove supported
+ownership and release behavior. No quota was lifted to manufacture a trace
+result.
+
+### Commands, final assurance, and remaining work
+
+Representative retained commands include:
+
+```sh
+/home/heefoo/.c3/c3c test \
+  --test-filter affine_cells_freeze_and_reject_implicit_replication \
+  -O2 --safe=yes --single-module=yes
+python3 /tmp/mitos-cms5/run_matrix.py cell-normal
+python3 /tmp/mitos-cms5/run_matrix.py foreign-normal
+python3 /tmp/mitos-cms5/run_aot_matrix.py
+python3 /tmp/mitos-cms5/run_maintained_routes.py
+scripts/run-assurance.sh
+```
+
+The final connected assurance rebuilt the CLI, passed 171/171 C3 tests with
+zero failures/skips, and passed the differential campaign plus mandatory
+stateful arithmetic, `effect_abort`, `effect_multi`, `effect_parallel`,
+`storage_string`, and `storage_record` coverage. The CMS-5 correctness lease
+ended with no owned build, probe, or runtime process.
+
+CMS-2 packaging remains next and must exercise a clean consumer/source-free
+artifact workflow under its own exclusive lease. CMS-6 retains the staged,
+unapplied CPU eraser-drain candidate and earlier negative scaling baseline; its
+performance experiment has not run against this connected CMS-5 tree. CMS-7
+retains the current K8/RunStats implementation and earlier calibration
+evidence, but its final end-to-end benefit gate remains unaccepted and requires
+its separately authorized performance lease. This entry makes no performance,
+unrestricted-capacity, or unlimited-recursion claim.
+
+Signature: openai-codex/gpt-6-astra

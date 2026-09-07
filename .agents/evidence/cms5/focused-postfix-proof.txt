@@ -1,0 +1,43 @@
+Focused canonical identity cases after the parser fix
+====================================================
+Command: /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-parameter-minimal.mitos serial 42
+exit=0
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=43 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+
+The same command shape with cell-parameter-inferred.mitos returned result=42/status=0/steps=43; cell-inline.mitos returned 42/0/34; array-parameter-effect.mitos returned 42/0/63. All four exited 0.
+
+Focused local Demand-erasure proof after the frontend fix
+========================================================
+Before local Demand erasure, Cell tail K8 reached result=42/DONE but exited 19 with final nodes=59, demands=9, authority_used=1, aliases=9, authority_released=0.
+Command: /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-008.mitos serial 42
+After local Demand erasure, exit=0:
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=427 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+
+Focused Vulkan exclusive foreign-resource transfer
+==================================================
+Command: /tmp/mitos-cms5/output/cms5-resource-probe foreign-normal /tmp/mitos-cms5/foreign-tail-008.mitos vulkan /tmp/mitos-cms5/delta_net.spv
+exit=0
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=normal-uninterrupted-drive-to-host-boundary
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+suspended nodes=29 ports=64 wires=32 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=478 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=88 device_steps=476
+
+The shader was rebuilt from the current K8+RunStats source. This is correctness evidence only; it is not CMS7 performance evidence.
+
+Current rebuilt K8 Cell proof provenance
+========================================
+Timestamp: 2026-09-07T22:32:13Z
+Shader SHA-256: 383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15
+Command: /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-008.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=418 cell_commits=2 device_authority_retired=true kernel_dispatches_current_field=56 device_steps=418
+Raw output: cell-tail-k8-current-vulkan.txt.

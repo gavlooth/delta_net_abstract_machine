@@ -1,0 +1,17 @@
+Per-step Vulkan trace is an explicit bounded-device negative capability result, not a successful CMS5 route.
+
+Probe configuration for each trace observation:
+- execution.config.max_steps = execution.steps + 1
+- runtime defaults: max_nodes = 2,000,000; max_metadata_bytes = 268,435,456 bytes
+- Vulkan run: steps_per_dispatch = 64, max_dispatches = 1, max_steps = 1
+- indexed queue_capacity = 256
+- indexed graph growth is capped by max_steps * 8 + 64, therefore 72 nodes for each exported one-step checkpoint (src/delta_vulkan.c3:326-340)
+
+Observed for Cell inline, Cell tail/non-tail depths 8/32/128, and foreign-resource tail depths 8/32/128:
+- status = 4 (DELTA_REDUCTION_NODE_LIMIT)
+- diagnostic = "Vulkan graph allocation/queue capacity exhausted before rewrite publication"
+- no result is claimed
+
+The host serial/CPU4/JIT per-step traces pass through depth 128 under the same max_nodes and metadata limits because their arena capacity is not narrowed to max_steps * 8 + 64. Normal uninterrupted Vulkan executions pass all Cell and foreign-resource depths, including authenticated ownership and final release. No quota was lifted and no capacity formula was changed to manufacture a passing trace.
+
+Raw outputs: cell-trace-vulkan.txt and foreign-trace-vulkan.txt.

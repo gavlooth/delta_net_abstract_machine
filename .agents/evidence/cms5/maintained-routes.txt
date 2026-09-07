@@ -1,0 +1,93 @@
+=== state.mitos serial ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos run /home/heefoo/Documents/code/c3-experiments/mito/examples/state.mitos --threads 1
+exit=0
+--- stdout ---
+StateResult(6, 5)
+--- stderr ---
+
+
+=== state.mitos cpu4 ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos run /home/heefoo/Documents/code/c3-experiments/mito/examples/state.mitos --threads 4
+exit=0
+--- stdout ---
+StateResult(6, 5)
+--- stderr ---
+
+
+=== state.mitos jit ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos jit /home/heefoo/Documents/code/c3-experiments/mito/examples/state.mitos
+exit=0
+--- stdout ---
+StateResult(6, 5)
+--- stderr ---
+
+
+=== state.mitos vulkan ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos vulkan /home/heefoo/Documents/code/c3-experiments/mito/examples/state.mitos /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+StateResult(6, 5)
+--- stderr ---
+
+
+=== state.mitos aot-build ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos aot /tmp/mitos-cms5/source-free-state.mitos /tmp/mitos-cms5/state.maintained.aot
+exit=0
+--- stdout ---
+--- stderr ---
+
+
+=== state.mitos aot-run-source-free ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos aot-run /tmp/mitos-cms5/state.maintained.aot
+exit=0
+--- stdout ---
+StateResult(6, 5)
+--- stderr ---
+
+
+=== cells.mitos serial ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos run /home/heefoo/Documents/code/c3-experiments/mito/examples/cells.mitos --threads 1
+exit=0
+--- stdout ---
+84
+--- stderr ---
+
+
+=== cells.mitos cpu4 ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos run /home/heefoo/Documents/code/c3-experiments/mito/examples/cells.mitos --threads 4
+exit=0
+--- stdout ---
+84
+--- stderr ---
+
+
+=== cells.mitos jit ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos jit /home/heefoo/Documents/code/c3-experiments/mito/examples/cells.mitos
+exit=0
+--- stdout ---
+84
+--- stderr ---
+
+
+=== cells.mitos vulkan ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos vulkan /home/heefoo/Documents/code/c3-experiments/mito/examples/cells.mitos /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+84
+--- stderr ---
+
+
+=== cells.mitos aot-build ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos aot /tmp/mitos-cms5/source-free-cells.mitos /tmp/mitos-cms5/cells.maintained.aot
+exit=0
+--- stdout ---
+--- stderr ---
+
+
+=== cells.mitos aot-run-source-free ===
+$ /home/heefoo/Documents/code/c3-experiments/mito/build/mitos aot-run /tmp/mitos-cms5/cells.maintained.aot
+exit=0
+--- stdout ---
+84
+--- stderr ---
+

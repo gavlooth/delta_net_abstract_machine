@@ -232,6 +232,8 @@ fn DeltaLeafResult delta_net_join_begin(DeltaNetRuntime* runtime, NetRef operati
  DeltaNetOperation* wait = &runtime.image.operations[op.target];
  if (wait.kind != NET_JOIN_WAIT || wait.arity != op.arity || wait.internal)
  { return delta_net_rule_error(runtime, "Invalid immutable join collector operation", op.span); }
+ uint[DELTA_NET_EFFECT_LIMIT] capture_owners;
+ foreach (&entry : capture_owners) *entry = 0;
  foreach (i, aux : p.auxiliaries[:op.arity])
  {
   usz remaining = DELTA_NET_MAX_READ_NODES;
@@ -239,8 +241,16 @@ fn DeltaLeafResult delta_net_join_begin(DeltaNetRuntime* runtime, NetRef operati
   if (!delta_net_ready(net, value, &remaining)) { return delta_net_blocked(aux); }
   if (!delta_net_iteration_callable(runtime, value, (usz)i == count ? count : 0))
   { return delta_net_rule_error(runtime, "join requires root thunks and a matching result function", op.span); }
-  if ((usz)i < count && delta_net_effect_captures_affine(runtime, aux))
-  { return delta_net_rule_error(runtime, "parallel roots cannot capture live Cells or one-shot continuations", op.span); }
+  if ((usz)i < count)
+  {
+   bool conflict;
+   if (!delta_net_effect_claim_affine_captures(runtime, aux,
+    capture_owners[..], (uint)i + 1, &conflict))
+   { return delta_net_rule_error(runtime, runtime.diagnostic.message, op.span); }
+   if (conflict)
+   { return delta_net_rule_error(runtime,
+    "parallel roots cannot share live Cells or one-shot continuations", op.span); }
+  }
  }
  DeltaLeafResult result = delta_net_iteration_reservation(2 + count * 6,
   count * 18 + 6, count * 8 + 1, count * 2);

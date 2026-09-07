@@ -1,0 +1,20 @@
+enum Nat:
+  Zero
+  Next(rest of Nat)
+end
+effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+walk(depth of Nat, cell) of I64 effect Cells of I64:
+  match depth:
+    Zero: Cells.freeze(cell)
+    Next(rest): walk(rest, cell)
+  end
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(42)
+  walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))), cell)
+end

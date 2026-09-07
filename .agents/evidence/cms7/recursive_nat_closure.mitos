@@ -1,0 +1,28 @@
+enum Nat:
+  Zero
+  Next(rest of Nat)
+end
+
+walk(value of Nat, f of Function) of I64:
+  match value:
+    Zero: f()
+    Next(rest): walk(rest, f)
+  end
+end
+
+main() of Array of I64:
+  captured := 42
+  project := do() of I64:
+    captured
+  end
+  arrayOf(I64,
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project),
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project),
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project),
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project),
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project),
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project),
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project),
+    walk(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Next(Zero())))))))))))))))), project)
+  )
+end

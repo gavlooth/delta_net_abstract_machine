@@ -79,6 +79,24 @@ void mv_retire_pair(CX uint a, uint b, uint wire) {
  d[a+2u]=0u; d[b+2u]=0u; d[mv_w(CA wire)+2u]=0u;
 }
 #include "mitos_vulkan_practical.inc"
+uint mv_auxiliary_demand(CX uint eraser) {
+ if(d[eraser+2u]==0u || d[eraser+4u]!=2u) return MV_NONE;
+ uint endpoint=mv_other(CA d[eraser+5u]),peer=mv_p(CA endpoint);
+ if(d[peer+4u]==MV_NONE || d[peer+6u]!=3u) return MV_NONE;
+ uint demand=mv_n(CA d[peer+4u]);
+ if(d[demand+2u]==0u || d[demand+4u]!=MV_DEMAND
+  || d[demand+7u]!=1u || mv_aux(CA demand,0u)!=endpoint) return MV_NONE;
+ return demand;
+}
+uint mv_erase_demand_aux(CX uint eraser) {
+ uint demand=mv_auxiliary_demand(CA eraser);
+ if(demand==MV_NONE) return 0u;
+ uint principal=d[demand+5u],aux=mv_aux(CA demand,0u);
+ mv_splice(CA principal,aux);
+ d[mv_p(CA principal)+2u]=0u;d[mv_p(CA aux)+2u]=0u;d[demand+2u]=0u;
+ d[H_PRACTICAL]++;return 1u;
+}
+
 /* Return 0 unsupported, 1 committed, 2 capacity, 3 semantic rule mismatch. */
 uint mv_rewrite(CX uint wire) {
  uint w=mv_w(CA wire), ap=d[w+4u], bp=d[w+5u];

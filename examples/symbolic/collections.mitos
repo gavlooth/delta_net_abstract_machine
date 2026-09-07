@@ -1,0 +1,23 @@
+module symbolic_collections
+
+// Internal effect used to thread the immutable accumulator through ordered iteration.
+type FoldStep
+
+effect Fold:
+  step(value) of FoldStep
+end
+
+sameAccumulator(value of U, previous of U) of U:
+  value
+end
+
+export foldLeft(items of Array of T, initial of U, combine of Function) of U:
+  handle forEach(items, do(item of T) effect Fold:
+    Fold.step(item)
+  end) with state := initial:
+    Fold.step(item):
+      next := sameAccumulator(combine(state, item), state)
+      resumeWithState(FoldStep(), next)
+    return(value): state
+  end
+end

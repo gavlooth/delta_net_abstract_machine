@@ -1,0 +1,55 @@
+=== cell-trace cell-inline.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-trace /tmp/mitos-cms5/cell-inline.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=17
+--- stdout ---
+--- stderr ---
+status=4 diagnostic=Vulkan graph allocation/queue capacity exhausted before rewrite publication
+
+
+=== cell-trace cell-tail-008.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-trace /tmp/mitos-cms5/cell-tail-008.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=17
+--- stdout ---
+--- stderr ---
+status=4 diagnostic=Vulkan graph allocation/queue capacity exhausted before rewrite publication
+
+
+=== cell-trace cell-tail-032.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-trace /tmp/mitos-cms5/cell-tail-032.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=17
+--- stdout ---
+--- stderr ---
+status=4 diagnostic=Vulkan graph allocation/queue capacity exhausted before rewrite publication
+
+
+=== cell-trace cell-tail-128.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-trace /tmp/mitos-cms5/cell-tail-128.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=17
+--- stdout ---
+--- stderr ---
+status=4 diagnostic=Vulkan graph allocation/queue capacity exhausted before rewrite publication
+
+
+=== cell-trace cell-nontail-008.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-trace /tmp/mitos-cms5/cell-nontail-008.mitos vulkan 50 /tmp/mitos-cms5/delta_net.spv
+exit=17
+--- stdout ---
+--- stderr ---
+status=4 diagnostic=Vulkan graph allocation/queue capacity exhausted before rewrite publication
+
+
+=== cell-trace cell-nontail-032.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-trace /tmp/mitos-cms5/cell-nontail-032.mitos vulkan 74 /tmp/mitos-cms5/delta_net.spv
+exit=17
+--- stdout ---
+--- stderr ---
+status=4 diagnostic=Vulkan graph allocation/queue capacity exhausted before rewrite publication
+
+
+=== cell-trace cell-nontail-128.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-trace /tmp/mitos-cms5/cell-nontail-128.mitos vulkan 170 /tmp/mitos-cms5/delta_net.spv
+exit=17
+--- stdout ---
+--- stderr ---
+status=4 diagnostic=Vulkan graph allocation/queue capacity exhausted before rewrite publication
+

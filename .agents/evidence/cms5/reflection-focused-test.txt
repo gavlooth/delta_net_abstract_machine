@@ -1,0 +1,9 @@
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::runtime_contract_test::ready_string_and_type_results_validate_the_full_host_shape ........................... [PASS] (95.80ms)
+
+1 tests run.
+
+Test Result: PASSED: 1 passed, 0 failed, 170 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun --test-filter ready_string_and_type_results_validate_the_full_host_shape
+Program completed with exit code 0.

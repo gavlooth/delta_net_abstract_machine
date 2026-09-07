@@ -4947,6 +4947,69 @@ end
   write(cell of Cell of T, value of T) of Unit
   freeze(cell of Cell of T) of T
 end
+finish(cell of Cell of I64) of I64 effect Cells of I64:
+  Cells.freeze(cell)
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(42)
+  finish(cell)
+end
+`,
+		"42"
+	);
+	String discarded_branch = `enum Nat:
+  Zero
+  Next(rest of Nat)
+end
+effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
+finish(depth of Nat, cell of Cell of I64) of I64 effect Cells of I64:
+  match depth:
+    Zero: Cells.freeze(cell)
+    Next(rest): finish(rest, cell)
+  end
+end
+main() of I64 effect Cells of I64:
+  cell := Cells.create(42)
+  finish(Next(Next(Zero())), cell)
+end
+`;
+	MitosParseResult discarded_parsed = mitos::parse_program(discarded_branch, mem);
+	defer discarded_parsed.deinit();
+	assert(discarded_parsed.ok());
+	DeltaProgramBuildResult discarded_lowered =
+		mitos::lower_delta_program(&discarded_parsed.program, mem);
+	defer discarded_lowered.deinit();
+	assert(discarded_lowered.ok());
+	DeltaNetCompileResult discarded_compiled =
+		delta_net_abstract_machine::compile_delta_nets(
+			&discarded_lowered.program, &discarded_parsed.program, mem);
+	defer discarded_compiled.deinit();
+	assert(discarded_compiled.ok());
+	DeltaNetExecution discarded_execution;
+	assert(discarded_execution.init(
+		&discarded_lowered.program, &discarded_compiled.image, mem, 1));
+	defer discarded_execution.deinit();
+	assert(discarded_execution.drive() == DELTA_REDUCTION_DONE);
+	assert(discarded_execution.formatted == "42");
+	assert(discarded_execution.runtime.effects.alias_count == 0);
+	foreach (&authority : discarded_execution.runtime.effects.authorities[
+		:discarded_execution.runtime.effects.used])
+	{
+		assert(authority.state == NET_AUTH_RELEASED);
+		assert(authority.aliases == 0);
+	}
+	assert_net_and_native_result(
+		`effect Cells of T:
+  create(initial of T) of Cell of T
+  read(cell of Cell of T) of T
+  write(cell of Cell of T, value of T) of Unit
+  freeze(cell of Cell of T) of T
+end
 make(value of I64) of I64 effect Cells of I64:
   cell := Cells.create(value)
   Cells.freeze(cell)

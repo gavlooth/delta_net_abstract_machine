@@ -17,10 +17,11 @@ acceptance remain in progress; implementation is not acceptance.
 6. [`.agents/SESSION_REPORT.md`](../.agents/SESSION_REPORT.md) retains chronological
    evidence. [`.agents/PLAN.md`](../.agents/PLAN.md) concerns a separate Neovim/Jujutsu
    plugin, not the Mitos roadmap.
-7. After the user's explicit stop to optimization churn, resumed work is scoped to
-   the requested functional net transition and concrete regression repair. Earlier
-   tuning recommendations are not authorization for more experiments. The DR-08
-   performance gates below remain unproved and unaccepted, not silently waived.
+7. An earlier stop to optimization churn scoped resumed work to the functional net
+  transition and concrete regression repair; that pause is retained as history. Current
+  user authorization supersedes it for CMS-1..7, including CPU scaling (CMS-6) and
+  Vulkan end-to-end benefit (CMS-7), under the written DR-08 gates. No DR gate is
+  waived or accepted by authorization alone.
 
 ## Approved destination and rejected substitutions
 
@@ -647,11 +648,7 @@ allowed without a stated calculus, cost model, and proof beyond these measuremen
 
 ## Cleanup and language maturity sequence
 
-Authorized 2026-09-07: the user authorizes legacy cleanup and this plan.
-This authorizes neither implementing every future item below nor resuming
-benchmarks/tuning. CPU scaling and Vulkan end-to-end benefit stay paused until
-future explicit authorization. This section sequences CMS work; it does not
-redefine or accept other DR gates.
+Authorized 2026-09-07 (updated same day): the user directs "proceed with all the plan items, and also add the scaling", superseding the prior performance pause for CMS-1..7. This authorizes active work on all plan items below, including CPU scaling (CMS-6) and Vulkan end-to-end benefit (CMS-7), under their written DR-08 gates, invariants, and non-goals. No DR gate is waived or accepted by this authorization; historical evidence and negative results stay as recorded. Reflection (CMS-3) and immutable State/Cells (CMS-4) remain deliberate positions, not new features.
 
 ### CMS-0 — legacy cleanup acceptance (ACCEPTED for bounded cleanup, 2026-09-07)
 Audit finding (2026-09-07): no legacy source evaluator, result reifier, or
@@ -680,7 +677,7 @@ decoder. Verification: fresh full assurance 171/171 plus differential and
 mandatory stateful campaigns passed; fresh CLI symbolic-main matched the exact
 result on five routes: serial, CPU4, JIT, actual Vulkan, and source-free AOT.
 The AOT artifact executed only after all copied `.mitos` sources were deleted;
-active AOT input passed; `native_main` on all four routes
+standalone embedding rebuild with restored AOT input passed; `native_main` on all four routes
 (serial/CPU/JIT/Vulkan) gave result 5 and `native_min_error` on all four gave
 the expected diagnostic exit 1. No live production/build references to the
 retired surfaces remain (historical documentation references stay). Chronology:
@@ -691,20 +688,40 @@ Non-goals: semantic change; removing active serial/indexed validators,
 compiler traversals, FFI/host-ABI code, vendored code, historical evidence, or
 `.agents/PLAN.md` (a separate Neovim/Jujutsu plugin plan, per Authority item 6).
 
-### CMS-1 — application-led minimal library
+### CMS-1 — application-led minimal library (COMPLETE for fold/batch slice, 2026-09-07)
 Seed is the existing examples/symbolic application with eval/simplify plus
-independent Neg plus native `llabs` — not future work to rebuild. Deliverable:
-each next proposed application feature selects the actual missing operations it
-needs (e.g. transformation/formatting needs select the smallest
-collection/String helpers), each addition with a tests note and docs reference;
-a host-ABI contract is specified for native additions only, not for ordinary
-pure library additions. Dependency: CMS-0; DR-02 reference behavior.
+independent Neg plus native `llabs` — not future work to rebuild. Accepted concrete
+deliverable in tree: `examples/symbolic/collections.mitos` exports
+`foldLeft(items of Array of T, initial of U, combine of Function) of U` (repeated `U`
+supports the same accumulator) via a private non-parameterized `Fold` effect plus
+`forEach` plus immutable State; `core.mitos` adds `sumEvaluations(Array of Expr)
+of I64` delegating to the existing `eval`; `main.mitos` extends `SymbolicResult` with the
+batch total 14. Verified on all five routes including source-free AOT over all four
+copied sources. Exact output is recorded in `examples/symbolic/README.md`; no
+generic-effect-inference claim is made. Positive immutable-State use comes from this
+fold; no new reflection API or Cells syntax is introduced (CMS-3/CMS-4 remain positions,
+not features). Each further proposed application feature selects the actual missing
+operations it needs, each addition with a tests note and docs reference; a host-ABI
+contract is specified for native additions only, not for ordinary pure library additions.
+Dependency: CMS-0; DR-02 reference behavior.
 Acceptance: consumer behavior smoke passes on the affected public route; a
 permanent regression test is added only for a plausible contract bug or on user
 request. Non-goals: mandatory broad APIs, broad stdlib ecosystem, numeric
 tower, macros/traits, static checker, quantum semantics.
 
-### CMS-2 — local packaging, tooling, and docs
+### CMS-2 — local packaging, tooling, and docs (ACTIVE, not complete)
+Design checkpoint: `scripts/package-symbolic.sh` (static syntax check only, no build/run
+yet during active CPU profiling) stages in an owned mktemp directory and writes only the
+requested `--output-dir` (non-empty refused unless `--force` replaces that directory).
+Pure bundle holds the exact 9 maintained `.mitos` sources plus versioned `main.aot`
+(container 6.0 / schema 6.0, host ABI 3.0) with versions/prereqs/commands in `MANIFEST.txt`.
+Default native bundle stages the built `symbolic-embedding` binary with relocated app
+sources plus recipe; `sources` mode stages the preserved repo-relative layout so
+`project.json` `../../` paths keep resolving. Functional checks (`pure/check-pure.sh`
+exact `SymbolicResult`, source-free AOT with no `.mitos` present, native 5 / min-error
+exit 1, `check-all.sh`) run after the execution lease. `examples/symbolic/README.md`
+carries the CMS-1 exact output and bundle docs. CMS-5 matrix work waits on actual
+resource-probe outputs.
 Deliverable: concrete reproducible local source bundle with documented module
 layout/imports, the versioned artifact plus a native embedding build recipe,
 and a clean-consumer run after source removal for AOT. Dependency: CMS-1 as
@@ -725,32 +742,45 @@ snapshots with explicit `resumeWithState`; live Cells stay affine
 (`COPY_AFFINE`, no `var`/reassignment/mutable fields). General mutation is not
 a missing requirement; a new mutation language is already a non-goal above.
 
-### CMS-5 — capability and resource-limit evidence
+### CMS-5 — capability and resource-limit evidence (ACTIVE, not complete)
 Deliverable: consolidated explicit limits (capability requirements, bounded
 capacities/quotas, 128/1,024 tail-live-space windows with 1,024-host/128-indexed
 traversal bounds) plus failure witnesses for over-limit/capacity cases.
+Actual work: Nat 8/32/128 one-Cell tail with base freeze plus non-tail plus one
+control; live input separated from continuations/authority; fresh AOT creates
+resources after load; retained foreign completion/cancellation/order/once-release;
+real capacity negative cases; existing reflection/State/Cells fixtures reused.
 Dependency: DR-02/DR-04 acceptance notes. Acceptance: dated per-backend limit
 matrix with observed failure outputs; resource-bearing recursion evidenced
 separately from the pure-witness 128/1,024 gate, which is not an
 unlimited-depth theorem. Non-goals: quota increases as silent optimization;
 relabeling cumulative arena high-water as live space.
 
-### CMS-6 — CPU scaling gate (separately gated, paused)
-Deliverable (future): repeatable worker scaling on one substantial net
+### CMS-6 — CPU scaling gate (ACTIVE under DR-08 gate, not complete)
+Measurement record first: Nat 64-depth-16 historical source, not a String-copy
+assumption; profiled against serial and the same CPU scheduler at 1/2/4/8 workers.
+Only a measured hot path justifies worker-prepared private-payload transactions.
+No scaling is claimed yet.
+Deliverable: repeatable worker scaling on one substantial net
 workload with full DR-08 accounting. Dependency: DR-03. Acceptance: the DR-08
 CPU-scaling gate as written; method compares identical jobs on a one-worker
 control versus 2/4/8 workers with meaningful end-to-end wall-time/work/memory
-accounting. No thresholds or new experiments are set here. Non-goals:
-benchmark/tuning work now; claiming coordinator-work savings or observed
+accounting. No thresholds are set here. Non-goals:
+claiming coordinator-work savings or observed
 overlap as scaling.
 
-### CMS-7 — Vulkan end-to-end gate (separately gated, paused)
-Deliverable (future): Vulkan end-to-end benefit on one substantial workload
+### CMS-7 — Vulkan end-to-end gate (ACTIVE under DR-08 gate, not complete)
+Candidate fixed after baseline: source-first ordinary tree with existing methods.
+Actual work: preserve 64 semantic-step checkpoints/64 kernel cycles; measure a bounded
+8-kernel VkDispatch bundle with compute-to-compute barriers versus a one-submit baseline;
+report checkpoint/kernel-dispatch/queue-submit/fence distinctly; end-to-end benefit must
+beat the fastest applicable CPU on the same job; cold/warm reported separately. No image
+ABI/quota changes. Deliverable: Vulkan end-to-end benefit on one substantial workload
 with cold/warm compilation split from steady-state execution. Dependencies:
 DR-03, DR-06. Acceptance: the DR-08 Vulkan-benefit gate as written; method
 compares identical jobs with meaningful end-to-end wall-time/work/memory
-accounting, not drive-time alone. No thresholds or new experiments are set
-here. Non-goals: benchmark/tuning work now; same-backend drive-time savings or
+accounting, not drive-time alone. No thresholds
+are set here. Non-goals: same-backend drive-time savings or
 device-slice execution (DR-05) presented as end-to-end benefit.
 
 ## Library boundary and change protocol

@@ -1,0 +1,1 @@
+adverse=completion-recorded-then-cancel-before-pump request_order=2 cancellation_won_at_shutdown=True duplicate_completion_rejected=True retained_before_shutdown=0 submitted_before_shutdown=2 retired_before_shutdown=1 registration_retains=1 final_releases=1

@@ -2383,12 +2383,6 @@ fn usz mitos_identity_variable(List{String}* variables, String name) @private
 	return (usz)variables.len() - 1;
 }
 
-fn bool mitos_builtin_type_name(String name) @private
-{
-	return name == "Any" || name == "Never" || name == "Type" || name == "I64"
-		|| name == "Bool" || name == "Unit" || name == "String" || name == "Array"
-		|| name == "Function" || name == "Spread";
-}
 
 fn SymbolKey* mitos_declared_nominal_key(Program* program, String name) @private
 {
@@ -2411,7 +2405,7 @@ fn void mitos_append_identity_nominal(
 	String name
 ) @private
 {
-	if (mitos_builtin_type_name(name))
+	if (source_builtin_type(name))
 	{
 		mitos_append_identity_component(signature, MITOS_CORE_MODULE_CANONICAL);
 		mitos_append_identity_component(signature, name);
@@ -2444,7 +2438,7 @@ fn void mitos_append_identity_type(
 		signature.append_char('*');
 		return;
 	}
-	bool declared_nominal = mitos_builtin_type_name(expression.name)
+	bool declared_nominal = source_builtin_type(expression.name)
 		|| mitos_declared_nominal_key(program, expression.name);
 	if (expression.kind == TYPE_EXPR_NAMED && !declared_nominal
 		&& expression.name.len == 1

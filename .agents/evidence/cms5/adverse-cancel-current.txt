@@ -1,0 +1,1 @@
+adverse=cancel-before-completion request_order=2 duplicate_cancel_rejected=True completion_after_cancel_rejected=True deinit_before_ack_blocked=True registration_retains=1 final_releases=1

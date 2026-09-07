@@ -1,0 +1,307 @@
+=== cell-normal cell-inline.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-inline.mitos serial 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=34 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-inline.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-inline.mitos cpu4 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=34 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-inline.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-inline.mitos jit 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=34 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-inline.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-inline.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=34 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=8 device_steps=34
+--- stderr ---
+
+
+=== cell-normal cell-tail-008.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-008.mitos serial 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=427 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-008.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-008.mitos cpu4 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=427 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-008.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-008.mitos jit 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=427 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-008.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-008.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=418 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=56 device_steps=418
+--- stderr ---
+
+
+=== cell-normal cell-tail-032.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-032.mitos serial 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=1459 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-032.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-032.mitos cpu4 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=1459 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-032.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-032.mitos jit 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=1459 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-032.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-032.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=1426 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=184 device_steps=1426
+--- stderr ---
+
+
+=== cell-normal cell-tail-128.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-128.mitos serial 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=5587 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-128.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-128.mitos cpu4 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=5587 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-128.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-128.mitos jit 42
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=5587 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-tail-128.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-tail-128.mitos vulkan 42 /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=5458 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=688 device_steps=5458
+--- stderr ---
+
+
+=== cell-normal cell-nontail-008.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-008.mitos serial 50
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=50 status=0 steps=653 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-008.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-008.mitos cpu4 50
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=50 status=0 steps=669 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-008.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-008.mitos jit 50
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=50 status=0 steps=669 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-008.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-008.mitos vulkan 50 /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=50 status=0 steps=644 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=88 device_steps=644
+--- stderr ---
+
+
+=== cell-normal cell-nontail-032.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-032.mitos serial 74
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=74 status=0 steps=2333 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-032.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-032.mitos cpu4 74
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=74 status=0 steps=2397 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-032.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-032.mitos jit 74
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=74 status=0 steps=2397 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-032.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-032.mitos vulkan 74 /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=74 status=0 steps=2300 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=288 device_steps=2300
+--- stderr ---
+
+
+=== cell-normal cell-nontail-128.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-128.mitos serial 170
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=170 status=0 steps=9053 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-128.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-128.mitos cpu4 170
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=170 status=0 steps=9307 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-128.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-128.mitos jit 170
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=170 status=0 steps=9309 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== cell-normal cell-nontail-128.mitos vulkan ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe cell-normal /tmp/mitos-cms5/cell-nontail-128.mitos vulkan 170 /tmp/mitos-cms5/delta_net.spv
+exit=0
+--- stdout ---
+observation_mode=normal-uninterrupted-drive
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+final nodes=4 ports=6 wires=3 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=170 status=0 steps=8924 cell_commits=2 host_submitted=0 host_completed=0 host_retired=0 host_cancelled=0 host_rejected=0 kernel_dispatches_current_field=1120 device_steps=8924
+--- stderr ---
+

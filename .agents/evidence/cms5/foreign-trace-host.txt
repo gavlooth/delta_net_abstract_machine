@@ -1,0 +1,125 @@
+=== foreign-trace foreign-tail-008.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-008.mitos serial
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=124 ports=310 wires=155 completed_nat_input_nodes=9 functions=15 demands=14 branches=0 assertions=2 continuations=13 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=487 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-008.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-008.mitos cpu4
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=132 ports=330 wires=165 completed_nat_input_nodes=9 functions=15 demands=14 branches=0 assertions=3 continuations=14 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=487 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-008.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-008.mitos jit
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=132 ports=330 wires=165 completed_nat_input_nodes=9 functions=15 demands=14 branches=0 assertions=3 continuations=14 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=487 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-032.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-032.mitos serial
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=292 ports=742 wires=371 completed_nat_input_nodes=33 functions=39 demands=38 branches=0 assertions=2 continuations=37 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=1543 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-032.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-032.mitos cpu4
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=300 ports=762 wires=381 completed_nat_input_nodes=33 functions=39 demands=38 branches=0 assertions=3 continuations=38 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=1543 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-032.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-032.mitos jit
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=300 ports=762 wires=381 completed_nat_input_nodes=33 functions=39 demands=38 branches=0 assertions=3 continuations=38 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=1543 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-128.mitos serial ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-128.mitos serial
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=964 ports=2470 wires=1235 completed_nat_input_nodes=129 functions=135 demands=134 branches=0 assertions=2 continuations=133 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=5767 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-128.mitos cpu4 ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-128.mitos cpu4
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=972 ports=2490 wires=1245 completed_nat_input_nodes=129 functions=135 demands=134 branches=0 assertions=3 continuations=134 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=5767 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
+
+=== foreign-trace foreign-tail-128.mitos jit ===
+$ /tmp/mitos-cms5/output/cms5-resource-probe foreign-trace /tmp/mitos-cms5/foreign-tail-128.mitos jit
+exit=0
+--- stdout ---
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=per-step-quiescent-trace
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+trace_component_maxima_not_simultaneous_snapshot nodes=972 ports=2490 wires=1245 completed_nat_input_nodes=129 functions=135 demands=134 branches=0 assertions=3 continuations=134 authority_live=1 authority_used=0 authority_released=1 aliases=2 host_inflight=0 host_retained=1 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=5767 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+--- stderr ---
+
