@@ -122,6 +122,17 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   median drive from 0.984 to 0.774 seconds (21.35%), with identical output,
   20,784 reduction steps, 4,401 beta reductions, 12,227 practical reductions and
   unchanged graph growth. This is intrinsic-operation savings, not worker scaling.
+- An isolated String-only worker transaction compares borrowed inline bytes after
+  generation/boundary claims and publishes the Bool at coordinator quiescence.
+  Stored Strings and recursive aggregate equality remain outside that experiment.
+  Seven independent final-byte comparisons of 1 MiB operands produce matching
+  results and work across a matching one-worker scheduler and CPU2/4/8.
+  Four serially launched, rotating-order repeats give median drives of
+  8.332/8.240/8.360/9.226 ms respectively, with overlapping ranges despite
+  observed String-comparison overlap. Selected sharing, spread, error, complete
+  workload, Memcheck and TSan checks pass; these are not exhaustive lifetime
+  proofs. The prototype is not retained: this bounded experiment establishes
+  neither substantial worker scaling nor end-to-end benefit.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.
