@@ -142,7 +142,7 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   of phase ticks to preparation, 39.28–39.31% to serial scanning, 15.78% to
   practical leaves and 0.35% to frontier rewriting. They retain 5,405 rewrites
   and 364 submissions, with 20,629 persistent cycles. These phase proportions
-  precede indexed eraser-refresh reuse; attribution after that change is not yet measured.
+  precede indexed eraser-refresh reuse.
 - During bounded discovery delay, a valid eraser index whose scanned watermark
   equals the append-only node count remains complete. In-place conversions
   register themselves and every use still rejects dead entries; new nodes,
@@ -152,6 +152,24 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   Malformed-image, saturation, shared/overlapping boundary, epoch-wrap,
   bounded-resume, cancellation and retained-native checks pass. This remains
   drive-time improvement, not Vulkan end-to-end benefit.
+- After indexed refresh reuse, three instrumented runs attribute 33.46–33.49%
+  of phase ticks to preparation, 43.21–43.23% to serial scanning, about 16.34%
+  to practical leaves and 0.38–0.39% to frontier rewriting. Nested eraser
+  predecessor lookup accounts for about 30.58% of summed phase ticks; refresh
+  accounts for 5.12%. These nested counters overlap phase totals, not add to them.
+  The control retains 5,405 rewrites, 364 submissions and 20,629 persistent cycles.
+- An empty eraser predecessor range returns immediately, without index lookup.
+  Five paired warm controls, including reversed run order, lower median drive
+  from 2.778 to 2.691 seconds (3.14%), with identical output, work and graph
+  growth. Nonempty lookup and eraser eligibility remain unchanged. This is
+  same-backend drive-time savings, not Vulkan end-to-end acceptance.
+- A temporary queued principal-pair eligibility index lowers three-pair warm
+  median drive from 2.745 to 2.541 seconds (7.42%), preserving the recursive
+  control's work and output. Rearmed eraser pairs, bounded/overlapping waves,
+  saturation and five public workloads pass. It is not production code:
+  mutation notifications and claim-log reuse need broader invalidation evidence.
+  Its first complete rearm process takes 190.77 seconds and 4.55 GiB peak RSS
+  while assurance also runs; this is not a controlled cold-start comparison.
 - Indexed String equality compares whole packed words and masks the final partial
   word. Three warm pairs on four depth-four checks of 16,387-byte Strings lower
   median drive from 0.739 to 0.659 seconds (10.80%), retaining 1,520 rewrites,

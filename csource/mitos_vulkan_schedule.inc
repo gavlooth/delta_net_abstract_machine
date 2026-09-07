@@ -8,6 +8,7 @@ void mv_native_boundary(CX uint boundary) {
 }
 /* Enumerate erasers without consuming the bounded dependency stack. */
 uint mv_previous_eraser(CX uint before) {
+ if(before==0u) return MV_NONE;
 #ifdef MV_DEVICE_SCHEDULE
  if(s[S_ERASER_VALID]!=0u) {
   uint low=0u,high=s[S_ERASER_COUNT];
