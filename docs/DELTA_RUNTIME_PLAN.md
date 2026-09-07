@@ -120,44 +120,50 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   retaining empty-slice guards, stored-handle authentication and readback lifetimes.
   Three CPU4 pairs on 16 independent depth-16 checks of 1 MiB Strings lower the
   median drive from 0.984 to 0.774 seconds (21.35%), with identical output,
-  20,784 rewrites and graph growth. This is intrinsic-operation savings, not
-  additional-worker scaling.
+  20,784 reduction steps, 4,401 beta reductions, 12,227 practical reductions and
+  unchanged graph growth. This is intrinsic-operation savings, not worker scaling.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.
-- Subgroup-clock diagnostics attribute 78.46% of the earlier device-phase ticks
-  to frontier preparation and 12.93% to serial scanning, versus about 6% to
-  practical reductions. These are instrumented phase proportions, not timings
-  of the subsequently optimized scheduler.
+- Earlier subgroup-clock percentages are historical diagnostics, not current
+  attribution. The post-refresh probe ended frontier timing before all lanes
+  retired; corrected synchronized measurements below supersede those proportions.
 - A complete empty frontier now permits at most 15 serial reductions before
   rediscovery; incomplete bounded scans never start that delay. Cancellation,
   native ordering, and eraser checks remain active, queued waves run immediately,
   and each submission resets the private delay. Paired warm drives fall from
-  7.29–7.34 seconds to 3.02–3.10 seconds, with unchanged 5,405 rewrites and indexed
-  graph growth. Submissions rise from 322 to 364; recorded parallel rewrites
+  7.29–7.34 seconds to 3.02–3.10 seconds, with unchanged 5,405 reduction steps and
+  indexed graph growth. Submissions rise from 322 to 364; recorded parallel steps
   fall from 1,163 to 238, rounds from 24 to 17, and peak width remains two.
   Fence waits still take 2.89–2.97 seconds. These drive timings exclude
   initialization and do not establish Vulkan end-to-end benefit.
-- After bounded rediscovery, three instrumented runs attribute 38.50–38.53%
-  of phase ticks to preparation, 39.28–39.31% to serial scanning, 15.78% to
-  practical leaves and 0.35% to frontier rewriting. They retain 5,405 rewrites
-  and 364 submissions, with 20,629 persistent cycles. These phase proportions
-  precede indexed eraser-refresh reuse.
 - During bounded discovery delay, a valid eraser index whose scanned watermark
   equals the append-only node count remains complete. In-place conversions
   register themselves and every use still rejects dead entries; new nodes,
   invalidity/saturation and rooted discovery force refresh. Three warm pairs
   fall from 2.956–2.990 to 2.774–2.783 seconds (6.62% lower median), retaining
-  5,405 rewrites, 364 submissions, 238 parallel steps, 17 rounds and peak two.
+  5,405 reduction steps, 364 submissions, 238 parallel steps, 17 rounds and peak two.
   Malformed-image, saturation, shared/overlapping boundary, epoch-wrap,
   bounded-resume, cancellation and retained-native checks pass. This remains
   drive-time improvement, not Vulkan end-to-end benefit.
-- After indexed refresh reuse, three instrumented runs attribute 33.46–33.49%
-  of phase ticks to preparation, 43.21–43.23% to serial scanning, about 16.34%
-  to practical leaves and 0.38–0.39% to frontier rewriting. Nested eraser
-  predecessor lookup accounts for about 30.58% of summed phase ticks; refresh
-  accounts for 5.12%. These nested counters overlap phase totals, not add to them.
-  The control retains 5,405 rewrites, 364 submissions and 20,629 persistent cycles.
+- With refresh reuse and the empty-range guard, the corrected probe starts
+  frontier timing before the existing uniform claim-entry barrier and ends
+  after the existing all-lane retirement barrier; no barrier is added. Three
+  runs attribute 34.43–34.45% of summed phase ticks to preparation, 41.52–41.54%
+  to scanning, about 16.88% to practical leaves and 0.398–0.400% to frontier
+  work. Nested predecessor lookup is 28.23–28.25%, refresh about 5.26%;
+  nested counters overlap phase totals. These are instrumented phase proportions,
+  not full GPU elapsed-time accounting or an isolated effect of the timing fix.
+  Each run retains 5,405 reduction steps, 1,163 beta and 1,600 practical reductions,
+  364 submissions, 238 parallel steps and 20,629 persistent cycles.
+- A separate counting-only probe reports identical counts over three runs:
+  88,099 predecessor calls, including 82,946 empty-range returns and 5,153
+  indexed searches; 33,586 binary-search iterations and 689,056 backward
+  candidate examinations (567 dead, 687,928 ineligible, 561 matches).
+  Examinations include repeated visits, not distinct erasers. No predecessor
+  fallback occurs on this control or the existing discovery-saturation fixture;
+  a separate 513-eraser/practical-value fixture exercises one successful fallback.
+  These counts identify search work, not its time or a bitmap's net benefit.
 - An empty eraser predecessor range returns immediately, without index lookup.
   Five paired warm controls, including reversed run order, lower median drive
   from 2.778 to 2.691 seconds (3.14%), with identical output, work and graph
@@ -172,8 +178,9 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   while assurance also runs; this is not a controlled cold-start comparison.
 - Indexed String equality compares whole packed words and masks the final partial
   word. Three warm pairs on four depth-four checks of 16,387-byte Strings lower
-  median drive from 0.739 to 0.659 seconds (10.80%), retaining 1,520 rewrites,
-  103 submissions and graph growth. Separate fresh Mesa caches measure cold
+  median drive from 0.739 to 0.659 seconds (10.80%), retaining 1,520 reduction
+  steps, 345 beta reductions, 460 practical reductions, 103 submissions and graph
+  growth. Separate fresh Mesa caches measure cold
   initialization at 153.112 seconds for the byte loop and 152.322 for packed
   words; warm initialization is 0.740–0.752 seconds. This pair does not show an
   introduced cold-start penalty; both retain a serious cold compilation cost.
@@ -364,6 +371,13 @@ in-flight work. Publish initialized allocator slots before queue exposure; forbi
 retained unstable pointers, ABA reuse, and reclamation before all readers/claims end.
 Handle allocation failure without exposing half-rewrites; phase changes require real
 quiescence, not merely an empty queue. Preserve deterministic effect/error commits.
+Any first practical worker-intrinsic experiment must remain String-only: generic
+`delta_net_equal` recursively traverses arrays/constructors and does not fit the
+current bounded job footprint. Claim and revalidate both value nodes and every
+incident boundary, retain storage handles until the wave retires, and publish only
+the precomputed Bool after quiescence. Preserve source-order error precedence,
+generation authentication and sharing/erasure lifetimes; this is a design constraint,
+not an implemented worker capability.
 Gate: adversarial overlapping rewrites, allocation/reuse pressure, cancellation, and
 varied worker schedules preserve validated nets and DR-02 observations; ordinary
 recursive/shared workloads visibly perform concurrent redex work without annotations.
