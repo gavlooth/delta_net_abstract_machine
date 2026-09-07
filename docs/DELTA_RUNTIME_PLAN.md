@@ -133,6 +133,15 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   workload, Memcheck and TSan checks pass; these are not exhaustive lifetime
   proofs. The prototype is not retained: this bounded experiment establishes
   neither substantial worker scaling nor end-to-end benefit.
+- Template instantiation and owned inline String replication allocate uninitialized
+  byte buffers, then fill their entire length before publication. Ownership,
+  payload charging, failure handling and immutable storage policies are unchanged.
+  In the matching isolated one-worker experiment, all-thread drive instruction
+  references fall from 9,603,178 to 8,799,411 (8.37%) with unchanged output/work.
+  Six alternating-order pairs have overlapping drive ranges despite medians
+  of 8.326/7.968 ms, so no wall-clock improvement or scaling is established.
+  The retained two-line allocation change passes 25 public-route comparisons,
+  selected CPU4 Memcheck cases and the 165-regression assurance entrypoint.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.

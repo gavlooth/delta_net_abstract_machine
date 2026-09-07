@@ -211,7 +211,7 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
    target.owns_text = data.owns_text;
    if (data.text.len)
    {
-    char[]? text_allocation = alloc::new_array_try(mem, char, data.text.len);
+    char[]? text_allocation = alloc::alloc_array_try(mem, char, data.text.len);
     if (catch text_allocation) { delta_net_fail(runtime, "could not allocate template literal"); return false; }
     char[] text = text_allocation;
     text[..] = ((char[])data.text)[..];

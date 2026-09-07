@@ -615,7 +615,7 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   target.text = "";
   if (p.owns_text)
   {
-   char[]? text_allocation = alloc::new_array_try(mem, char, p.text.len);
+   char[]? text_allocation = alloc::alloc_array_try(mem, char, p.text.len);
    if (catch text_allocation) { return delta_net_rule_error(runtime, "Could not copy immutable String"); }
    char[] text = text_allocation;
    text[..] = ((char[])p.text)[..];
