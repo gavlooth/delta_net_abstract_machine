@@ -1946,15 +1946,33 @@ Signature: openai-codex/gpt-6-astra
 
 ## 2026-09-07 — Recursion and bounded tail-live-space cross-route acceptance
 
-- Objective/workspace: close the recursion correctness and tail-live-space gate
-  without adding a trampoline, disabling CPU parallelism, raising limits, adding
-  a fallback evaluator, or resuming performance work.
-- Final implementation files: `src/mitos_net_runtime.c3`,
-  `csource/mitos_vulkan_practical.inc`,
-  `test/runtime_contract_test.c3`, `mitos_syntax.md`, and
-  `docs/DELTA_RUNTIME_PLAN.md`. The pre-existing compiler provenance, indexed
-  diagnostic, symbolic application, native binding, and generated shader work
-  remain part of the same clean cutover.
+- Workspace: `/home/heefoo/Documents/code/c3-experiments/mito`.
+- Coverage: **100% of the approved scoped deliverables**—bounded recursion
+  readiness across the named routes plus the symbolic application, minimal
+  reusable library/extension, and real native-binding examples. This percentage
+  is not a full-language proof, an unlimited-depth theorem, or performance work.
+- Objective: close recursion correctness and tail-live-space acceptance without
+  a trampoline, CPU-parallelism disable, raised limit, fallback evaluator, or
+  resumed optimization.
+- The initial serial repair established a reusable generated continuation
+  boundary instead of retaining completed activation chains. It covers default
+  and explicit-`Any` results, exact ordered same-origin assignments,
+  implication-safe result-check collapse, bounded structural visits, and
+  surviving-call-span updates. Compiler lowering records declared-result
+  provenance and validates it against source and typed IR; lambda and user
+  binding wrappers are never stripped.
+- The completed implementation also includes CPU prepared-carrier ownership,
+  shared indexed C/GLSL rules, immutable-metadata Vulkan diagnostics with no CPU
+  redispatch/source evaluation, permanent contract regressions, and the
+  documented bounded cross-route matrix.
+- `examples/symbolic/core.mitos` is the reusable minimal base and knows nothing
+  about `Neg`; `neg.mitos` is an independent extension. The application proves
+  folding, cleanup, multiple dispatch, and division behavior. The native example
+  binds real libc `llabs`, rejects I64 minimum before the call, and exercises
+  registration/context ownership and release.
+- Recommendation: provisionally freeze the recursion core and grow reusable
+  libraries through application-led examples. Optimization/performance remains
+  paused and must not restart without a separately approved scope.
 - Defect reproduction: automatic CPU4 direct recursion at graph-step budgets
   128/1,024 retained node slots 130/867, Demand nodes 14/95, result checks
   12/94, and generated continuations 13/95. In-flight, retained, and owned host
@@ -2111,6 +2129,14 @@ end
 
 ### Reproduction commands and acceptance
 
+Durable non-executable evidence is archived at
+[`recursion-cross-route-evidence.txt`](recursion-cross-route-evidence.txt).
+It contains the exact throwaway driver/harness sources and raw route output.
+The `/tmp` commands below are the historical acceptance commands; their
+throwaway source paths were intentionally deleted after archival. Reconstruct
+them from the archived source sections or run the permanent regressions rather
+than treating those deleted paths as currently runnable.
+
 All C3 throwaway probes were compiled with assertions active:
 
 ```sh
@@ -2224,10 +2250,13 @@ destroy fresh execution, image, and program
 ```
 
 Every case printed `original_destroyed=1 source_deleted=1` before either budget
-run. No source path, source bytes, AST, original program/image, or original
-runtime object remained live. The fresh AOT matrix exactly matched CPU4/JIT
-node-slot samples above; host state was 0/0/0 and submitted equaled retired.
-Application output parity was not substituted for this live-state probe.
+run. The original parsed, lowered, compiled, and runtime owners were destroyed,
+and every copied source file was deleted. The fresh loader consumed only the
+artifact. Static `probe.source` witness literals remained constants in the test
+harness but were not inputs to the fresh execution. The fresh AOT matrix exactly
+matched CPU4/JIT node-slot samples above; host state was 0/0/0 and submitted
+equaled retired. Application output parity was not substituted for this
+live-state probe.
 
 ### Final verification and limits
 
@@ -2261,4 +2290,12 @@ bash /tmp/mitos-symbolic-final-parity.sh
   explicit. Cumulative rewrites, indexed append-only arena high-water, timing,
   scaling, and DR-08 performance are outside this gate.
 
-Signature: openai-codex/gpt-5.6-sol
+- Unresolved limits and no-restart boundary: acceptance remains limited to the
+  documented 128/1,024 windows, explicit traversal/capacity limits, and the
+  named pure/resource cases. Performance and optimizer work remain paused; no
+  restart is recommended without new approval.
+- Process note: after the first final report edit, evidence assembly and
+  throwaway cleanup occurred before `jj describe`, rather than describing
+  immediately. This corrective report/archive change is isolated and is
+  checkpointed immediately after this edit.
+Signature: openai-codex/gpt-6-astra
