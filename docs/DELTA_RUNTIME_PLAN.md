@@ -1,8 +1,8 @@
 # Mitos executable Delta runtime roadmap
 
-Status: executable-net cutover in progress. The serial, CPU, native, and Vulkan
-implementations below replace the former evaluators. Milestone acceptance still
-requires the complete evidence and performance gates; implementation is not acceptance.
+Status: functional executable-net cutover exists. The serial, CPU, native, and Vulkan
+implementations below replace the former evaluators. Broader evidence and performance
+acceptance remain in progress; implementation is not acceptance.
 
 ## Authority and scope
 
@@ -59,7 +59,7 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
 ## Current implementation boundary
 
 Functional checkpoint, 2026-09-07: the repaired executable-net runtime passes all
-170 C3 regressions plus the bounded differential and mandatory stateful campaigns.
+171 C3 regressions plus the bounded differential and mandatory stateful campaigns.
 The symbolic multi-module application passes 36 exact checks (33 execution
 outcomes and three AOT writes): serial, CPU4, JIT, actual Vulkan, and source-free
 AOT agree on successful values and positioned division/method errors; its imported
@@ -644,6 +644,88 @@ Publish negative results and supported limits; failed performance gates mean fur
 work, not weakened semantics or renamed completion. Remove obsolete execution paths
 and migrate callers/docs without hidden fallbacks. No universal optimality claim is
 allowed without a stated calculus, cost model, and proof beyond these measurements.
+
+## Cleanup and language maturity sequence
+
+Authorized 2026-09-07: the user authorizes legacy cleanup and this plan NOW.
+This authorizes neither implementing every future item below nor resuming
+benchmarks/tuning. CPU scaling and Vulkan end-to-end benefit stay paused until
+future explicit authorization. This section sequences work; it neither redefines
+DR gates nor accepts any milestone.
+
+### CMS-0 — legacy cleanup acceptance (IN PROGRESS)
+The old recursive evaluators are reported already gone; no deleted paths are
+claimed here and no fresh 171 run is claimed yet. A source/callsite audit
+result is pending. Deliverable: enumerated removed paths, zero LIVE
+production/build references to retired APIs (historical documentation remains),
+callers migrated to executable-net routes.
+Dependency: that audit result. Acceptance: dated finding plus the existing
+assurance entrypoint green on the cleanup tree. Non-goals: semantic change;
+removing active serial/indexed validators, compiler traversals, FFI/host-ABI
+code, vendored code, historical evidence, or `.agents/PLAN.md` (a separate
+Neovim/Jujutsu plugin plan, per Authority item 6).
+
+### CMS-1 — application-led minimal library
+Seed is the existing examples/symbolic application with eval/simplify plus
+independent Neg plus native `llabs` — not future work to rebuild. Deliverable:
+each next proposed application feature selects the actual missing operations it
+needs (e.g. transformation/formatting needs select the smallest
+collection/String helpers), each addition with a tests note and docs reference;
+a host-ABI contract is specified for native additions only, not for ordinary
+pure library additions. Dependency: CMS-0; DR-02 reference behavior.
+Acceptance: consumer behavior smoke passes on the affected public route; a
+permanent regression test is added only for a plausible contract bug or on user
+request. Non-goals: mandatory broad APIs, broad stdlib ecosystem, numeric
+tower, macros/traits, static checker, quantum semantics.
+
+### CMS-2 — local packaging, tooling, and docs
+Deliverable: concrete reproducible local source bundle with documented module
+layout/imports, the versioned artifact plus a native embedding build recipe,
+and a clean-consumer run after source removal for AOT. Dependency: CMS-1 as
+additions land. Acceptance: a consumer can resolve, build, and run the seed
+application from local files with documented commands; doc-only work needs
+readable-docs review, not the full all-backend matrix. Non-goals: new
+loader/registry, package manager, network resolution, remote registry.
+
+### CMS-3 — reflection stays deliberately minimal
+Position, not a work item: `typeOf`/`assertType`/nominal identity per the
+syntax contract, with no member enumeration, dynamic invocation, source
+reflection, or metadata API. Future expansion only if a CMS-1 seed application
+requires it. Non-goals: reflection expansion as a runtime next step.
+
+### CMS-4 — immutable bindings, State, and Cells stay deliberate
+Position, not a work item: `:=` remains immutable; State keeps immutable
+snapshots with explicit `resumeWithState`; live Cells stay affine
+(`COPY_AFFINE`, no `var`/reassignment/mutable fields). General mutation is not
+a missing requirement; a new mutation language is already a non-goal above.
+
+### CMS-5 — capability and resource-limit evidence
+Deliverable: consolidated explicit limits (capability requirements, bounded
+capacities/quotas, 128/1,024 tail-live-space windows with 1,024-host/128-indexed
+traversal bounds) plus failure witnesses for over-limit/capacity cases.
+Dependency: DR-02/DR-04 acceptance notes. Acceptance: dated per-backend limit
+matrix with observed failure outputs; resource-bearing recursion evidenced
+separately from the pure-witness 128/1,024 gate, which is not an
+unlimited-depth theorem. Non-goals: quota increases as silent optimization;
+relabeling cumulative arena high-water as live space.
+
+### CMS-6 — CPU scaling gate (separately gated, paused)
+Deliverable (future): repeatable worker scaling on one substantial net
+workload with full DR-08 accounting. Dependency: DR-03. Acceptance: the DR-08
+CPU-scaling gate as written; method compares identical jobs on a one-worker
+control versus 2/4/8 workers with meaningful end-to-end wall-time/work/memory
+accounting. No thresholds or new experiments are set here. Non-goals:
+benchmark/tuning work now; claiming coordinator-work savings or observed
+overlap as scaling.
+
+### CMS-7 — Vulkan end-to-end gate (separately gated, paused)
+Deliverable (future): Vulkan end-to-end benefit on one substantial workload
+with cold/warm compilation split from steady-state execution. Dependencies:
+DR-03, DR-06. Acceptance: the DR-08 Vulkan-benefit gate as written; method
+compares identical jobs with meaningful end-to-end wall-time/work/memory
+accounting, not drive-time alone. No thresholds or new experiments are set
+here. Non-goals: benchmark/tuning work now; same-backend drive-time savings or
+device-slice execution (DR-05) presented as end-to-end benefit.
 
 ## Library boundary and change protocol
 

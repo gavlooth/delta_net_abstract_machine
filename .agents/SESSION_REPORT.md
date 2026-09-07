@@ -2299,3 +2299,38 @@ bash /tmp/mitos-symbolic-final-parity.sh
   immediately. This corrective report/archive change is isolated and is
   checkpointed immediately after this edit.
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-07T17:21:09+03:00 — Concurrent state evolution scheduling assessment
+
+- Objective/workspace: assess Christos Chatzifountas's
+  https://www.metarationalthought.com/notes/concurrent-state-evolution
+  as a scheduling model for Mitos Delta nets; conceptual assessment, not an
+  implementation or authorization to restart optimization work.
+- Evidence: read the complete article, the current runtime roadmap and DR-03,
+  DR-05/06 gates, Delta calculus strategy boundaries, and CPU job admission,
+  worker execution, wave completion, and reclamation in `src/delta_cpu.c3`.
+- Conclusion: explicit action/payload transitions and single transition ownership
+  are useful scheduler-control concepts. The article's single consumer serializes
+  handlers; it is not itself a parallel graph-rewrite algorithm. Its own caveat
+  requires asynchronous work to report completion/failure separately.
+- Recommended adaptation, if implementation is later requested: bounded work
+  descriptors referring to the shared net, ownership-validated independent
+  rewrites, explicit completion/suspension/cancellation events, and quiescent
+  phase transitions. A rewrite can expose zero, one, or many successors.
+  Queue arrival order must not replace semantic effect/error order; compensation
+  cannot generally undo external effects. No whole-net copy per message/branch.
+- Existing source already admits generation-checked footprints, publishes bounded
+  waves, executes worker stripes, waits for every participant, then retires graph
+  records. Replacing that handoff with channels alone establishes no speed benefit.
+  Disjoint active agents alone do not establish disjoint boundary writes.
+- Coverage: assessment complete for the cited pattern and CPU ownership mapping;
+  runtime implementation coverage 0% new changes (none requested).
+- Commands: `jj status` (clean initial working copy),
+  `date --iso-8601=seconds`; `jj describe` immediately after this report update.
+  No runtime tests, benchmarks, or new experimental performance results.
+- Checkpoint/next actions: retain the current scheduler and canonical roadmap.
+  Any future change belongs to DR-03, with DR-05/06 device/lifecycle obligations;
+  require overlapping-boundary, stale-completion, in-flight quiescence, ordered
+  observation, sharing/resource, and serial-parity evidence before acceptance.
+  Speedup remains unproved; no dependency or restart is needed for this assessment.
+Signature: openai-codex/gpt-6-astra
