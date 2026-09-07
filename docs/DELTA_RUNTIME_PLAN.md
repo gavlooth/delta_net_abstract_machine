@@ -148,12 +148,16 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   drive-time improvement, not Vulkan end-to-end benefit.
 - With refresh reuse and the empty-range guard, the corrected probe starts
   frontier timing before the existing uniform claim-entry barrier and ends
-  after the existing all-lane retirement barrier; no barrier is added. Three
-  runs attribute 34.43–34.45% of summed phase ticks to preparation, 41.52–41.54%
-  to scanning, about 16.88% to practical leaves and 0.398–0.400% to frontier
-  work. Nested predecessor lookup is 28.23–28.25%, refresh about 5.26%;
-  nested counters overlap phase totals. These are instrumented phase proportions,
-  not full GPU elapsed-time accounting or an isolated effect of the timing fix.
+  after the existing all-lane retirement barrier; no barrier is added. After
+  warm-ups, three clock runs followed by three count-only runs execute serially,
+  with no other harness-launched diagnostic/compiler jobs and recorded
+  nonoverlapping intervals. Clock runs attribute 34.427–34.438% of summed phase
+  ticks to preparation, 41.526–41.559% to scanning, 16.862–16.876% to practical
+  leaves and 0.397–0.400% to frontier work. Nested predecessor lookup is
+  28.238–28.264%, refresh about 5.26%; nested counters overlap phase totals.
+  These are instrumented phase proportions, not full GPU elapsed-time
+  accounting, a claim of system-wide GPU exclusivity, or an isolated effect
+  of the timing fix.
   Each run retains 5,405 reduction steps, 1,163 beta and 1,600 practical reductions,
   364 submissions, 238 parallel steps and 20,629 persistent cycles.
 - A separate counting-only probe reports identical counts over three runs:
