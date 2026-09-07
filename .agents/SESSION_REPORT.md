@@ -1917,3 +1917,16 @@ prefix follows the source path used for reproduction. These are the already-run
 witnesses, documented here without another runtime experiment.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-07T10:52:12+03:00 — Proposed next language phase: core freeze and application-led libraries
+
+- Objective/workspace: advise on language development after the user's observation that basic features are close to completion, with dynamic multiple dispatch highlighted as a key feature. Optimization remains explicitly paused.
+- Evidence: current syntax and requirements cover nominal/parametric runtime types, all-argument dynamic dispatch, closures/recursion, modules, immutable arrays/iteration, effects/State/Cells, deterministic spreads, reflection, REPL and source-free artifacts. Existing functional verification is recorded above; no new execution or implementation was undertaken for this advisory question.
+- Recommendation: treat the core as a candidate for scope freeze, not a claim of a finished ecosystem or performance acceptance. Build one useful multi-module Mitos application and extract only the library operations it demonstrably needs. A small symbolic-expression engine is a proposed first application: it makes multi-argument dispatch and cross-module generic extension useful without requiring a new numeric tower or performance campaign.
+- Proposed acceptance: a separate module introduces its own expression type and applicable methods on an imported generic without changing the original library, subject to existing coherence rules; the application has independently expected results/errors and runs from a source-free artifact. Add syntax only when an application requirement cannot reasonably be expressed with existing constructs. Keep library operations in ordinary Mitos where possible and add native primitives only at demonstrated representation/host boundaries.
+- Supporting priorities: minimal collection transformation/construction and String utilities as demanded by the application; a usable testing/diagnostic/documentation workflow; an explicit supported host-binding/distribution story. These are ordered recommendations, not authorization for a broad stdlib, package manager, CLI plugin loader, new type system, or optimization project.
+- Documentation finding: `tasks/prd-mitos-typed-delta.md:18-25` still describes recursive practical evaluation and a future automatic net reducer, contrary to the current executable cutover and canonical roadmap. Align that current-state description before publishing a frozen language specification; this is documentation drift, not evidence of a newly discovered runtime defect.
+- Changes/coverage: only this required session note; 100% of the advisory assessment, 0% of the proposed next implementation milestone. The canonical roadmap and feature scope were not changed because the user requested advice, not implementation.
+- Next action/limits: obtain an explicit choice of the application-led milestone before implementation. Keep CPU/Vulkan performance gates separately unaccepted and paused. No runtime blocker or restart requirement was investigated.
+
+Signature: openai-codex/gpt-6-astra
