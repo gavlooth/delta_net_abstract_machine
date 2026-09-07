@@ -648,7 +648,7 @@ allowed without a stated calculus, cost model, and proof beyond these measuremen
 
 ## Cleanup and language maturity sequence
 
-Authorized 2026-09-07 (updated same day): the user directs "proceed with all the plan items, and also add the scaling", superseding the prior performance pause for CMS-1..7. This authorizes active work on all plan items below, including CPU scaling (CMS-6) and Vulkan end-to-end benefit (CMS-7), under their written DR-08 gates, invariants, and non-goals. No DR gate is waived or accepted by this authorization; historical evidence and negative results stay as recorded. Reflection (CMS-3) and immutable State/Cells (CMS-4) remain deliberate positions, not new features.
+Authorized 2026-09-07 and continued 2026-09-08: the user directs "proceed with all the plan items, and also add the scaling", superseding the prior performance pause for CMS-1..7. This authorizes active work on all plan items below, including CPU scaling (CMS-6) and Vulkan end-to-end benefit (CMS-7), under their written DR-08 gates, invariants, and non-goals. No DR gate is waived or accepted by this authorization; historical evidence and negative results stay as recorded. Reflection (CMS-3) and immutable State/Cells (CMS-4) remain deliberate positions, not new features.
 
 ### CMS-0 — legacy cleanup acceptance (ACCEPTED for bounded cleanup, 2026-09-07)
 Audit finding (2026-09-07): no legacy source evaluator, result reifier, or
@@ -709,52 +709,119 @@ permanent regression test is added only for a plausible contract bug or on user
 request. Non-goals: mandatory broad APIs, broad stdlib ecosystem, numeric
 tower, macros/traits, static checker, quantum semantics.
 
-### CMS-2 — local packaging, tooling, and docs (ACTIVE, not complete)
-Design checkpoint: `scripts/package-symbolic.sh` (static syntax check only, no build/run
-yet during active CPU profiling) stages in an owned mktemp directory and writes only the
-requested `--output-dir` (non-empty refused unless `--force` replaces that directory).
-Pure bundle holds the exact 9 maintained `.mitos` sources plus versioned `main.aot`
-(container 6.0 / schema 6.0, host ABI 3.0) with versions/prereqs/commands in `MANIFEST.txt`.
-Default native bundle stages the built `symbolic-embedding` binary with relocated app
-sources plus recipe; `sources` mode stages the preserved repo-relative layout so
-`project.json` `../../` paths keep resolving. Functional checks (`pure/check-pure.sh`
-exact `SymbolicResult`, source-free AOT with no `.mitos` present, native 5 / min-error
-exit 1, `check-all.sh`) run after the execution lease. `examples/symbolic/README.md`
-carries the CMS-1 exact output and bundle docs. CMS-5 matrix work waits on actual
-resource-probe outputs.
-Deliverable: concrete reproducible local source bundle with documented module
-layout/imports, the versioned artifact plus a native embedding build recipe,
-and a clean-consumer run after source removal for AOT. Dependency: CMS-1 as
-additions land. Acceptance: a consumer can resolve, build, and run the seed
-application from local files with documented commands; doc-only work needs
-readable-docs review, not the full all-backend matrix. Non-goals: new
-loader/registry, package manager, network resolution, remote registry.
+### CMS-2 — local packaging, tooling, and docs (COMPLETE for local bundle slice, 2026-09-08)
+`scripts/package-symbolic.sh` publishes three verified local modes: pure
+source/AOT (`none`), a platform native executable (`binary`), or a
+preserved-layout native build tree (`sources`). The requested output must not
+exist, including as an empty directory or symlink. The publisher stages only
+in mktemp-owned directories beside the destination, retires the AOT compiler
+source path and publisher stage, checks the relocated candidate, then uses a
+no-clobber move. It never recursively removes a requested output.
 
-### CMS-3 — reflection stays deliberately minimal
-Position, not a work item: `typeOf`/`assertType`/nominal identity per the
-syntax contract, with no member enumeration, dynamic invocation, source
-reflection, or metadata API. Future expansion only if a CMS-1 seed application
-requires it. Non-goals: reflection expansion as a runtime next step.
+The pure mode contains the exact nine maintained `.mitos` sources,
+`main.aot`, Mitos license, and executable checks; it was also published with
+deliberately invalid C3/Python paths, proving those tools are not pure-mode
+requirements. Binary mode adds the rebuilt embedding plus MIR/MPC
+redistribution notices. Sources mode uses Python's standard JSON parser to
+account for every `project.json` source entry rather than duplicating its
+list, and contains the declared C3 sources, C bridge include closure, shader
+header, MIR C/header/license closure, MPC manifest/source/license, and project
+license. Its relocated `check-all` performed a real isolated C3 build.
 
-### CMS-4 — immutable bindings, State, and Cells stay deliberate
-Position, not a work item: `:=` remains immutable; State keeps immutable
-snapshots with explicit `resumeWithState`; live Cells stay affine
-(`COPY_AFFINE`, no `var`/reassignment/mutable fields). General mutation is not
-a missing requirement; a new mutation language is already a non-goal above.
+All modes published and passed again after a second relocation. Exact
+`SymbolicResult`, positioned negative diagnostic families with exit 1,
+source-free AOT, native result 5/min-error, and explicit actual Vulkan passed
+using shader SHA-256
+`383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15`.
+The native integration exposed and repaired one application precondition:
+the loaded inventory legitimately contains private
+`symbolic_collections.Fold.step` plus external
+`symbolic_native.IO.abs`; the embedding now selects exactly one canonical
+`IO.abs` without requiring one global operation. Every owner, effect
+parameter, arity, exact-I64, external-host, and source-module check remains,
+and wrong-owner/parameterized-IO fixtures still reject before registration.
+No runtime changed.
 
-### CMS-5 — capability and resource-limit evidence (ACTIVE, not complete)
-Deliverable: consolidated explicit limits (capability requirements, bounded
-capacities/quotas, 128/1,024 tail-live-space windows with 1,024-host/128-indexed
-traversal bounds) plus failure witnesses for over-limit/capacity cases.
-Actual work: Nat 8/32/128 one-Cell tail with base freeze plus non-tail plus one
-control; live input separated from continuations/authority; fresh AOT creates
-resources after load; retained foreign completion/cancellation/order/once-release;
-real capacity negative cases; existing reflection/State/Cells fixtures reused.
-Dependency: DR-02/DR-04 acceptance notes. Acceptance: dated per-backend limit
-matrix with observed failure outputs; resource-bearing recursion evidenced
-separately from the pure-witness 128/1,024 gate, which is not an
-unlimited-depth theorem. Non-goals: quota increases as silent optimization;
-relabeling cumulative arena high-water as live space.
+Safety proof covers existing file, empty/nonempty directory, live/dangling
+symlink refusal with sentinel preservation; HUP/INT/TERM after a synchronized
+native-build marker exit 129/130/143 and remove owned state; forced binary and
+relocated-source build failures leave no output or build residue. Inventories
+verify exact allowlists, declared sources/includes, producer/artifact/file
+hashes, required licenses, and exclusion of repository/private history.
+Format/ABI numbers are labeled expected contracts; actual producer and
+artifact identities are recorded, so semantic verification is not
+misrepresented as byte reproduction. Raw commands, outputs, manifests, and
+harnesses are retained under `.agents/evidence/cms2/`.
+
+Acceptance is limited to this concrete local source/artifact/native bundle
+and clean-consumer workflow. Non-goals remain a loader/registry, package
+manager, network resolution, remote registry, or bit-reproducible-build
+claim.
+
+### CMS-3 — reflection stays deliberately minimal (VERIFIED position, 2026-09-08)
+`typeOf`, `assertType`, and nominal identity remain the complete deliberate
+surface from the syntax contract; there is no member enumeration, dynamic
+invocation, source reflection, or metadata API. Maintained
+`typed_dispatch.mitos` returned exact `42` on serial, CPU4, JIT, actual
+Vulkan, and source-free AOT. The focused host-Type test
+`ready_string_and_type_results_validate_the_full_host_shape` also passed in
+the final 171/171 assurance run. Neither CMS-1 nor CMS-2 required reflection
+expansion. Future expansion still requires a concrete application need.
+
+### CMS-4 — immutable bindings, State, and Cells stay deliberate (VERIFIED position, 2026-09-08)
+`:=` remains immutable; State keeps immutable snapshots with explicit
+`resumeWithState`; live Cells remain affine (`COPY_AFFINE`, with no
+`var`/reassignment/mutable fields). CMS-1 `foldLeft` is a useful positive
+State witness. Maintained State and Cells examples matched on serial, CPU4,
+JIT, actual Vulkan, and source-free AOT, while focused regressions retain
+lexical/branch-local State and affine Cell ownership rules. The frontend
+canonical-signature defect for explicit `Cell of I64` parameters was fixed by
+reusing the complete builtin-type classifier; this was a classifier bug, not
+evidence that Cells are unsupported. General mutation remains a non-goal.
+
+### CMS-5 — capability and resource-limit evidence (COMPLETE for bounded correctness matrix, 2026-09-08)
+The dated matrix and exact fixtures are retained under
+`.agents/evidence/cms5/`; it is bounded correctness evidence, not an
+unlimited-depth/capacity or performance claim.
+
+- Cell normal executions passed 28/28: inline plus tail and non-tail depths
+  8/32/128 across serial, CPU4, JIT, and Vulkan. Host per-step traces passed
+  21/21. Six disposable tail/non-tail source-free AOT cases returned exact
+  `42`/`50`/`74`/`170` after source deletion, with an inline AOT control.
+- Retained foreign-resource tail executions passed 12/12 across the same four
+  live routes; host per-step traces passed 9/9. Completion-before-cancel and
+  cancel-before-completion retained registration through acknowledgement,
+  rejected duplicates, and released exactly once.
+- Serial and Vulkan both reject duplicate cross-root affine ownership with
+  status 7 while valid one-root transfer passes. `DeltaHostService` registered
+  256 foreign resources, rejected the next registration, retained/released
+  exactly 256, and rejected forged/duplicate release tokens. No saturated
+  runtime authority-table case is claimed; removal risk for the discarded
+  audit-only authority record was source analysis.
+- Vulkan per-step export/import traces are explicit negatives: seven Cell and
+  three foreign traces return status 4 at `max_steps=1`,
+  `max_nodes=2,000,000`, `max_metadata_bytes=268,435,456`, queue 256, and
+  exported growth 72. Host traces pass through depth 128; normal uninterrupted
+  Vulkan runs prove the supported path. No quota was raised to manufacture a
+  pass.
+- The archived full Vulkan normal matrix predates removal of the audit-only
+  dead authority record. Current final-device evidence is therefore the
+  separately pinned K8 Cell and foreign witnesses using shader SHA-256
+  `383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15`:
+  Cell returns 42 with two ordered commits and no live holder/resource/alias;
+  foreign transfer suspends with one authenticated alias, returns 42, retires
+  both requests, and invokes one final release.
+- Maintained reflection/State/Cells five-route checks and the focused affine
+  and host-Type regressions passed. Final connected assurance rebuilt the CLI,
+  passed 171/171 C3 tests, the differential campaign, and mandatory stateful
+  campaigns.
+
+The three scoped repairs are the frontend Cell canonical-signature
+classification, local allocation-free erased-Demand cleanup in serial/indexed
+mirrors, and root-ordinal authenticated AUTO_JOIN affine ownership. There is
+no global DONE sweep and no new general mutation, reflection, registry, or
+capacity increase. The earlier 128/1,024 pure tail windows remain separate
+from this resource-bearing evidence.
 
 ### CMS-6 — CPU scaling gate (ACTIVE under DR-08 gate, not complete)
 Measurement record first: Nat 64-depth-16 historical source, not a String-copy

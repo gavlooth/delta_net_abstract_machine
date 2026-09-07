@@ -1,0 +1,31 @@
+CMS-2 packaging evidence manifest — 2026-09-08
+================================================
+
+Primary proof: verification.txt
+Final deliverable hashes: current-source-hashes.sha256
+Published bundle manifests: manifests/none.txt, manifests/binary.txt, manifests/sources.txt
+Exact verification harnesses: harnesses/
+Trusted final CMS-5 shader SHA-256:
+383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15
+
+Verified scope
+--------------
+- package script static syntax
+- none, binary, and sources publication through an owned second relocation
+- second independent consumer relocation of each mode
+- exact pure serial/CPU4/JIT/Vulkan results and exit-1 diagnostic families
+- source-free AOT after original source/publisher paths retired
+- binary and source-built native result 5/min-error across serial/CPU4/JIT/Vulkan
+- pure mode with deliberately unavailable C3 and Python commands
+- explicit requested-unavailable Vulkan hard failure with no published residue
+- existing file, empty/nonempty directory, live/dangling symlink no-clobber refusal
+- exact HUP/INT/TERM 129/130/143 cleanup after synchronized native-build entry
+- binary and relocated-source build failure cleanup
+- exact manifest hashes/allowlists, project sources, C include closure, licenses,
+  and forbidden private/repository/test path absence
+- wrong-owner and parameterized-IO native binding rejection after allowing unrelated
+  language-handled Fold.step in the global operation inventory
+
+No CPU/GPU performance measurement was executed. These files establish the bounded
+CMS-2 local packaging contract, not a registry/loader, network package manager,
+bit-reproducible build, unlimited capacity, or DR-08 performance gate.

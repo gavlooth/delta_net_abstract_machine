@@ -1,0 +1,186 @@
+CMS-2 local packaging verification — 2026-09-08
+================================================
+
+Inputs
+------
+Repository: /home/heefoo/Documents/code/c3-experiments/mito
+Runtime: /home/heefoo/Documents/code/c3-experiments/mito/build/mitos
+C3: /home/heefoo/.c3/c3c
+Trusted Vulkan shader: /tmp/mitos-cms5/delta_net.spv
+Shader SHA-256 (verified once before execution):
+383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15  /tmp/mitos-cms5/delta_net.spv
+Isolated workspace: /tmp/mitos-cms2-run.C1YHM4
+
+Static syntax
+-------------
+$ bash -n scripts/package-symbolic.sh
+(exit 0, no output)
+
+Pure publication
+----------------
+$ env MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos MITOS_VULKAN_SHADER=/tmp/mitos-cms5/delta_net.spv bash scripts/package-symbolic.sh --output-dir /tmp/mitos-cms2-run.C1YHM4/none --native none
+check-pure: trusted Vulkan route passed
+check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed
+check-all: relocated bundle passed
+package-symbolic: verified bundle ready at /tmp/mitos-cms2-run.C1YHM4/none
+(exit 0)
+
+Pure publication with deliberately nonexistent C3 and Python paths also passed, proving
+that pure-only publication does not require either tool:
+$ env MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos MITOS_C3C=/definitely/not/c3c MITOS_PYTHON=/definitely/not/python MITOS_VULKAN_SHADER=/tmp/mitos-cms5/delta_net.spv bash scripts/package-symbolic.sh --output-dir /tmp/mitos-cms2-run.C1YHM4/none-no-c3 --native none
+check-pure: trusted Vulkan route passed
+check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed
+check-all: relocated bundle passed
+package-symbolic: verified bundle ready at /tmp/mitos-cms2-run.C1YHM4/none-no-c3
+(exit 0)
+
+Native binary publication
+-------------------------
+$ env MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos MITOS_C3C=/home/heefoo/.c3/c3c MITOS_VULKAN_SHADER=/tmp/mitos-cms5/delta_net.spv bash scripts/package-symbolic.sh --output-dir /tmp/mitos-cms2-run.C1YHM4/binary --native binary
+Program linked to executable '/tmp/mitos-cms2-run.C1YHM4/.mitos-symbolic-stage.uAJWBp/native-build/out/symbolic-embedding'.
+check-pure: trusted Vulkan route passed
+check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed
+check-native: trusted Vulkan route passed
+check-native: native_main and native_min_error passed on serial, CPU4, and JIT
+check-all: relocated bundle passed
+package-symbolic: verified bundle ready at /tmp/mitos-cms2-run.C1YHM4/binary
+(exit 0; the C compiler also emitted its existing MIR long-double ABI note)
+
+Native sources publication
+--------------------------
+$ env MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos MITOS_C3C=/home/heefoo/.c3/c3c MITOS_PYTHON=python3 MITOS_VULKAN_SHADER=/tmp/mitos-cms5/delta_net.spv bash scripts/package-symbolic.sh --output-dir /tmp/mitos-cms2-run.C1YHM4/sources --native sources
+check-pure: trusted Vulkan route passed
+check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed
+Program linked to executable '/tmp/mitos-symbolic-source-build.yiD46g/out/symbolic-embedding'.
+check-native: trusted Vulkan route passed
+check-native: native_main and native_min_error passed on serial, CPU4, and JIT
+check-all: relocated bundle passed
+package-symbolic: verified bundle ready at /tmp/mitos-cms2-run.C1YHM4/sources
+(exit 0; the C compiler also emitted its existing MIR long-double ABI note)
+
+Second relocation and consumer reruns
+-------------------------------------
+The three published directories were renamed to relocated-none, relocated-binary, and
+relocated-sources before these independent consumer runs.
+
+$ env MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos MITOS_VULKAN_SHADER=/tmp/mitos-cms5/delta_net.spv bash /tmp/mitos-cms2-run.C1YHM4/relocated-none/check-all.sh
+check-pure: trusted Vulkan route passed
+check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed
+check-all: relocated bundle passed
+(exit 0)
+
+$ env MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos MITOS_VULKAN_SHADER=/tmp/mitos-cms5/delta_net.spv bash /tmp/mitos-cms2-run.C1YHM4/relocated-binary/check-all.sh
+check-pure: trusted Vulkan route passed
+check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed
+check-native: trusted Vulkan route passed
+check-native: native_main and native_min_error passed on serial, CPU4, and JIT
+check-all: relocated bundle passed
+(exit 0)
+
+$ env MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos MITOS_C3C=/home/heefoo/.c3/c3c MITOS_VULKAN_SHADER=/tmp/mitos-cms5/delta_net.spv bash /tmp/mitos-cms2-run.C1YHM4/relocated-sources/check-all.sh
+check-pure: trusted Vulkan route passed
+check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed
+Program linked to executable '/tmp/mitos-symbolic-source-build.nOJ42w/out/symbolic-embedding'.
+check-native: trusted Vulkan route passed
+check-native: native_main and native_min_error passed on serial, CPU4, and JIT
+check-all: relocated bundle passed
+(exit 0; the C compiler also emitted its existing MIR long-double ABI note)
+
+The generated checks capture outputs and require, rather than merely print, these
+contracts: exact SymbolicResult including batch 14; MethodError and division-by-zero
+fixtures exit exactly 1; source-free AOT exact output after compiler paths are retired;
+native_main prints exactly 5; native_min_error exits exactly 1 with
+`IO.abs rejects I64 minimum before libc llabs`; all are checked on serial, CPU4, and
+JIT, plus actual Vulkan when the explicit trusted shader is supplied.
+
+Native integration regression and bounded repair
+------------------------------------------------
+The first binary run built successfully but failed its first native check:
+/tmp/mitos-cms2-run.C1YHM4/.mitos-symbolic-relocated.2MKhVm/bundle/native/app/native_main.mitos: source does not declare exactly one compatible IO.abs operation
+(exit 1)
+
+A temporary diagnostic embedding printed the actual lowered inventory:
+debug effects=2 operations=2
+debug operation[0]=step owner=mitos:source:symbolic_collections
+debug operation[1]=abs owner=mitos:source:symbolic_native
+
+Cause: the CMS-1 collections module introduced a legitimate private Fold.step effect in
+the loaded source directory, exposing the embedding's overbroad global
+`program.effects.operations.len == 1` precondition. The source repair removed only that
+global count guard. The retained scan still requires exactly one matching abs and keeps
+all canonical owner, effect owner, zero-effect-parameter, operation arity, exact I64
+parameter/result, external-host, source-module, and one-operation-within-IO checks.
+Only the selected abs dense slot is registered with the host service; Fold.step remains
+language handled. No runtime was changed.
+
+The repaired relocated binary rejected both retained host-identity negatives:
+$ .../symbolic-embedding /tmp/mitos-cms2-run.C1YHM4/wrong_owner.mitos serial
+/tmp/mitos-cms2-run.C1YHM4/wrong_owner.mitos: source does not declare exactly one compatible IO.abs operation
+(exit 1)
+$ .../symbolic-embedding /tmp/mitos-cms2-run.C1YHM4/parameterized_io.mitos serial
+/tmp/mitos-cms2-run.C1YHM4/parameterized_io.mitos: source does not declare exactly one compatible IO.abs operation
+(exit 1)
+Exact fixtures are retained under harnesses/.
+
+Output safety
+-------------
+$ bash /tmp/mitos-cms2-safety.sh   # preflight portion; exact retained harness is preflight-safety.sh
+regular-file status=1 diagnostic=package-symbolic: refusing existing output path: /tmp/mitos-cms2-run.C1YHM4/safety/existing-file
+empty-directory status=1 diagnostic=package-symbolic: refusing existing output path: /tmp/mitos-cms2-run.C1YHM4/safety/existing-empty-dir
+nonempty-directory status=1 diagnostic=package-symbolic: refusing existing output path: /tmp/mitos-cms2-run.C1YHM4/safety/existing-nonempty-dir
+dangling-symlink status=1 diagnostic=package-symbolic: refusing existing output path: /tmp/mitos-cms2-run.C1YHM4/safety/existing-dangling-symlink
+live-symlink status=1 diagnostic=package-symbolic: refusing existing output path: /tmp/mitos-cms2-run.C1YHM4/safety/existing-live-symlink
+existing-output safety and sentinel preservation passed
+
+All sentinels and symlink targets retained their exact SHA-256. No publisher stage or
+relocation directory remained. This common preflight was exercised once; duplicating it
+for all native modes would not cover a different branch.
+
+Requested-unavailable Vulkan fails rather than skipping:
+$ env MITOS_BIN=... MITOS_VULKAN_SHADER=/tmp/mitos-cms2-run.C1YHM4/no-such-shader.spv bash scripts/package-symbolic.sh --output-dir /tmp/mitos-cms2-run.C1YHM4/missing-vulkan --native none
+check-pure: requested trusted Vulkan shader is unavailable: /tmp/mitos-cms2-run.C1YHM4/no-such-shader.spv
+(exit 1; no requested output or owned staging residue)
+
+Signal and ordinary failure cleanup
+-----------------------------------
+$ python3 /tmp/mitos-cms2-signals.py
+signal=HUP status=129 marker=entered native build residue=[]
+signal=INT status=130 marker=entered native build residue=[]
+signal=TERM status=143 marker=entered native build residue=[]
+HUP/INT/TERM exact status and owned-stage cleanup passed
+
+Each publisher ran in a fresh process group with a controlled C3 producer that blocked
+after the owned native-build stage emitted its synchronization marker. The whole group
+then received the signal. Exact harness retained under harnesses/.
+
+$ python3 /tmp/mitos-cms2-failure.py
+mode=binary status=23 final=(no output) residue=[]
+mode=sources status=23 final=check-pure: serial, CPU4, JIT, negative, and source-free AOT checks passed residue=[]
+source-build residue delta=[]
+binary/sources failure EXIT cleanup passed
+
+The controlled C3 producer reports a version but exits 23 on build. Binary fails inside
+the publisher native-build directory. Sources fails inside generated check-all's
+isolated relocated native build. Neither publishes output or leaves owned temp state.
+
+Inventory, source closure, metadata, and licenses
+------------------------------------------------
+$ python3 /tmp/mitos-cms2-inventory.py
+mode=none files=14 inventory=13 licenses=['Mitos.LICENSE']
+mode=binary files=28 inventory=27 licenses=['MIR.LICENSE', 'MPC.LICENSE.md', 'Mitos.LICENSE']
+mode=sources files=123 inventory=122 licenses=['MIR.LICENSE', 'MPC.LICENSE.md', 'Mitos.LICENSE']
+manifest hashes, exact allowlists, declared sources, include closure, licenses, and forbidden-path checks passed
+
+The verifier checks every MANIFEST inventory SHA-256, main.aot hash, actual Mitos/C3
+producer identity/hash, expected 6.0/6.0/3.0 labels, exact per-mode allowlists, every
+project.json sources-override and C source, all quoted local C include edges, shader
+header, MIR C/header/license, MPC manifest/source/license, root native redistribution
+notices, and absence of .git/.jj/.omp/.agents/test/history paths. Exact manifests and
+verifier source are retained beside this file.
+
+Scope
+-----
+This is functional packaging/correctness evidence, not CPU/GPU performance work. It
+proves the three authorized CMS-2 modes and their documented bounded checks; it does
+not establish a registry, loader, network resolver, bit-reproducible build, unlimited
+capacity, or any DR-08 performance gate.

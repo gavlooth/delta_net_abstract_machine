@@ -1,0 +1,9 @@
+module symbolic_wrong_owner
+
+export effect IO:
+  abs(value of I64) of I64
+end
+
+main() of I64 effect IO:
+  IO.abs(-4)
+end

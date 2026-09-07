@@ -1,0 +1,142 @@
+symbolic local bundle
+expected_aot_container=6.0
+expected_delta_schema=6.0
+expected_host_abi=3.0
+aot_validation=publication requires exact source-free aot-run by the recorded producer
+aot_producer=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos
+aot_producer_sha256=c710d5293a594a552f1e0d40f0c39a98766a197ba1f845b47604c1e01b234614
+main_aot_sha256=a427375f7b81ab511415affa0e3ffa5bc7d7b24f8798f8e0e940ee47115ce498
+native_mode=sources
+packaged_utc=2026-09-07T23:00:20Z
+platform=Linux 7.2.3-zen1-2-zen x86_64
+c3c=C3 Compiler Version:       0.8.2
+c3c_producer=/home/heefoo/.c3/c3c
+c3c_producer_sha256=029a27e18ad8cbb3e3f3f377dbc6edbfb9c994061c5c31ec992660b5519f00ba
+reproducibility=semantic checks below; inventory identifies these bytes, not a bit-reproducible build
+consumer_commands:
+  MITOS_BIN=/path/to/mitos bash <bundle>/check-all.sh
+  MITOS_BIN=/path/to/mitos MITOS_C3C=/path/to/c3c bash <bundle>/check-all.sh  # sources mode
+  MITOS_BIN=/path/to/mitos MITOS_VULKAN_SHADER=/trusted/delta_net.spv bash <bundle>/check-all.sh
+inventory_sha256:
+7dba19bef537b8b0acf1508470c8cf7654861aa8d3f0c6ceaadd4dd160f916d5  ./LICENSES/MIR.LICENSE
+e404a3408d41f19380c3d827d8f9ee932ac453ab6c0be1238be88edc3a9da18a  ./LICENSES/MPC.LICENSE.md
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./LICENSES/Mitos.LICENSE
+2f11feff79548b6e1c4958123046c4253b3c68c8d538095b1d0711204935adcf  ./check-all.sh
+0448a17ca598c1f5707e1a37a872469e6179fd7523b8fca91516f5e4e37c4a01  ./full/BUILD-RECIPE.txt
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./full/LICENSE
+6b712cca6ac1a1086ec778fc2b1232d803a94bbc3f10f8f8813eac391f83cf65  ./full/check-native.sh
+b0a1d826045d98452f81772321d73f71ca5d03d84bd371a4880d37f25cff79dd  ./full/csource/mitos_mir_bridge.c
+2c13b904c3242e9eb65de727d3af89ae0ccfaf2ca08339b59764d97df29dbc1f  ./full/csource/mitos_mir_bridge.h
+7f557c3dd036681abbc70e9713c01b543db751259f78274684b7aa8a7159b1e4  ./full/csource/mitos_vulkan_authority.inc
+b705d6ad63b0753ed6419e57ff67b8f2825f39696fb910f4f04d44e2e3527387  ./full/csource/mitos_vulkan_bridge.c
+62e25f9319473ce5acd18be782b11afda6bcb73192f9ec3d6c7661fefb0708a9  ./full/csource/mitos_vulkan_bridge.h
+f72e9d0bf0ad651f46bca13ae46213ba6e9cec94b8e44b0399a79f4838e4eb3e  ./full/csource/mitos_vulkan_cells.inc
+dc167b7e98204935c745712590d5bcf09db62e0e0e5236670d041dce21e3aa26  ./full/csource/mitos_vulkan_collections.inc
+f1027325559c5612d063b75a11bdcee4f1c4f8d08ebd43683055c66284cec95a  ./full/csource/mitos_vulkan_data.inc
+ea192a7a3a3524ccf3b07c7835d7daae5cb5d3bb44ab779ccca2b97705e9859f  ./full/csource/mitos_vulkan_dispatch.inc
+0c1d4be813f8f44b984bef3b9e96055b8922cecdfe52b1724e515e00c3da72f0  ./full/csource/mitos_vulkan_dispatch_rules.inc
+16681a204e3622a5d0fa79eb31fc100e4645b79cfad5913c8b12c32057a29a27  ./full/csource/mitos_vulkan_effects.inc
+a3a2495df17e5f75e455b9b052e94bc1b2751d6e11a6ea270c9521854ab8acf2  ./full/csource/mitos_vulkan_frontier.inc
+b7cc7f0078b37927e7d9522108939f83b7a2b137f0e0f948fc6dc325d875d8f8  ./full/csource/mitos_vulkan_function_lift.inc
+a81d762e866e859315bc78b6a1a85d07e3c0ee97e6009d83a75bd3707c359726  ./full/csource/mitos_vulkan_iteration.inc
+9dddfbc0c28a3a99f1c691c9dd2be44f9ea9f9b3ae268ec1f1517e3a419994b3  ./full/csource/mitos_vulkan_layout.h
+f7bda95b8f0d64051d0174566da76f456d3440e07c98efe0db141b28af492424  ./full/csource/mitos_vulkan_lift.inc
+c22d2b62ba761de75400eb1e03f8d130ab8c98b692880522348f8a9c80a1e03d  ./full/csource/mitos_vulkan_match.inc
+5cd90fce68f568d64e348b439dcf79b1daf418ede3001162768378fcf8e782cc  ./full/csource/mitos_vulkan_net.c
+14b526e8da7e6dc181f17cbe994288f21aa50b0dfa545d8fa4c6709d541c8753  ./full/csource/mitos_vulkan_practical.inc
+1c9a22f5354451d2e7a753695e6c63e52963de6ad16587cae26b387f14cea8aa  ./full/csource/mitos_vulkan_rules.inc
+06230ce4c38098fa7dd486c5b29646f6956fb9e4dce3570281060aa325d7d22b  ./full/csource/mitos_vulkan_schedule.inc
+7d05498694f9867e8e6b0098893c2695264a96af835937ee064437bacbd226da  ./full/csource/mitos_vulkan_scratch.inc
+183e9bddbabf4409111ac326a8dab3621739e7c7fe0d5752b80b9d0fd461b746  ./full/csource/mitos_vulkan_spread.inc
+4663293652cba38eeac8b8d660629257b39d4f330d96f15947e4df898bd3afa7  ./full/csource/mitos_vulkan_template_validation.inc
+822faf6cbcf3630fb1e64e4638afe97360b33c1baf1674905416df37d7c5658d  ./full/csource/mitos_vulkan_type_validation.inc
+3a34b5787a4b10083f262160186c6b2bdb87a296b8cfb181219d7f34aa7c4d3f  ./full/csource/mitos_vulkan_types.inc
+13d1dfd265f9666823f9772c86a0ce7f8d4949838dcb3044c0cb5f1e20ec829c  ./full/examples/symbolic/collections.mitos
+f58f2132f89fc74b3d3dfdb7cc855f81b69275fea3763634d03809217289f956  ./full/examples/symbolic/core.mitos
+a3075a801636b3b686506e5ad4df9ea725831fcd1d45277ef96548cd789c3a89  ./full/examples/symbolic/division_error.mitos
+ac7fe6ce376ecb009d8456c0fdc203bbfb12e330e878e0eba340ab6853596305  ./full/examples/symbolic/main.mitos
+102191efdc200b29648bed08dfb9da91d35c8fc8f6efb4395246c51d721ac590  ./full/examples/symbolic/missing_dispatch.mitos
+4dcd543b5036ce392755eee66643a3022290d2b64fc75e8b9306269ee79271a9  ./full/examples/symbolic/native.mitos
+c30d48b96cfd25a3a1377f7e977d5b601d25dc14079fbde5852c8a45298da3bb  ./full/examples/symbolic/native_embedding.c3
+1fae63c99e1ff5dcfb82719b122659a257fb0eea7fcaadd4a52739fcf03212f7  ./full/examples/symbolic/native_main.mitos
+19b57b0d74817b7b0ed163193eb11daedd42871e4185291237cb316c4f6aa41e  ./full/examples/symbolic/native_min_error.mitos
+6c738ac401b10f13a71e28f3402870a2a4a0f30079c3b3cea4a36af207b1dff9  ./full/examples/symbolic/neg.mitos
+5751ef3baaafc1aa6e18789e593a7e6fdfe76f45218205e1be899482f28d1b50  ./full/examples/symbolic/project.json
+7dba19bef537b8b0acf1508470c8cf7654861aa8d3f0c6ceaadd4dd160f916d5  ./full/lib/mir/LICENSE
+7b67bc79242043e47baf465222be322e69c3b9d3e3d4462d87b7c683dc32c9b2  ./full/lib/mir/mir-aarch64.c
+9ca2a5011de58df33138131207a3396a1625f047112c85148df5c64574a287d8  ./full/lib/mir/mir-aarch64.h
+e817b90363acaf35483f70381e6c8aab0339a2e22e09244cec3eaf2ab1b5193c  ./full/lib/mir/mir-bitmap.h
+6ae1b6bf9608dcf703a86ceb25b08636dfe463d98fb910bd1bc836e37487c40b  ./full/lib/mir/mir-dlist.h
+34457474b0f011252998c4ec99eca089d9e3caf9cc4f09ea66144e7167c53fe8  ./full/lib/mir/mir-gen-aarch64.c
+2f61d7c316cfd693f38d5dba5c75ef206f3a0ca8fadddca84f0f82e86e4de22e  ./full/lib/mir/mir-gen-ppc64.c
+598af0419a7a6f89c6ae61b102c28e07e7ec471053aef248350b8ada7c24715e  ./full/lib/mir/mir-gen-riscv64.c
+693d433d21de3d0690b17bfc05aa7f82204f150bef2153c262a1dbc5fe57fa51  ./full/lib/mir/mir-gen-s390x.c
+b62af0cd3d394cb5dafad8077880867b16e3b3487c6df46f2453b5db31dd9725  ./full/lib/mir/mir-gen-x86_64.c
+6e7e5630133cfcbc2f32bff1620227d470b05727f6d8b3d75bda367153c676a0  ./full/lib/mir/mir-gen.c
+2d8ef6af6764639152ab6c7ec6a4f3293d6890239382058043012667f1549c77  ./full/lib/mir/mir-gen.h
+7099eef3af2dd99f9710e5552a6dcca95dd1170f5345555ef97b9ddeb3a37971  ./full/lib/mir/mir-hash.h
+bc674696e36ecc38c7943aa2071d0cbd0d627c8557e9dc5699491c5d264ce49b  ./full/lib/mir/mir-htab.h
+04599e0fd8e95c93ada9b162035bcad7fbe2b191d21409aa5fc095827392d7b4  ./full/lib/mir/mir-interp.c
+60a12bf9387384040bbac517f8c06b0f6927690468c9092f21b3241d805f7b66  ./full/lib/mir/mir-ppc64.c
+cfb22f7e23da60f390b7f0f5c92b8999b4977c0a4f0a4207284c8658ab3f62ba  ./full/lib/mir/mir-ppc64.h
+90cf4748a7c39ab929b674a60e0a1bcf86495fb36387e5fd7fb33cb43df15264  ./full/lib/mir/mir-reduce.h
+692d82fcdf8582557ee609935e4ea99b9845c0251ba56de0e949ea98470ff464  ./full/lib/mir/mir-riscv64.c
+cac923713c758520bbf9bc0c3da4b02091d7f5547271460689c3ce8313f569c3  ./full/lib/mir/mir-riscv64.h
+2957914303eeb58acec21b59374ace13d58aa075401f14ea49940c0f3eb36807  ./full/lib/mir/mir-s390x.c
+159400a09f603995acd2b6bb8b869433f8e15a21bb505d19fab836667e514548  ./full/lib/mir/mir-s390x.h
+0557544b1cf74ec08e8714cf07671921654d44a06cbcc868025d07af774a0c28  ./full/lib/mir/mir-varr.h
+c05483eb6996b64d73dbf792cdc0ca46a7907c3428013df06cd9a0d4a82ec22f  ./full/lib/mir/mir-x86_64.c
+7d88f344de1eafe1eee34b0b556b672d830391d896eb7797df73a5b9d0687f4b  ./full/lib/mir/mir-x86_64.h
+16eba48ff7d5348ad5a858424c4dcc65987ae865940b90990a4b11b8775e09d1  ./full/lib/mir/mir.c
+280c6224c413fc4e627fc20e1b6bf976961cca08b48120af417caf2a65fc6093  ./full/lib/mir/mir.h
+b9e280011d400b5c8cf3a137dcbe58aaa449bacfc67bcf57612bd5b933ce50f4  ./full/lib/mir/real-time.h
+e404a3408d41f19380c3d827d8f9ee932ac453ab6c0be1238be88edc3a9da18a  ./full/lib/mpc.c3l/LICENSE.md
+b6dd15f0d49eecb8dcad6ad272c32bdc032153bab34dec0e00dd351940ee6b8b  ./full/lib/mpc.c3l/manifest.json
+6bba6a710c424372415c9b1ad817cb1b8599e547b258bbca65221fac7dd21080  ./full/lib/mpc.c3l/src/grammar.c3
+f575ad36f3b77ac9d5466a6b9cefe30215b1dfa0d77874aa5d7ffb5f63436a8b  ./full/lib/mpc.c3l/src/language.c3
+d3826e8700b5af5286630ae2b287813cdf6e8ab0441c0326d91dbb44cdbb6b05  ./full/lib/mpc.c3l/src/parser.c3
+2190b2fff403807dd919d4ad9d1708c8010921fed8439842da9f0bb367db72a9  ./full/lib/mpc.c3l/src/regex.c3
+f6d772ee34e3498f07cd9d0a7b3ab267cd7d5da9915fd8a8a8b1d811eb211664  ./full/lib/mpc.c3l/src/types.c3
+666105e2a3362e784333c17fc433e6b31b542547a28f3f47cf9b6ebffd71c498  ./full/shaders/delta_net_kernels.h
+b6ee577cf460762f65ea971c055993609902853b3c9b465caacf07043e738e2c  ./full/src/delta_cpu.c3
+101efe9ecc54a0b9f45f974fc9eec1bc5bc7e5d3cb27c66557d004722b2cdf71  ./full/src/delta_serial.c3
+31e3f90c279e26f4f6f3815bd095796834e2698769f9ffc3b37340d8590e1588  ./full/src/delta_vulkan.c3
+dca857288756b541e9e44d6e9c2e9ae3fc321132f8396989ccdacdbaf943f8b3  ./full/src/delta_vulkan_effects.c3
+3cd54c40057b14000d4c348fb62e5302d6aeb73c05af652585e8b2b5836cc3c7  ./full/src/delta_vulkan_image.c3
+8067a2beab48780d43e9b94304c57b3cdc7a3be29ffedf969576f53ddf59d79f  ./full/src/mitos_aot.c3
+d099a9410d2e29fd388550ea54939645c3f7d5219b610a6314dbf23a6bdebca2  ./full/src/mitos_core.c3
+c3daa99363d0eb30a18f9f0dbe2a33ebbf7f0ab6b0de2b0040312cda8e099660  ./full/src/mitos_delta_lower.c3
+78e96004cac89c101cade42998da59e95d1bb6935d604c639fb91123650bf7ca  ./full/src/mitos_delta_program.c3
+e710fd4c37bd88465f0003ab97d5b136288c81355212f3f1294f1c43656eae16  ./full/src/mitos_dispatch.c3
+02b0fe7905f62d64071b2948071577f14e25c01ddbf3d9bd423016044c339629  ./full/src/mitos_effects.c3
+121dceb0a2a620b88ece2978a9b584045e82d12495be1b59ddb5dcf0d26aba68  ./full/src/mitos_jit.c3
+e82b008550fa9818dd85f3a93b3f4b2526ba89d2309eb2704f92731908f2e911  ./full/src/mitos_mir.c3
+f87275937c8e083c216432566193ae7d50b538697506f4aa19abd0da2f5c5fd1  ./full/src/mitos_modules.c3
+8daf37dea4c6c669b512d19b7c9b3d289559108fff58653be3bf365a410172ac  ./full/src/mitos_net_compile.c3
+43cd8ab1473e43788a583f4e93f2c0852cb4d713bba6dfcb36235f1254a73fc1  ./full/src/mitos_net_effects.c3
+56ac5bb5ade0962d317196d3704e7243b17b6d756e7db8501db9cb4d95eb6963  ./full/src/mitos_net_host.c3
+ad99904fd00cec230159dc97ddb5d5f21db62aa5773e89e7f35d5f09d6f7922f  ./full/src/mitos_net_image.c3
+602b00b88f5a3ea8169a731862ff2985e6bd8a038d4f9747a34aa020d35deeaa  ./full/src/mitos_net_iteration.c3
+394a93bcb8cfcbf35f01eab32af485fabef88c7b3dfe439a5f32786d61f8f15c  ./full/src/mitos_net_program.c3
+5313ecd0e956b1eeb1e267543cc7b8ba68ea8ac2fc6043fd231cd99097eec95a  ./full/src/mitos_net_runtime.c3
+d668ea8c460b326b2f54b4bd2acc4439691e0d122b780cf6ecf159866acea160  ./full/src/mitos_net_values.c3
+9b5f52f334be93a075e3c014d7acf90c773573eb9c8ad8ed19cd34c61901afa1  ./full/src/mitos_parser.c3
+e9495ae074e04adc63820c70c59251b0c6c33b120a4b6b4eb83bc818c916f3b0  ./full/src/mitos_storage.c3
+170acb9933dd843d45af870c8fad9ea99c13fe707aa310a0d69610ee4a6bdadd  ./full/src/mitos_types.c3
+7bc4e42ce66c383346c6a42819e9c0a9e866c01b845c3a97490276441aa4a7e1  ./full/src/net_allocation.c3
+62d7bc43d74504baeb72891a880eac11c35b8e001d219452c11154e96e0dcfc6  ./full/src/net_model.c3
+3a6290db04c5ca6c4ddccfb2a9248e772ba4dad8d3eeb173419f0892abf8981e  ./full/src/net_operations.c3
+f4f8d72bb80273de4baac2826fb7abf62b4d98e497958dac37c9d499c05143b1  ./full/src/net_validation.c3
+4f03584e379a70d8b7132cdc2e2d579eef11da56c82285fbcbb0f599ab5b30b0  ./full/src/reductions.c3
+aabd243545244c448e73946938845d4b52c497c6f093cb8db58fb17dc1dfe3a0  ./full/src/stable_slot_arena.c3
+1d8d27142c966f495d7d1623304546c6863b34e512c6e0657de804d1f68783f0  ./pure/check-pure.sh
+13d1dfd265f9666823f9772c86a0ce7f8d4949838dcb3044c0cb5f1e20ec829c  ./pure/collections.mitos
+f58f2132f89fc74b3d3dfdb7cc855f81b69275fea3763634d03809217289f956  ./pure/core.mitos
+a3075a801636b3b686506e5ad4df9ea725831fcd1d45277ef96548cd789c3a89  ./pure/division_error.mitos
+a427375f7b81ab511415affa0e3ffa5bc7d7b24f8798f8e0e940ee47115ce498  ./pure/main.aot
+ac7fe6ce376ecb009d8456c0fdc203bbfb12e330e878e0eba340ab6853596305  ./pure/main.mitos
+102191efdc200b29648bed08dfb9da91d35c8fc8f6efb4395246c51d721ac590  ./pure/missing_dispatch.mitos
+4dcd543b5036ce392755eee66643a3022290d2b64fc75e8b9306269ee79271a9  ./pure/native.mitos
+1fae63c99e1ff5dcfb82719b122659a257fb0eea7fcaadd4a52739fcf03212f7  ./pure/native_main.mitos
+19b57b0d74817b7b0ed163193eb11daedd42871e4185291237cb316c4f6aa41e  ./pure/native_min_error.mitos
+6c738ac401b10f13a71e28f3402870a2a4a0f30079c3b3cea4a36af207b1dff9  ./pure/neg.mitos

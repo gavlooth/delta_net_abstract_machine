@@ -148,7 +148,7 @@ false pass:
 
 ```sh
 MITOS_BIN="$PWD/build/mitos" \
-MITOS_VULKAN_SHADER="$PWD/build/delta_net.spv" \
+MITOS_VULKAN_SHADER=/absolute/trusted/path/delta_net.spv \
   bash /tmp/mitos-symbolic-binary/check-all.sh
 ```
 
@@ -159,6 +159,40 @@ derived from an overridden pure-artifact producer. The inventory identifies the
 exact published bytes. Reproduction is established semantically by the functional
 checks; timestamps, platform-native output, compiler details, and embedded source
 origins mean this is not a byte-for-byte reproducible-build claim.
+
+## Capability and resource matrix (2026-09-08)
+
+The maintained CMS-3/4 checks and bounded CMS-5 evidence establish the following
+current behavior. `pass` means exact result/diagnostic verification, not a timing
+claim:
+
+| Witness | Serial | CPU4 | JIT | Vulkan | Source-free AOT |
+|---|---:|---:|---:|---:|---:|
+| Maintained State and Cells examples | pass | pass | pass | pass | pass |
+| Maintained `typed_dispatch` reflection (`42`) | pass | pass | pass | pass | pass |
+| Cell inline/tail/non-tail 8/32/128 | 7/7 | 7/7 | 7/7 | 7/7 | 7/7 |
+| Retained foreign tail 8/32/128 | 3/3 | 3/3 | 3/3 | 3/3 | not claimed |
+| Cell per-step trace | 7/7 | 7/7 | 7/7 | status 4 bound | not applicable |
+| Foreign-resource per-step trace | 3/3 | 3/3 | 3/3 | status 4 bound | not applicable |
+
+The Vulkan trace negative is deliberate and exact: `max_steps=1`,
+`max_nodes=2,000,000`, `max_metadata_bytes=268,435,456`, queue 256, and exported
+growth 72 cannot publish the trace snapshot. Normal uninterrupted device executions
+pass. Serial and Vulkan both reject duplicate cross-root affine ownership with status
+7. `DeltaHostService` registered 256 foreign resources, rejected the next
+registration, retained/released exactly 256, and rejected forged/duplicate release
+tokens. This is not a saturated runtime authority-table test and no unlimited-capacity
+claim is made.
+
+The archived full Vulkan matrix predates removal of an audit-only dead authority
+record. The final current-device witnesses use shader SHA-256
+`383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15`: the K8 Cell
+case returns `42` with two ordered commits and no live holder/resource/alias; the K8
+foreign case returns `42`, retires both requests, and performs exactly one final
+release. Full commands and limits are in
+[`CMS-5 evidence`](../../.agents/evidence/cms5/manifest.txt). This matrix verifies
+minimal reflection, immutable State/affine Cells, and bounded resource correctness;
+it makes no CPU/GPU performance or scaling claim.
 
 ## Native embedding
 
@@ -189,6 +223,10 @@ is `mitos:source:symbolic_native`, with zero effect parameters and exact I64
 parameter/result contracts. It also requires canonical symbol identity,
 operation/effect owner equality, and an external host operation. The host contract is
 pure, reentrant, any-worker, borrowed-call, with no callbacks and no resource result.
+The loaded directory may also contribute unrelated language-handled operations such
+as private `symbolic_collections.Fold.step`; they do not weaken or consume the native
+binding. The validator requires exactly one matching canonical `IO.abs`, not one
+global operation.
 This is an embedding example, not a plugin loader or a general native binding system.
 
 The normal program prints `5` (`abs(1) + abs(-4)`). The minimum fixture rejects signed

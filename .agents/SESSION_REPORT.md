@@ -2495,15 +2495,15 @@ explicitly authorized CMS item and its stated acceptance evidence.
 
 Signature: openai-codex/gpt-6-astra
 
-## 2026-09-07 — CMS-5 affine capability and resource completion
+## 2026-09-08 — CMS-5 affine capability/resource completion and CMS-2 packaging
 
 ### Authorization and scope
 
 The user explicitly reopened implementation of all maturity CMS items and the
 CPU/Vulkan scaling work. The earlier chronological entry remains an accurate
-record of the prior pause; this entry records only the bounded CMS-5
-capability/resource work completed before handing the exclusive build lease to
-CMS-2 packaging. CPU and device performance execution did not run during this
+record of the prior pause; this entry records the bounded CMS-5
+capability/resource work and the subsequent CMS-2 local packaging completion.
+CPU and device performance execution did not run during either correctness
 lease.
 
 CMS-5 exposed three connected semantic defects rather than a benchmark-only
@@ -2553,6 +2553,9 @@ parallel Cell case remains the negative ownership control.
 Raw fixtures, harnesses, commands, stdout/stderr, source hashes, and the final
 SPIR-V hash are retained under `.agents/evidence/cms5/`. The final shader hash
 is `383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15`.
+The archived full Vulkan normal matrix predates removal of the audit-only dead
+authority record; current final-device claims come from the separately pinned
+K8 Cell/foreign witnesses in that final shader manifest.
 The bounded evidence matrix is:
 
 - 28/28 normal Cell executions passed across serial, CPU4, JIT, and Vulkan for
@@ -2568,8 +2571,11 @@ The bounded evidence matrix is:
 - Serial and Vulkan both rejected duplicate cross-root ownership with status
   7. Completion-before-cancel and cancel-before-completion adverse cases
   passed, including acknowledgement-gated teardown and exactly-once release.
-- The resource table accepted 256 authorities, rejected the next, retained and
-  released exactly 256, and rejected forged and duplicate release tokens.
+- `DeltaHostService` registered 256 foreign resources, rejected the next
+  registration, retained and released exactly 256, and rejected forged and
+  duplicate release tokens. No saturated runtime authority-table case was
+  executed; the discarded audit-only record's saturation risk was source
+  analysis.
 - Six disposable Cell tail/non-tail 8/32/128 source-free AOT executions passed
   with exact `42`, `50`, `74`, and `170` results after source deletion.
 - Maintained State, Cells, and typed-dispatch/reflection examples matched
@@ -2586,7 +2592,7 @@ through depth 128, and normal uninterrupted Vulkan runs prove supported
 ownership and release behavior. No quota was lifted to manufacture a trace
 result.
 
-### Commands, final assurance, and remaining work
+### Commands and final assurance
 
 Representative retained commands include:
 
@@ -2607,13 +2613,62 @@ stateful arithmetic, `effect_abort`, `effect_multi`, `effect_parallel`,
 `storage_string`, and `storage_record` coverage. The CMS-5 correctness lease
 ended with no owned build, probe, or runtime process.
 
-CMS-2 packaging remains next and must exercise a clean consumer/source-free
-artifact workflow under its own exclusive lease. CMS-6 retains the staged,
-unapplied CPU eraser-drain candidate and earlier negative scaling baseline; its
-performance experiment has not run against this connected CMS-5 tree. CMS-7
-retains the current K8/RunStats implementation and earlier calibration
-evidence, but its final end-to-end benefit gate remains unaccepted and requires
-its separately authorized performance lease. This entry makes no performance,
-unrestricted-capacity, or unlimited-recursion claim.
+### CMS-2 packaging integration and proof
+
+`scripts/package-symbolic.sh` now publishes only to an absent output path and
+has no `--force` replacement path. It assembles in mktemp-owned directories,
+retires the AOT compiler source and publisher stage, verifies a second
+relocation, and publishes by a no-clobber move. The three modes passed:
+
+- `none`: exact nine-source pure bundle plus source-free AOT and Mitos license;
+  publishing also passed with nonexistent C3/Python paths.
+- `binary`: rebuilt `symbolic-embedding`, relocated application, and required
+  MIR/MPC redistribution notices.
+- `sources`: JSON-accounted `project.json` C3/C inputs, complete C include
+  closure and shader header, MIR/MPC sources/licenses, and a real isolated
+  native build from the relocated bundle.
+
+Each mode passed again after an independent directory rename. The pure checks
+required the exact batch-14 `SymbolicResult`, exact exit-1 MethodError/division
+families, and source-free AOT on serial, CPU4, JIT, and the actual final CMS-5
+Vulkan shader. Native binary/source checks required result 5 and the min-I64
+`IO.abs` exit-1 diagnostic on those routes. Explicitly requesting an
+unavailable shader fails rather than skipping.
+
+CMS-1's private `Fold.step` exposed an overbroad embedding assumption that the
+whole loaded program had one effect operation. Actual inventory was
+`symbolic_collections.Fold.step` plus `symbolic_native.IO.abs`. The embedding
+now scans unrelated language-handled operations while still selecting exactly
+one canonical `IO.abs` with every owner/effect-parameter/arity/exact-I64/
+external-host/source-module check intact. Wrong-owner and parameterized-IO
+fixtures still reject; only the selected `abs` slot is native-bound. This was
+an application integration fix, not a runtime change.
+
+Existing regular file, empty/nonempty directory, and live/dangling symlink
+outputs all rejected with exit 1 and preserved their targets/sentinels.
+Synchronized native-build cancellation by HUP/INT/TERM exited exactly
+129/130/143 and left no owned stage; injected binary and source-build failures
+also left no output/build residue. Exact allowlists and all manifest,
+producer, artifact, source/include, and license hashes passed. Raw commands,
+outputs, manifests, and harnesses are retained and indexed by
+`.agents/evidence/cms2/manifest.txt`.
+
+### Coverage and remaining work
+
+Implementation coverage is 100% of the three scoped CMS-5 correctness repairs
+and their bounded evidence categories, plus 100% of the three scoped CMS-2
+package modes and approved safety/relocation checks. It is not 100% of all CMS
+items, language/runtime maturity, or DR-08. CMS-3 and CMS-4 remain verified
+positions: maintained typed-dispatch reflection and State/Cells matched on all
+five functional routes without adding reflection or mutation.
+
+CMS-6 retains the staged, unapplied CPU eraser-drain candidate and earlier
+negative scaling baseline; its performance experiment has not run against
+this connected CMS-5/CMS-2 tree. CMS-7 retains the current K8/RunStats
+implementation and earlier calibration evidence, but its final end-to-end
+benefit gate remains unaccepted and requires its separately authorized
+performance lease. This entry makes no performance, unrestricted-capacity,
+unlimited-recursion, registry, network-loader, or bit-reproducible-build
+claim.
 
 Signature: openai-codex/gpt-6-astra

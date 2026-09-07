@@ -74,7 +74,7 @@ fn bool symbolic_embedding_find_abs(
 	usz* dense
 )
 {
-	if (!program || !dense || program.effects.operations.len != 1) { return false; }
+	if (!program || !dense) { return false; }
 	mitos::ModuleKey expected_native_owner = { .canonical = "mitos:source:symbolic_native" };
 	bool found;
 	foreach (index, &operation : program.effects.operations)
