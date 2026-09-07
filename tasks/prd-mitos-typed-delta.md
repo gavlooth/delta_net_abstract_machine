@@ -12,18 +12,19 @@ The [syntax reference](../mitos_syntax.md) is the canonical source-language cont
 including modules, dispatch, effects, State, Cells, spreads, arrays, iteration, and
 REPL behavior. This document specifies the shared architecture and safety obligations.
 [Delta nets](../docs/DELTA_NETS.md) describes the sharing calculus.
-The [runtime roadmap](../docs/DELTA_RUNTIME_PLAN.md) specifies the planned executable-net
-backend and its acceptance gates; **DR-00 through DR-08 remain unaccepted**.
+The [runtime roadmap](../docs/DELTA_RUNTIME_PLAN.md) specifies the executable-net
+backends and their acceptance gates. Milestone status follows its dated evidence;
+DR-08 performance and worker-scaling acceptance remains unproved.
 
-Today, the practical runtime recursively evaluates `DeltaNode`s and reifies the
-result into a net. Local interactions are coordinator-serialized. Neither an owned
-`NetImage`, explicit `parallel` roots, nor MIR specialization establishes an automatic
-parallel net reducer. The target is ordinary source lowered to sharing-preserving
-executable Delta nets, evaluated by a serial reference, automatic parallel CPU, and
-capability-validated Vulkan-compute backend. General independent native-library calls
-must also overlap automatically on CPU under explicit contracts. Opaque Vulkan FFI,
-whole-program branch cloning, or scheduling only explicit roots cannot satisfy that
-roadmap.
+Today, ordinary source lowers to sharing-preserving executable Delta nets.
+The serial reducer, automatic CPU scheduler, MIR specialization, source-free AOT,
+and capability-validated Vulkan compute consume that graph image; no recursive
+`DeltaNode` evaluator or result-reification path remains. Direct, mutual, closure,
+and generic recursion continue through graph rewrites without adding C/C3 source
+call frames, and eligible fixed-state tail calls retire completed Demand and
+result-contract continuations. General imported native calls use the same host ABI
+and explicit scheduling/ownership contracts. Opaque Vulkan FFI, whole-program
+branch cloning, or scheduling only explicit roots still cannot satisfy the roadmap.
 
 ## Language requirements
 

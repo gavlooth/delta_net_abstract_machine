@@ -1356,7 +1356,7 @@ fn bool method_more_specific(
 	return strict;
 }
 
-fn void append_concrete_tuple(TypeRegistry* registry, DString* message, TypeId[] actual) @private
+fn void append_concrete_tuple(TypeRegistry* registry, DString* message, TypeId[] actual)
 {
 	message.append_string("(");
 	foreach (index, type : actual)
@@ -1399,7 +1399,7 @@ fn void append_method_pattern(TypeRegistry* registry, DString* output, MethodTyp
 	}
 }
 
-fn void append_method_signature(TypeRegistry* registry, DString* output, String name, MethodDescriptor* method) @private
+fn void append_method_signature(TypeRegistry* registry, DString* output, String name, MethodDescriptor* method)
 {
 	output.append_string(name);
 	output.append_string("(");

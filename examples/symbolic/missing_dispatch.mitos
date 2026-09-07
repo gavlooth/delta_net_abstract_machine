@@ -1,0 +1,7 @@
+module symbolic_missing_dispatch
+import "core.mitos" as core
+import "neg.mitos" as neg
+
+main() of I64:
+  core.combine(core.Lit(1), neg.Neg(core.Lit(2)))
+end

@@ -118,6 +118,244 @@ fn NetRef delta_net_stage_continuation(DeltaNetRuntime* runtime, DeltaNetStage* 
  return box;
 }
 
+fn bool delta_net_tail_assignment_path(Net* net, NetRef from, NetRef to,
+ DeltaNetAssignment* expected = null, usz expected_count = 0)
+{
+ NetRef peer = delta_net_peer(net, from);
+ for (usz index = 0; index <= DELTA_NET_MAX_ASSIGNMENTS; index++)
+ {
+  if (peer == to) { return !expected || index == expected_count; }
+  if (peer == INVALID_NET_REF || !net.ports.contains_ref(peer)) { return false; }
+  NetRef wrapper_ref = net.ports.get_ref(peer).node_id;
+  if (!net.nodes.contains_ref(wrapper_ref)
+   || net.nodes.get_ref(wrapper_ref).type != NET_BRANCH_AGENT) { return false; }
+  PracticalAgent* wrapper = &net.nodes.get_ref(wrapper_ref).agent.practical;
+  if (peer != wrapper.principal || wrapper.auxiliaries.len != 1 || wrapper.payload <= 0)
+  { return false; }
+  if (expected && (index >= expected_count
+   || wrapper.payload != (long)expected[index].origin
+   || wrapper.occurrence_order != expected[index].branch)) { return false; }
+  peer = delta_net_peer(net, wrapper.auxiliaries[0]);
+ }
+ return false;
+}
+
+// A coordinator-prepared call may receive a generated continuation after
+// practical sharing copied its Function box. Each copied body port is then
+// carried through an unobservable unary Replicator. The carrier is semantic
+// level metadata, not a new continuation, so recognize only that exact
+// auxiliary-to-principal chain before checking the generated body shape.
+fn NetRef delta_net_tail_first_fan(DeltaNetRuntime* runtime, NetRef function,
+ NetRef[] carriers = {}, usz* carrier_count = null)
+{
+ Net* net = runtime.net;
+ if (carrier_count) *carrier_count = 0;
+ if (!net.nodes.contains_ref(function) || net.nodes.get_ref(function).type != NET_FUNCTION_AGENT)
+ { return INVALID_NET_REF; }
+ PracticalAgent* box = &net.nodes.get_ref(function).agent.practical;
+ if (box.descriptor != runtime.image.continuation_signature || box.auxiliaries.len != 1)
+ { return INVALID_NET_REF; }
+ NetRef port = delta_net_peer(net, box.auxiliaries[0]);
+ usz count = 0;
+ for (usz visited = 0; visited <= DELTA_NET_MAX_ASSIGNMENTS; visited++)
+ {
+  if (port == INVALID_NET_REF || !net.ports.contains_ref(port)) { return INVALID_NET_REF; }
+  NetRef reference = net.ports.get_ref(port).node_id;
+  if (!net.nodes.contains_ref(reference)) { return INVALID_NET_REF; }
+  Node* node = net.nodes.get_ref(reference);
+  if (node.type == FAN)
+  {
+   if (port != node.agent.fan.principal) { return INVALID_NET_REF; }
+   if (carrier_count) *carrier_count = count;
+   return reference;
+  }
+  if (visited == DELTA_NET_MAX_ASSIGNMENTS || node.type != REPLICATOR) { return INVALID_NET_REF; }
+  Replicator* carrier = &node.agent.replicator;
+  if (carrier.observable || carrier.status != UNPAIRED || carrier.auxiliaries.len != 1
+   || port != carrier.auxiliaries[0]
+   || net.ports.get_ref(port).slot.type != AUXILIARY
+   || net.ports.get_ref(port).slot.properties.value.position != 0)
+  { return INVALID_NET_REF; }
+  if (carriers.len)
+  {
+   if (count >= (usz)carriers.len) { return INVALID_NET_REF; }
+   carriers[(sz)count] = reference;
+  }
+  count++;
+  port = delta_net_peer(net, carrier.principal);
+ }
+ return INVALID_NET_REF;
+}
+
+// Collapse repeated practical-sharing carriers to one equivalent carrier at
+// the call rule's coordinator commit boundary. The inner carrier survives and
+// receives the composed auxiliary delta exactly as the core merge rule would;
+// no worker mutates or retains this external continuation state.
+fn bool delta_net_compact_tail_carriers(DeltaNetRuntime* runtime, NetRef function,
+ bool commit)
+{
+ NetRef[DELTA_NET_MAX_ASSIGNMENTS] carriers @noinit;
+ usz count = 0;
+ if (delta_net_tail_first_fan(runtime, function, carriers[..], &count) == INVALID_NET_REF)
+ { return false; }
+ if (count < 2) { return true; }
+ int128 delta = 0;
+ foreach (reference : carriers[:(sz)count])
+ {
+  Replicator* carrier = &runtime.net.nodes.get_ref(reference).agent.replicator;
+  delta += (int128)runtime.net.ports.get_ref(carrier.auxiliaries[0])
+   .slot.properties.value.delta_level;
+  if (delta < (int128)long::min || delta > (int128)long::max) { return false; }
+ }
+ if (!commit) { return true; }
+ Net* net = runtime.net;
+ for (usz index = 0; index + 1 < count; index++)
+ {
+  NetRef outer_ref = carriers[(sz)index];
+  NetRef inner_ref = carriers[(sz)index + 1];
+  Replicator* outer = &net.nodes.get_ref(outer_ref).agent.replicator;
+  Replicator* inner = &net.nodes.get_ref(inner_ref).agent.replicator;
+  NetRef outer_aux = outer.auxiliaries[0];
+  NetRef inner_aux = inner.auxiliaries[0];
+  NetRef outer_principal = outer.principal;
+  assert(delta_net_peer(net, inner_aux) == outer_principal
+   && delta_net_peer(net, outer_principal) == inner_aux);
+  int128 combined = (int128)net.ports.get_ref(inner_aux).slot.properties.value.delta_level
+   + (int128)net.ports.get_ref(outer_aux).slot.properties.value.delta_level;
+  Port* transferred = net.ports.get_ref(outer_aux);
+  transferred.node_id = inner_ref;
+  transferred.slot.properties.value.position = 0;
+  transferred.slot.properties.value.delta_level = (long)combined;
+  inner.auxiliaries[0] = outer_aux;
+  outer.auxiliaries[0] = inner_aux;
+  NetRef bridge = net.ports.get_ref(inner_aux).wire_id;
+  net.wires.erase(bridge);
+  net.ports.erase(inner_aux);
+  net.ports.erase(outer_principal);
+  (void)destroy_node_record(net, outer_ref);
+ }
+ return true;
+}
+
+fn NetRef delta_net_tail_assertion_body(DeltaNetRuntime* runtime, NetRef function)
+{
+ Net* net = runtime.net;
+ NetRef first_ref = delta_net_tail_first_fan(runtime, function);
+ if (first_ref == INVALID_NET_REF) { return INVALID_NET_REF; }
+ Fan* first = &net.nodes.get_ref(first_ref).agent.fan;
+ NetRef second_port = delta_net_peer(net, first.left);
+ if (second_port == INVALID_NET_REF || !net.ports.contains_ref(second_port)) { return INVALID_NET_REF; }
+ NetRef second_ref = net.ports.get_ref(second_port).node_id;
+ if (!net.nodes.contains_ref(second_ref) || net.nodes.get_ref(second_ref).type != FAN) { return INVALID_NET_REF; }
+ Fan* second = &net.nodes.get_ref(second_ref).agent.fan;
+ if (second_port != second.principal) { return INVALID_NET_REF; }
+ NetRef operation_port = delta_net_peer(net, second.left);
+ NetRef value_port = delta_net_peer(net, first.right);
+ NetRef handler_port = delta_net_peer(net, second.right);
+ if (operation_port == INVALID_NET_REF || value_port == INVALID_NET_REF
+  || handler_port == INVALID_NET_REF || !net.ports.contains_ref(operation_port)
+  || !net.ports.contains_ref(value_port) || !net.ports.contains_ref(handler_port))
+ { return INVALID_NET_REF; }
+ NetRef operation_ref = net.ports.get_ref(operation_port).node_id;
+ NetRef value_ref = net.ports.get_ref(value_port).node_id;
+ NetRef handler_ref = net.ports.get_ref(handler_port).node_id;
+ if (!net.nodes.contains_ref(operation_ref) || !net.nodes.contains_ref(value_ref)
+  || !net.nodes.contains_ref(handler_ref)
+  || net.nodes.get_ref(operation_ref).type != NET_OPERATION_AGENT
+  || net.nodes.get_ref(value_ref).type != REPLICATOR
+  || net.nodes.get_ref(handler_ref).type != REPLICATOR) { return INVALID_NET_REF; }
+ PracticalAgent* operation = &net.nodes.get_ref(operation_ref).agent.practical;
+ Replicator* value = &net.nodes.get_ref(value_ref).agent.replicator;
+ Replicator* handler = &net.nodes.get_ref(handler_ref).agent.replicator;
+ return operation_port == operation.principal
+  && operation.descriptor == runtime.image.result_assertion
+  && operation.auxiliaries.len == 3
+  && value_port == value.principal && handler_port == handler.principal
+  && !value.observable && !handler.observable
+  && value.auxiliaries.len == 1 && handler.auxiliaries.len == 1
+  && delta_net_tail_assignment_path(net, operation.auxiliaries[0], value.auxiliaries[0])
+  && delta_net_peer(net, handler.auxiliaries[0]) == operation.auxiliaries[2]
+  ? operation_ref : INVALID_NET_REF;
+}
+
+fn NetRef delta_net_tagged_tail_continuation(DeltaNetRuntime* runtime, NetRef continuation)
+{
+ Net* net = runtime.net;
+ NetRef function = delta_net_unwrap(net, continuation);
+ if (function != continuation || !net.nodes.contains_ref(function)
+  || net.nodes.get_ref(function).type != NET_FUNCTION_AGENT) { return INVALID_NET_REF; }
+ PracticalAgent* box = &net.nodes.get_ref(function).agent.practical;
+ return box.descriptor == runtime.image.continuation_signature
+  && box.auxiliaries.len == 1 && box.payload > 0
+  && delta_net_tail_assertion_body(runtime, function) != INVALID_NET_REF
+  ? function : INVALID_NET_REF;
+}
+
+fn bool delta_net_tail_assignments_equal(DeltaNetRuntime* runtime, NetRef function,
+ DeltaNetAssignment[] assignments)
+{
+ NetRef operation_ref = delta_net_tail_assertion_body(runtime, function);
+ if (operation_ref == INVALID_NET_REF) { return false; }
+ Net* net = runtime.net;
+ NetRef first_ref = delta_net_tail_first_fan(runtime, function);
+ if (first_ref == INVALID_NET_REF) { return false; }
+ Fan* first = &net.nodes.get_ref(first_ref).agent.fan;
+ Replicator* value = &net.nodes.get_ref(net.ports.get_ref(
+  delta_net_peer(net, first.right)).node_id).agent.replicator;
+ PracticalAgent* operation = &net.nodes.get_ref(operation_ref).agent.practical;
+ return delta_net_tail_assignment_path(net, operation.auxiliaries[0],
+  value.auxiliaries[0], assignments.len ? &assignments[0] : null, (usz)assignments.len);
+}
+
+
+fn bool delta_net_drop_tail_assertion(DeltaNetRuntime* runtime, NetRef function)
+{
+ Net* net = runtime.net;
+ NetRef operation_ref = delta_net_tail_assertion_body(runtime, function);
+ NetRef[DELTA_NET_MAX_ASSIGNMENTS] carriers @noinit;
+ usz carrier_count = 0;
+ NetRef first_ref = delta_net_tail_first_fan(runtime, function, carriers[..], &carrier_count);
+ if (operation_ref == INVALID_NET_REF || first_ref == INVALID_NET_REF) { return false; }
+ PracticalAgent* box = &net.nodes.get_ref(function).agent.practical;
+ Fan* first = &net.nodes.get_ref(first_ref).agent.fan;
+ NetRef second_ref = net.ports.get_ref(delta_net_peer(net, first.left)).node_id;
+ Fan* second = &net.nodes.get_ref(second_ref).agent.fan;
+ PracticalAgent* operation = &net.nodes.get_ref(operation_ref).agent.practical;
+ NetRef value_ref = net.ports.get_ref(delta_net_peer(net, first.right)).node_id;
+ NetRef handler_ref = net.ports.get_ref(delta_net_peer(net, second.right)).node_id;
+ Replicator* value = &net.nodes.get_ref(value_ref).agent.replicator;
+ NetRef assignment_port = delta_net_peer(net, operation.auxiliaries[0]);
+ splice(net, box.principal, operation.auxiliaries[1]);
+ while (assignment_port != value.auxiliaries[0])
+ {
+  NetRef wrapper_ref = net.ports.get_ref(assignment_port).node_id;
+  NetRef next = delta_net_peer(net,
+   net.nodes.get_ref(wrapper_ref).agent.practical.auxiliaries[0]);
+  destroy_node(net, wrapper_ref);
+  assignment_port = next;
+ }
+ destroy_node(net, operation_ref);
+ destroy_node(net, value_ref);
+ destroy_node(net, handler_ref);
+ destroy_node(net, second_ref);
+ destroy_node(net, first_ref);
+ foreach (carrier : carriers[:(sz)carrier_count]) destroy_node(net, carrier);
+ destroy_node(net, function);
+ return true;
+}
+
+fn NetRef delta_net_reusable_tail_continuation(DeltaNetRuntime* runtime,
+ NetRef continuation, mitos::TypeId expected, DeltaNetAssignment[] assignments)
+{
+ NetRef function = delta_net_tagged_tail_continuation(runtime, continuation);
+ return function != INVALID_NET_REF
+  && runtime.net.nodes.get_ref(function).agent.practical.payload == (long)expected
+  && delta_net_tail_assignments_equal(runtime, function, assignments)
+  && delta_net_compact_tail_carriers(runtime, function, false)
+  ? function : INVALID_NET_REF;
+}
+
+
 fn NetRef delta_net_stage_identity(DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef* value_port = null)
 {
  Net* net = runtime.net;
@@ -251,6 +489,30 @@ fn bool delta_net_instantiate(DeltaNetRuntime* runtime, Net* prototype, NetRef r
  return true;
 }
 
+
+// A tail result may cross several consecutive Demand adapters when strict
+// argument work (for example `value + 0`) completed before the next call.
+// They carry no value, contract, effect, or authority of their own. Collect
+// only the exact principal-to-auxiliary chain so the coordinator commit can
+// splice the completed activation frontier without touching pending work.
+fn sz delta_net_operation_demands(Net* net, PracticalAgent* operation, NetRef[] demands)
+{
+ NetRef port = delta_net_peer(net, operation.principal);
+ usz count = 0;
+ while (port != INVALID_NET_REF && net.ports.contains_ref(port))
+ {
+  NetRef reference = net.ports.get_ref(port).node_id;
+  if (!net.nodes.contains_ref(reference)
+   || net.nodes.get_ref(reference).type != NET_DEMAND_AGENT) { return (sz)count; }
+  PracticalAgent* demand = &net.nodes.get_ref(reference).agent.practical;
+  if (port != demand.principal || demand.auxiliaries.len != 1
+   || count >= (usz)demands.len) { return -1; }
+  demands[(sz)count++] = reference;
+  port = delta_net_peer(net, demand.auxiliaries[0]);
+ }
+ return (sz)count;
+}
+
 fn DeltaLeafResult delta_net_demand_rule(DeltaNetRuntime* runtime, NetRef reference, bool commit)
 {
  Net* net = runtime.net;
@@ -363,8 +625,9 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   foreach (port : box.auxiliaries[1..])
   { provenance_values[provenance_count++] = delta_net_value_at(net, port); }
  }
- sz coordinates = delta_net_result_assignment_count(runtime, provenance_values[:(sz)provenance_count]);
- if (coordinates < 0) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+ DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] result_assignments @noinit;
+ sz coordinates = delta_net_result_assignments(runtime, provenance_values[:(sz)provenance_count],
+  result_assignments[..]);
  usz staging = applications * 2 + (usz)signature.type_variables.len + 6 + (usz)coordinates;
  DeltaLeafResult result = { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF,
   .nodes = staging, .ports = staging * 4, .wires = staging * 4,
@@ -417,7 +680,36 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  }
  NetRef assertion = INVALID_NET_REF;
  NetRef return_function = INVALID_NET_REF;
- if (!signature.internal && (result_type != mitos::TYPE_ID_ANY || coordinates))
+ NetRef continuation = !signature.internal
+  ? delta_net_value_at(net, operation.auxiliaries[operands]) : INVALID_NET_REF;
+ NetRef tagged_tail_continuation = continuation != INVALID_NET_REF
+  ? delta_net_tagged_tail_continuation(runtime, continuation) : INVALID_NET_REF;
+ NetRef reused_tail_continuation = delta_net_reusable_tail_continuation(runtime,
+  continuation, result_type, result_assignments[:coordinates]);
+ NetRef[1024] redundant_tail_contracts @noinit;
+ usz redundant_tail_contract_count = 0;
+ usz visited_tail_contract_count = 0;
+ if (tagged_tail_continuation != INVALID_NET_REF
+  && reused_tail_continuation == INVALID_NET_REF
+  && result_type != mitos::TYPE_ID_ANY)
+ {
+  NetRef cursor = tagged_tail_continuation;
+  while (cursor != INVALID_NET_REF
+   && visited_tail_contract_count++ < redundant_tail_contracts.len
+   && redundant_tail_contract_count < redundant_tail_contracts.len)
+  {
+   PracticalAgent* pending = &net.nodes.get_ref(cursor).agent.practical;
+   NetRef pending_assertion = delta_net_tail_assertion_body(runtime, cursor);
+   NetRef downstream = delta_net_value_at(net,
+    net.nodes.get_ref(pending_assertion).agent.practical.auxiliaries[1]);
+   if (mitos::type_is_subtype(&runtime.program.types,
+    result_type, (mitos::TypeId)pending.payload)
+    && delta_net_tail_assignments_equal(runtime, cursor, result_assignments[:coordinates]))
+   { redundant_tail_contracts[redundant_tail_contract_count++] = cursor; }
+   cursor = delta_net_tagged_tail_continuation(runtime, downstream);
+  }
+ }
+ if (!signature.internal && reused_tail_continuation == INVALID_NET_REF)
  {
   assertion = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 3, 0,
    (long)result_type, runtime.image.result_assertion));
@@ -425,12 +717,24 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   net.nodes.get_ref(assertion).agent.practical.semantic_id = span;
   return_function = delta_net_stage_continuation(runtime, &stage, assertion, 0, 2);
   if (return_function == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+  PracticalAgent* staged_continuation = &net.nodes.get_ref(return_function).agent.practical;
+  staged_continuation.payload = (long)result_type;
+  staged_continuation.semantic_id = span;
   if (!delta_net_stage_result_assignments(runtime, &stage,
    net.nodes.get_ref(assertion).agent.practical.auxiliaries[0], provenance_values[:(sz)provenance_count]))
   { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  }
+ NetRef[1024] tail_demands @noinit;
+ sz tail_demand_count = tagged_tail_continuation != INVALID_NET_REF
+  ? delta_net_operation_demands(net, operation, tail_demands[..]) : 0;
+ if (tail_demand_count < 0) { tail_demand_count = 0; }
  if (!net.wires.try_reserve(applications + (usz)signature.type_variables.len + 1))
  { return delta_net_rule_error(runtime, "could not reserve Function application wires", span); }
+ if (reused_tail_continuation != INVALID_NET_REF
+  && !delta_net_compact_tail_carriers(runtime, reused_tail_continuation, true))
+ { return delta_net_rule_error(runtime, "prepared tail continuation changed before commit", span); }
+ foreach (redundant : redundant_tail_contracts[:redundant_tail_contract_count])
+ { (void)delta_net_drop_tail_assertion(runtime, redundant); }
  for (usz index = 1; index < applications; index++)
  { connect(net, net.nodes.get_ref(calls[index - 1]).agent.fan.left, net.nodes.get_ref(calls[index]).agent.fan.principal); }
  foreach (index, type_value : type_values[:signature.type_variables.len])
@@ -443,9 +747,22 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   if (return_function != INVALID_NET_REF && index == operands)
   {
    connect(net, delta_net_principal(net, return_function), target);
-   (void)delta_net_move_port(net, operation.auxiliaries[index], net.nodes.get_ref(assertion).agent.practical.auxiliaries[1]);
+   (void)delta_net_move_port(net, operation.auxiliaries[index],
+    net.nodes.get_ref(assertion).agent.practical.auxiliaries[1]);
   }
   else { (void)delta_net_move_port(net, operation.auxiliaries[index], target); }
+ }
+ if (reused_tail_continuation != INVALID_NET_REF)
+ {
+  net.nodes.get_ref(reused_tail_continuation).agent.practical.semantic_id = span;
+  NetRef reused_assertion = delta_net_tail_assertion_body(runtime, reused_tail_continuation);
+  net.nodes.get_ref(reused_assertion).agent.practical.semantic_id = span;
+ }
+ foreach (tail_demand : tail_demands[:tail_demand_count])
+ {
+  PracticalAgent* demand = &net.nodes.get_ref(tail_demand).agent.practical;
+  splice(net, demand.principal, demand.auxiliaries[0]);
+  destroy_node(net, tail_demand);
  }
  for (usz index = 1; index < (usz)box.auxiliaries.len; index++)
  { (void)delta_net_move_port(net, box.auxiliaries[index], arguments[index - 1]); }
@@ -465,7 +782,7 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
 {
  Net* net = runtime.net;
  PracticalAgent* operation = &net.nodes.get_ref(reference).agent.practical;
- DeltaNetOperation* metadata = &runtime.image.operations[operation.descriptor];
+ DeltaNetOperation metadata = runtime.image.operations[operation.descriptor];
  uint span = metadata.span ? metadata.span : operation.semantic_id;
  if (metadata.internal || metadata.arity > 256 || operation.auxiliaries.len != (sz)metadata.arity + 2
   || metadata.target >= (usz)runtime.program.methods.generics.len())

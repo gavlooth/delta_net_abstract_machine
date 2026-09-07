@@ -142,6 +142,60 @@ end
 	);
 }
 
+fn void typed_binding_contracts_survive_unannotated_and_any_result_roots() @test
+{
+ assert_result_execution(
+  `identity(value):
+  checked of I64 := value
+  checked
+end
+main():
+  identity("wrong")
+end
+`, false);
+ assert_result_execution(
+  `identity(value) of Any:
+  checked of I64 := value
+  checked
+end
+main():
+  identity("wrong")
+end
+`, false);
+ assert_result_execution(
+  `main():
+  action := do(value):
+    checked of I64 := value
+    checked
+  end
+  action("wrong")
+end
+`, false);
+}
+
+fn void declared_result_provenance_must_match_source_and_typed_ir() @test
+{
+ String[2] sources = {
+  "main():\n  1\nend\n",
+  "main() of I64:\n  1\nend\n",
+ };
+ foreach (index, source : sources)
+ {
+  MitosParseResult parsed = mitos::parse_program(source, mem);
+  defer parsed.deinit();
+  assert(parsed.ok());
+  DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+  defer lowered.deinit();
+  assert(lowered.ok());
+  assert(lowered.program.method_roots.len == 1);
+  lowered.program.method_roots[0].has_declared_result = index == 0;
+  DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+   &lowered.program, &parsed.program, mem);
+  defer compiled.deinit();
+  assert(!compiled.ok());
+ }
+}
+
 fn void result_proofs_do_not_treat_lifted_static_types_as_scalar_values() @test
 {
 	assert_result_execution(

@@ -1,0 +1,58 @@
+{
+  "langrev": "1",
+  "dependency-search-paths": [ "../../lib" ],
+  "dependencies": [ "mpc" ],
+  "sources": [],
+  "c-sources": [
+    "../../lib/mir/mir.c",
+    "../../lib/mir/mir-gen.c",
+    "../../csource/mitos_mir_bridge.c",
+    "../../csource/mitos_vulkan_bridge.c",
+    "../../csource/mitos_vulkan_net.c"
+  ],
+  "c-include-dirs": [ "../../lib/mir", "../../csource" ],
+  "linked-libraries": [ "dl" ],
+  "cflags": "-std=gnu11 -D_GNU_SOURCE -include stdarg.h -include alloca.h",
+  "build-dir": "build",
+  "output": "build",
+  "targets": {
+    "symbolic-embedding": {
+      "type": "executable",
+      "name": "symbolic-embedding",
+      "sources-override": [
+        "../../src/delta_cpu.c3",
+        "../../src/delta_serial.c3",
+        "../../src/delta_vulkan.c3",
+        "../../src/delta_vulkan_effects.c3",
+        "../../src/delta_vulkan_image.c3",
+        "../../src/mitos_aot.c3",
+        "../../src/mitos_core.c3",
+        "../../src/mitos_delta_lower.c3",
+        "../../src/mitos_delta_program.c3",
+        "../../src/mitos_dispatch.c3",
+        "../../src/mitos_effects.c3",
+        "../../src/mitos_jit.c3",
+        "../../src/mitos_mir.c3",
+        "../../src/mitos_modules.c3",
+        "../../src/mitos_net_compile.c3",
+        "../../src/mitos_net_effects.c3",
+        "../../src/mitos_net_image.c3",
+        "../../src/mitos_net_iteration.c3",
+        "../../src/mitos_net_program.c3",
+        "../../src/mitos_net_runtime.c3",
+        "../../src/mitos_net_values.c3",
+        "../../src/mitos_parser.c3",
+        "../../src/mitos_net_host.c3",
+        "../../src/mitos_storage.c3",
+        "../../src/mitos_types.c3",
+        "../../src/net_allocation.c3",
+        "../../src/net_model.c3",
+        "../../src/net_operations.c3",
+        "../../src/net_validation.c3",
+        "../../src/reductions.c3",
+        "../../src/stable_slot_arena.c3",
+        "native_embedding.c3"
+      ]
+    }
+  }
+}

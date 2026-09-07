@@ -1943,3 +1943,322 @@ Signature: openai-codex/gpt-6-astra
 - Preserve return contracts, deterministic failures, lexical effects, and affine lifetimes while establishing that guarantee; do not drop checks or classify every syntactically final call as disposable continuation work. This is a proposed recursion/resource semantics gate, not a throughput benchmark or authorization to resume CPU/Vulkan tuning. No new runtime proof or implementation was performed in this clarification.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-07 — Recursion and bounded tail-live-space cross-route acceptance
+
+- Objective/workspace: close the recursion correctness and tail-live-space gate
+  without adding a trampoline, disabling CPU parallelism, raising limits, adding
+  a fallback evaluator, or resuming performance work.
+- Final implementation files: `src/mitos_net_runtime.c3`,
+  `csource/mitos_vulkan_practical.inc`,
+  `test/runtime_contract_test.c3`, `mitos_syntax.md`, and
+  `docs/DELTA_RUNTIME_PLAN.md`. The pre-existing compiler provenance, indexed
+  diagnostic, symbolic application, native binding, and generated shader work
+  remain part of the same clean cutover.
+- Defect reproduction: automatic CPU4 direct recursion at graph-step budgets
+  128/1,024 retained node slots 130/867, Demand nodes 14/95, result checks
+  12/94, and generated continuations 13/95. In-flight, retained, and owned host
+  state were zero. This was completed-activation retention, not input growth.
+- Precise carrier cause: coordinator preparation can publish an external
+  `NET_CALL` after practical sharing copies its generated result-continuation
+  `Function`. The copy's body is carried through an unobservable, `UNPAIRED`,
+  arity-one Replicator from the Function auxiliary to the original body
+  principal. The old matcher required the first Fan immediately, so the copied
+  but semantically identical continuation was ineligible.
+- Small repair: the coordinator call commit recognizes only a bounded exact
+  auxiliary-to-principal chain with those carrier guards. Repeated carriers are
+  composed in place with the core merge law, including checked signed delta
+  addition; one carrier is preserved when its nonzero level is semantic. No
+  worker mutates external continuation state and worker count remains four.
+  A tagged generated tail result also permits splicing only its exact
+  consecutive Demand-adapter frontier. The shared indexed C/GLSL rule performs
+  the same guarded recognition and drops that Demand frontier before moving the
+  operation principal.
+- Permanent regression:
+  `automatic_cpu_tail_calls_compact_prepared_continuation_carriers` exercises
+  CPU4 direct recursion and `loop(value + 0)` at 128/1,024 steps and asserts
+  bounded node-slot, Demand, result-check, and continuation state. This is a
+  consumer-visible resource invariant that failed on both defects.
+
+### Exact Mitos witnesses
+
+Direct:
+
+```text
+loop(value of I64) of I64:
+  loop(value)
+end
+main() of I64:
+  loop(42)
+end
+```
+
+Unannotated/default result:
+
+```text
+loop(value):
+  loop(value)
+end
+main():
+  loop(42)
+end
+```
+
+Explicit `Any`:
+
+```text
+loop(value of Any) of Any:
+  loop(value)
+end
+main() of Any:
+  loop(42)
+end
+```
+
+Mutual:
+
+```text
+left(value of I64) of I64:
+  right(value)
+end
+right(value of I64) of I64:
+  left(value)
+end
+main() of I64:
+  left(42)
+end
+```
+
+Captured closure:
+
+```text
+spin(action of Function, value of I64) of I64:
+  action(action, value)
+end
+main() of I64:
+  spin(do(self of Function, value of I64) of I64:
+    spin(self, value)
+  end, 42)
+end
+```
+
+Two-type multiple dispatch:
+
+```text
+type Left
+type Right
+turn(first of Left, second of Right) of I64:
+  turn(second, first)
+end
+turn(first of Right, second of Left) of I64:
+  turn(second, first)
+end
+main() of I64:
+  turn(Left(), Right())
+end
+```
+
+Alternating compatible result contracts:
+
+```text
+abstract Animal
+type Dog is Animal
+call(action of Function) of Any:
+  action(action)
+end
+left(action of Function) of Animal:
+  call(action)
+end
+main() of Animal:
+  left(do(self of Function) of Dog:
+    left(self)
+  end)
+end
+```
+
+Fixed same-origin assignment:
+
+```text
+loop(value of I64) of I64:
+  loop(value)
+end
+main() of I64:
+  loop(spread(1, 2))
+end
+```
+
+Fixed-size tail arithmetic and JIT-native leaf:
+
+```text
+loop(value of I64) of I64:
+  loop(value + 0)
+end
+main() of I64:
+  loop(42)
+end
+```
+
+Non-tail positive control:
+
+```text
+loop(value):
+  loop(value) + 1
+end
+main():
+  loop(42)
+end
+```
+
+### Reproduction commands and acceptance
+
+All C3 throwaway probes were compiled with assertions active:
+
+```sh
+/home/heefoo/.c3/c3c -O2 --safe=yes --single-module=yes \
+  --build-dir /tmp/mitos-cross-route-proof-build \
+  --output-dir /tmp/mitos-cross-route-proof-bin \
+  --sources /tmp/mitos-cross-route-tail-probe.c3 \
+  --test-filter cross_route_tail_probe --test-show-output test
+
+/home/heefoo/.c3/c3c -O2 --safe=yes --single-module=yes \
+  --build-dir /tmp/mitos-aot-tail-final-build \
+  --output-dir /tmp/mitos-aot-tail-final-bin \
+  --sources /tmp/mitos-aot-tail-probe.c3 \
+  --test-filter aot_source_free_tail_probe --test-show-output test
+
+/home/heefoo/.c3/c3c -O2 --safe=yes --single-module=yes \
+  --build-dir /tmp/mitos-indexed-tail-add-fixed-build \
+  --output-dir /tmp/mitos-indexed-tail-add-fixed-bin \
+  --sources /tmp/mitos-indexed-tail-add-probe.c3 \
+  --test-filter indexed_tail_add_probe --test-show-output test
+
+python3 tools/build_delta_shader.py \
+  -o /tmp/mitos-recursion-vulkan/delta_net.spv
+/tmp/mitos-vulkan-tail-bin/testrun \
+  --test-filter vulkan_tail_probe --test-show-output
+/tmp/mitos-vulkan-composition-bin/testrun \
+  --test-filter vulkan_tail_probe --test-show-output
+/tmp/mitos-vulkan-tail-add-bin/testrun \
+  --test-filter vulkan_tail_add_probe --test-show-output
+
+/home/heefoo/.c3/c3c -O2 --safe=yes --single-module=yes \
+  --build-dir /tmp/mitos-vulkan-explicit-any-build \
+  --output-dir /tmp/mitos-vulkan-explicit-any-bin \
+  --sources /tmp/mitos-vulkan-explicit-any-probe.c3 \
+  --test-filter vulkan_explicit_any_probe --test-show-output test
+```
+
+Every nonterminating run ended normally at
+`DELTA_REDUCTION_STEP_LIMIT`. Tail witnesses were accepted when node/port/wire
+slot samples at 1,024 remained within +24/+64/+32 of the 128 sample. The
+non-tail control had to exceed four times both node slots and Demand nodes.
+Counts below are exact 128/1,024 node-slot samples:
+
+| route | direct | default | explicit Any | mutual | closure | dispatch | alternating | same origin | tail add | non-tail |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| serial1 | 31/31 | 31/31 | 31/31 | 31/31 | 78/78 | 66/66 | 50/50 | 60/60 | 39/39 | 258/1,949 |
+| CPU4 | 33/33 | 33/33 | 33/33 | 33/33 | 86/86 | 74/74 | 60/60 | 65/65 | 42/42 | 259/1,950 |
+| attached JIT | 33/33 | 33/33 | 33/33 | 33/33 | 86/86 | 74/74 | 60/60 | 65/65 | 42/42 | 259/1,950 |
+| source-free AOT | 33/33 | 33/33 | 33/33 | 33/33 | 86/86 | 74/74 | 60/60 | 65/65 | 42/42 | 259/1,950 |
+| actual Vulkan | 28/25 | 28/25 | 28/25 | 28/25 | 42/38 | 37/37 | 32/42 | 57/53 | 24/32 | 256/1,950 |
+
+The final actual-Vulkan base witness named `any` is the unannotated/default
+source above. It is not the explicit-`Any` case. The separate rebuilt-shader
+explicit-`Any` run reported 28/25 node slots, Demand 2/1, checks 1/1,
+continuations 2/2, dispatches 6/48, and exact device steps 128/1,024.
+
+Exact tail-add state:
+
+| route | nodes | node slots | ports | port slots | wires | wire slots | Demand | checks | continuations |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| serial1 128 | 22 | 39 | 50 | 97 | 25 | 46 | 2 | 1 | 2 |
+| serial1 1,024 | 30 | 39 | 66 | 97 | 33 | 46 | 2 | 1 | 3 |
+| CPU4/JIT/AOT 128 | 23 | 42 | 52 | 103 | 26 | 47 | 2 | 1 | 2 |
+| CPU4/JIT/AOT 1,024 | 31 | 42 | 68 | 103 | 34 | 47 | 2 | 1 | 3 |
+| indexed C / actual Vulkan 128 | 22 | 24 | 50 | 55 | 25 | 27 | 2 | 1 | 2 |
+| indexed C / actual Vulkan 1,024 | 30 | 32 | 66 | 71 | 33 | 35 | 2 | 1 | 3 |
+
+The attached JIT tail-add run recorded 6 and 49 native rewrites. This proves
+that an eligible native leaf executed; it is not a speed claim. Every pure host
+sample reported in-flight/retained/owned state 0/0/0 and
+submitted=retired=0. Those sources do not carry host resources, so the result
+does not claim resource-bearing recursive retirement.
+
+The final rebuilt-shader device output, beyond tail-add and explicit `Any`, was:
+
+```text
+typed              slots 28/25, Demand 2/1, checks 1/1, continuations 2/2
+default            slots 28/25, Demand 2/1, checks 1/1, continuations 2/2
+mutual             slots 28/25, Demand 2/1, checks 1/1, continuations 2/2
+closure            slots 42/38, Demand 1/2, checks 1/1, continuations 2/2
+multiple-dispatch  slots 37/37, Demand 1/1, checks 1/1, continuations 2/2
+alternating        slots 32/42, Demand 1/2, checks 1/3, continuations 2/4
+same-origin        slots 57/53, Demand 5/4, checks 2/2, continuations 5/5
+non-tail           slots 256/1950, Demand 28/228, checks 14/113,
+                   continuations 29/228
+```
+
+Portable indexed C invoked `mitos_vulkan_net_reference(..., 1, ...)` for every
+single rewrite before import. No invalid checkpoint was emitted. Actual Vulkan
+used the final rebuilt SPIR-V module, reported exact device steps 128/1,024,
+and did not CPU-redispatch or evaluate source.
+
+### Source-free AOT lifecycle
+
+Each of the ten cases used a distinct ordinary `.mitos` source and `.mita`
+artifact. The probe performed this order:
+
+```text
+save source
+parse -> lower -> compile
+initialize original DeltaNetExecution
+write_mitos_aot(program, executable image, artifact)
+destroy original execution
+deinitialize compiled image, lowered program, parsed program
+delete the copied .mitos source and assert deletion succeeded
+read and validate the artifact bytes
+decode fresh DeltaProgram and DeltaExecutableImage owners
+initialize a fresh DeltaNetExecution
+run only to graph-step budget
+destroy fresh execution, image, and program
+```
+
+Every case printed `original_destroyed=1 source_deleted=1` before either budget
+run. No source path, source bytes, AST, original program/image, or original
+runtime object remained live. The fresh AOT matrix exactly matched CPU4/JIT
+node-slot samples above; host state was 0/0/0 and submitted equaled retired.
+Application output parity was not substituted for this live-state probe.
+
+### Final verification and limits
+
+```sh
+MITOS_C3C=/home/heefoo/.c3/c3c scripts/run-assurance.sh
+
+MITOS_VALIDATION_LEASE=granted \
+MITOS_BIN=/home/heefoo/Documents/code/c3-experiments/mito/build/mitos \
+MITOS_SHADER=/tmp/mitos-recursion-vulkan/delta_net.spv \
+MITOS_PARITY_STAMP=recursion-final \
+bash /tmp/mitos-symbolic-final-parity.sh
+```
+
+- Assurance passed 171/171 tests, zero failed/skipped, the differential
+  campaign, and mandatory stateful arithmetic, `effect_abort`, `effect_multi`,
+  `effect_parallel`, `storage_string`, and `storage_record` coverage.
+- The symbolic/native application passed all 36 checks: pure application
+  serial1/CPU4/JIT/actual Vulkan/source-free AOT, positioned missing-dispatch
+  and division failures, simplify-preserves-division behavior, base-only
+  consumer, real imported libc `llabs`, I64-minimum rejection, and native
+  registration gates.
+- Earlier focused MemorySanitizer and ThreadSanitizer tail runs passed four
+  checks each; host Memcheck reported no error or definite leak. They were not
+  rerun after this coordinator-only carrier/Demand change. Actual
+  Vulkan-under-Valgrind timed out before application output and remains
+  negative evidence, not a clean memory claim.
+- Acceptance covers the explicit 128/1,024 windows. It is not a mathematical
+  unlimited-depth guarantee. Carrier/assignment walks are bounded at 1,024
+  host entries and 128 indexed entries. Malformed or over-limit topology uses
+  the ordinary correctness path; indexed/device capacity failures remain
+  explicit. Cumulative rewrites, indexed append-only arena high-water, timing,
+  scaling, and DR-08 performance are outside this gate.
+
+Signature: openai-codex/gpt-5.6-sol

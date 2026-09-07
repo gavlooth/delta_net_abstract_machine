@@ -1,0 +1,6 @@
+module symbolic_division_error
+import "core.mitos" as core
+
+main() of I64:
+  core.eval(core.Div(core.Lit(1), core.Lit(0)))
+end

@@ -230,13 +230,181 @@ uint mv_continuation(CX uint operation,uint value_slot,uint handler_slot) {
  mv_connect(CA mv_aux(CA hn,1u),d[hbn+5u]);mv_connect(CA mv_aux(CA hbn,0u),mv_aux(CA operation,handler_slot));
  return box;
 }
+
+bool mv_tail_assignment_path(CX uint from,uint to) {
+ uint peer=mv_p(CA mv_other(CA from)),target=mv_p(CA to);
+ for(uint index=0u;index<=64u;index++) {
+  if(peer==target) return true;
+  if(d[peer+4u]==MV_NONE) return false;
+  uint wrapper=mv_n(CA d[peer+4u]);
+  if(d[wrapper+4u]!=MV_BRANCH || peer!=mv_p(CA d[wrapper+5u])
+   || d[wrapper+7u]!=1u || mv_u64(CA wrapper+18u)==uint64_t(0)) return false;
+  peer=mv_p(CA mv_other(CA mv_aux(CA wrapper,0u)));
+ }
+ return false;
+}
+bool mv_tail_assignments_equal(CX uint function,MV_REF(origins),MV_REF(branches),uint count);
+/* Practical Function sharing may carry a generated continuation body through
+ * unary, unobservable, unpaired Replicators. Follow only the exact auxiliary
+ * to principal chain, with a fixed traversal bound, before matching the
+ * generated assertion body. */
+uint mv_tail_first_fan(CX uint function) {
+ if(function==MV_NONE || d[function+4u]!=MV_FUNCTION || d[function+7u]!=1u) return MV_NONE;
+ uint port=mv_p(CA mv_other(CA mv_aux(CA function,0u)));
+ for(uint visited=0u;visited<=128u;visited++) {
+  if(d[port+4u]==MV_NONE) return MV_NONE;
+  uint node=mv_n(CA d[port+4u]),kind=d[node+4u];
+  if(kind==1u) return mv_p(CA d[node+5u])==port?node:MV_NONE;
+  if(visited==128u || kind!=0u || d[node+10u]!=0u || d[node+11u]!=0u
+   || d[node+7u]!=1u || port!=mv_p(CA mv_aux(CA node,0u))
+   || d[port+6u]!=3u || mv_u64(CA port+8u)!=uint64_t(0)) return MV_NONE;
+  port=mv_p(CA mv_other(CA d[node+5u]));
+ }
+ return MV_NONE;
+}
+bool mv_tail_carriers_compactable(CX uint function) {
+ uint port=mv_p(CA mv_other(CA mv_aux(CA function,0u)));uint64_t total=uint64_t(0);
+ for(uint visited=0u;visited<=128u;visited++) {
+  if(d[port+4u]==MV_NONE) return false;
+  uint node=mv_n(CA d[port+4u]),kind=d[node+4u];
+  if(kind==1u) return mv_p(CA d[node+5u])==port;
+  if(visited==128u || kind!=0u || d[node+10u]!=0u || d[node+11u]!=0u
+   || d[node+7u]!=1u || port!=mv_p(CA mv_aux(CA node,0u))
+   || d[port+6u]!=3u || mv_u64(CA port+8u)!=uint64_t(0)) return false;
+  uint64_t delta=mv_u64(CA port+10u),sum=total+delta;
+  if(((~(total^delta)&(total^sum))>>63u)!=uint64_t(0)) return false;
+  total=sum;port=mv_p(CA mv_other(CA d[node+5u]));
+ }
+ return false;
+}
+bool mv_compact_tail_carriers(CX uint function) {
+ if(!mv_tail_carriers_compactable(CA function)) return false;
+ for(uint visited=0u;visited<128u;visited++) {
+  uint outer_port=mv_p(CA mv_other(CA mv_aux(CA function,0u)));
+  uint outer=mv_n(CA d[outer_port+4u]);
+  if(d[outer+4u]==1u) return true;
+  uint inner_port=mv_p(CA mv_other(CA d[outer+5u]));
+  uint inner=mv_n(CA d[inner_port+4u]);
+  if(d[inner+4u]==1u) return true;
+  uint outer_aux=mv_aux(CA outer,0u),inner_aux=mv_aux(CA inner,0u);
+  uint outer_principal=d[outer+5u];
+  uint64_t combined=mv_u64(CA mv_p(CA inner_aux)+10u)+mv_u64(CA mv_p(CA outer_aux)+10u);
+  d[mv_p(CA outer_aux)+4u]=(inner-MV_NOFF)/MV_NODE_WORDS;
+  mv_set64(CA mv_p(CA outer_aux)+8u,uint64_t(0));
+  mv_set64(CA mv_p(CA outer_aux)+10u,combined);
+  mv_link(CA inner,0u,outer_aux);mv_link(CA outer,0u,inner_aux);
+  uint bridge=d[mv_p(CA inner_aux)+5u];
+  d[mv_w(CA bridge)+2u]=0u;d[mv_p(CA inner_aux)+2u]=0u;
+  d[mv_p(CA outer_principal)+2u]=0u;d[outer+2u]=0u;
+ }
+ return false;
+}
+void mv_drop_tail_carriers(CX uint function) {
+ uint port=mv_p(CA mv_other(CA mv_aux(CA function,0u)));
+ for(uint visited=0u;visited<128u && d[port+4u]!=MV_NONE;visited++) {
+  uint carrier=mv_n(CA d[port+4u]);if(d[carrier+4u]!=0u) return;
+  uint next=mv_p(CA mv_other(CA d[carrier+5u]));mv_drop(CA carrier);port=next;
+ }
+}
+
+uint mv_tail_assertion_body(CX uint function) {
+ uint first=mv_tail_first_fan(CA function);
+ if(first==MV_NONE) return MV_NONE;
+ uint second_port=mv_p(CA mv_other(CA mv_aux(CA first,0u)));
+ if(d[second_port+4u]==MV_NONE) return MV_NONE;
+ uint second=mv_n(CA d[second_port+4u]);
+ if(d[second+4u]!=1u || mv_p(CA d[second+5u])!=second_port) return MV_NONE;
+ uint operation_port=mv_p(CA mv_other(CA mv_aux(CA second,0u)));
+ uint value_port=mv_p(CA mv_other(CA mv_aux(CA first,1u)));
+ uint handler_port=mv_p(CA mv_other(CA mv_aux(CA second,1u)));
+ if(d[operation_port+4u]==MV_NONE || d[value_port+4u]==MV_NONE
+  || d[handler_port+4u]==MV_NONE) return MV_NONE;
+ uint operation=mv_n(CA d[operation_port+4u]);
+ uint value=mv_n(CA d[value_port+4u]),handler=mv_n(CA d[handler_port+4u]);
+ return operation_port==mv_p(CA d[operation+5u])
+  && d[operation+4u]==MV_OPERATION && d[operation+17u]==d[H_ASSERT]
+  && d[operation+7u]==3u && d[value+4u]==0u && d[handler+4u]==0u
+  && value_port==mv_p(CA d[value+5u]) && handler_port==mv_p(CA d[handler+5u])
+  && d[value+11u]==0u && d[handler+11u]==0u
+  && d[value+7u]==1u && d[handler+7u]==1u
+  && mv_tail_assignment_path(CA mv_aux(CA operation,0u),mv_aux(CA value,0u))
+  && mv_other(CA mv_aux(CA handler,0u))==mv_aux(CA operation,2u)
+  ? operation : MV_NONE;
+}
+uint mv_tagged_tail_continuation(CX uint continuation) {
+ uint function=mv_unwrap(CA continuation);
+ return function!=MV_NONE && function==continuation
+  && d[function+17u]==d[H_CONTINUATION] && d[function+18u]!=0u
+  && mv_tail_assertion_body(CA function)!=MV_NONE ? function : MV_NONE;
+}
+bool mv_tail_assignments_equal(CX uint function,MV_REF(origins),MV_REF(branches),uint count) {
+ uint operation=mv_tail_assertion_body(CA function);
+ if(operation==MV_NONE) return false;
+ uint first=mv_tail_first_fan(CA function);
+ uint value=mv_n(CA d[mv_p(CA mv_other(CA mv_aux(CA first,1u)))+4u]);
+ uint peer=mv_p(CA mv_other(CA mv_aux(CA operation,0u)));
+ uint target=mv_p(CA mv_aux(CA value,0u)),index=0u;
+ while(peer!=target && index<=64u) {
+  if(d[peer+4u]==MV_NONE || index>=count) return false;
+  uint wrapper=mv_n(CA d[peer+4u]);
+  if(d[wrapper+4u]!=MV_BRANCH || peer!=mv_p(CA d[wrapper+5u])
+   || mv_u64(CA wrapper+18u)!=mv_scratch64(CA origins,index)
+   || d[wrapper+21u]!=MV_AT(branches,index)) return false;
+  peer=mv_p(CA mv_other(CA mv_aux(CA wrapper,0u)));index++;
+ }
+ return peer==target && index==count;
+}
+uint mv_reusable_tail_continuation(CX uint continuation,uint expected,
+ MV_REF(origins),MV_REF(branches),uint count) {
+ uint function=mv_tagged_tail_continuation(CA continuation);
+ return function!=MV_NONE && mv_u64(CA function+18u)==uint64_t(expected)
+  && mv_tail_assignments_equal(CA function,origins,branches,count)
+  && mv_tail_carriers_compactable(CA function) ? function : MV_NONE;
+}
+bool mv_drop_tail_assertion(CX uint function) {
+ uint operation=mv_tail_assertion_body(CA function);
+ if(operation==MV_NONE) return false;
+ uint first=mv_tail_first_fan(CA function);
+ uint second=mv_n(CA d[mv_p(CA mv_other(CA mv_aux(CA first,0u)))+4u]);
+ uint value=mv_n(CA d[mv_p(CA mv_other(CA mv_aux(CA first,1u)))+4u]);
+ uint handler=mv_n(CA d[mv_p(CA mv_other(CA mv_aux(CA second,1u)))+4u]);
+ uint assignment_port=mv_p(CA mv_other(CA mv_aux(CA operation,0u)));
+ uint target=mv_p(CA mv_aux(CA value,0u));
+ mv_splice(CA d[function+5u],mv_aux(CA operation,1u));
+ while(assignment_port!=target) {
+  uint wrapper=mv_n(CA d[assignment_port+4u]);
+  uint next=mv_p(CA mv_other(CA mv_aux(CA wrapper,0u)));
+  mv_drop(CA wrapper);assignment_port=next;
+ }
+ mv_drop_tail_carriers(CA function);
+ mv_drop(CA operation);mv_drop(CA value);mv_drop(CA handler);
+ mv_drop(CA second);mv_drop(CA first);mv_drop(CA function);
+ return true;
+}
+uint mv_operation_demand(CX uint operation) {
+ uint port=mv_p(CA mv_other(CA d[operation+5u]));
+ if(d[port+4u]==MV_NONE) return MV_NONE;
+ uint demand=mv_n(CA d[port+4u]);
+ return d[demand+4u]==MV_DEMAND && mv_p(CA d[demand+5u])==port && d[demand+7u]==1u ? demand : MV_NONE;
+}
+void mv_drop_operation_demands(CX uint operation) {
+ for(uint visited=0u;visited<128u;visited++) {
+  uint demand=mv_operation_demand(CA operation);if(demand==MV_NONE) return;
+  uint aux=mv_aux(CA demand,0u);mv_splice(CA d[demand+5u],aux);
+  d[mv_p(CA d[demand+5u])+2u]=0u;d[mv_p(CA aux)+2u]=0u;d[demand+2u]=0u;
+ }
+}
+bool mv_type_is_subtype(CX uint actual,uint expected) { return mv_head_subtype(CA actual,expected); }
+
 uint mv_call(CX uint n,uint op) {
  uint arity=d[n+7u],operands=d[op+2u]!=0u?d[op+1u]+1u:d[op+1u];
  if(operands==0u || arity!=operands+(d[op+2u]!=0u?0u:2u)) return 3u;
- uint wrapped=mv_value_at(CA mv_aux(CA n,0u)),function=mv_unwrap(CA wrapped);if(function==MV_NONE || d[function+4u]!=MV_FUNCTION) return 3u;
+ uint wrapped=mv_value_at(CA mv_aux(CA n,0u)),function=mv_unwrap(CA wrapped);
+ if(function==MV_NONE || d[function+4u]!=MV_FUNCTION) return 3u;
  if(d[function+17u]>=d[H_SIG_COUNT]) return 3u;
  uint signature=mv_sig(CA d[function+17u]),sx=mv_sx(CA signature),fresh=d[signature+3u];
- uint captures=d[signature+2u]+d[sx+2u];MV_LOCAL(bindings,256,P_BINDINGS);MV_LOCAL(type_values,256,P_LEAF);
+ uint captures=d[signature+2u]+d[sx+2u];
+ MV_LOCAL(bindings,256,P_BINDINGS);MV_LOCAL(type_values,256,P_LEAF);
  for(uint i=0u;i<256u;i++) MV_AT(bindings,i)=0u;
  if(d[signature]!=d[op+2u] || d[signature+1u]!=operands-1u || d[function+7u]!=captures+1u) return 3u;
  for(uint i=0u;i<d[sx+2u];i++) {
@@ -255,39 +423,51 @@ uint mv_call(CX uint n,uint op) {
  }
  uint applications=captures+fresh+arity-1u;
  if(applications==0u || applications>1024u) return 3u;
- MV_LOCAL(origins,128,P_COORDS);MV_LOCAL(branches,64,P_COORDS+128u);uint coordinates=0u;
+ MV_LOCAL(origins,128,P_COORDS);MV_LOCAL(branches,64,P_COORDS+128u);MV_LOCAL(redundant,128,P_UNARY);
+ uint coordinates=0u;
  if(d[signature]==0u) {
   for(uint i=0u;i<operands;i++) {coordinates=mv_assignments(CA mv_value_at(CA mv_aux(CA n,i)),origins,branches,coordinates);if(coordinates>=MV_NONE-1u) return coordinates==MV_NONE?2u:3u;}
   for(uint i=1u;i<d[function+7u];i++) {coordinates=mv_assignments(CA mv_value_at(CA mv_aux(CA function,i)),origins,branches,coordinates);if(coordinates>=MV_NONE-1u) return coordinates==MV_NONE?2u:3u;}
  }
- bool check=d[signature]==0u && (result_type!=1u || coordinates!=0u);
- if(!mv_space(CA applications*2u+fresh+6u+coordinates,applications*5u+fresh+18u+coordinates*2u,applications*3u+fresh+9u+coordinates,applications*3u+12u+coordinates)) return 2u;
+ bool check=d[signature]==0u;
+ uint continuation=d[signature]==0u?mv_value_at(CA mv_aux(CA n,operands)):MV_NONE;
+ uint tagged=continuation!=MV_NONE?mv_tagged_tail_continuation(CA continuation):MV_NONE;
+ uint reused=mv_reusable_tail_continuation(CA continuation,result_type,
+  origins,branches,coordinates);
+ uint redundant_count=0u,visited_count=0u;
+ if(tagged!=MV_NONE && reused==MV_NONE && result_type!=1u) {
+  uint cursor=tagged;
+  while(cursor!=MV_NONE && visited_count++<128u && redundant_count<128u) {
+   uint assertion=mv_tail_assertion_body(CA cursor);
+   uint downstream=assertion!=MV_NONE?mv_value_at(CA mv_aux(CA assertion,1u)):MV_NONE;
+   if(assertion!=MV_NONE && mv_type_is_subtype(CA result_type,uint(mv_u64(CA cursor+18u)))
+    && mv_tail_assignments_equal(CA cursor,origins,branches,coordinates)) MV_AT(redundant,redundant_count++)=cursor;
+   cursor=downstream!=MV_NONE?mv_tagged_tail_continuation(CA downstream):MV_NONE;
+  }
+ }
+ if(!mv_space(CA applications*2u+fresh+6u+coordinates,applications*5u+fresh+18u+coordinates*2u,applications*3u+fresh+9u,applications*3u+12u+coordinates)) return 2u;
  uint assertion=MV_NONE,return_box=MV_NONE;
- if(check) {
-  assertion=mv_n(CA mv_fresh(CA MV_OPERATION,3u,0u));d[assertion+17u]=d[H_ASSERT];mv_set64(CA assertion+18u,uint64_t(result_type));
-  d[assertion+20u]=d[op+5u];return_box=mv_continuation(CA assertion,0u,2u);
+ if(check && reused==MV_NONE) {
+  assertion=mv_n(CA mv_fresh(CA MV_OPERATION,3u,0u));d[assertion+17u]=d[H_ASSERT];mv_set64(CA assertion+18u,uint64_t(result_type));d[assertion+20u]=d[op+5u];
+  return_box=mv_continuation(CA assertion,0u,2u);uint box=mv_n(CA return_box);mv_set64(CA box+18u,uint64_t(result_type));d[box+20u]=d[op+5u];
   mv_wrap_port(CA mv_aux(CA assertion,0u),origins,branches,coordinates);
  }
+ bool drop_tail_demands=tagged!=MV_NONE;
+ if(reused!=MV_NONE && !mv_compact_tail_carriers(CA reused)) return 3u;
+ for(uint i=0u;i<redundant_count;i++) mv_drop_tail_assertion(CA MV_AT(redundant,i));
  uint previous=MV_NONE;
  for(uint i=0u;i<applications;i++) {
-  uint fan=mv_n(CA mv_fresh(CA 1u,2u,1u));uint shift=mv_n(CA mv_fresh(CA 0u,1u,1u));
-  mv_set64(CA mv_p(CA mv_aux(CA shift,0u))+10u,uint64_t(1));
-  mv_connect(CA mv_aux(CA shift,0u),mv_aux(CA fan,1u));
-  if(previous==MV_NONE) mv_move(CA mv_aux(CA function,0u),d[fan+5u]);
-  else mv_connect(CA mv_aux(CA previous,0u),d[fan+5u]);
+  uint fan=mv_n(CA mv_fresh(CA 1u,2u,1u)),shift=mv_n(CA mv_fresh(CA 0u,1u,1u));mv_set64(CA mv_p(CA mv_aux(CA shift,0u))+10u,uint64_t(1));mv_connect(CA mv_aux(CA shift,0u),mv_aux(CA fan,1u));
+  if(previous==MV_NONE) mv_move(CA mv_aux(CA function,0u),d[fan+5u]);else mv_connect(CA mv_aux(CA previous,0u),d[fan+5u]);
   if(i<captures) mv_move(CA mv_aux(CA function,i+1u),d[shift+5u]);
-  else if(i<captures+fresh) {
-   uint index=i-captures,value=mv_n(CA mv_fresh(CA MV_TYPE,0u,0u));
-   d[value+16u]=MV_AT(type_values,index);mv_set64(CA value+18u,uint64_t(MV_AT(bindings,index)));mv_connect(CA d[value+5u],d[shift+5u]);
-  }
-  else {
-   uint index=i-captures-fresh+1u;
-   if(check && index==operands) {mv_connect(CA d[mv_n(CA return_box)+5u],d[shift+5u]);mv_move(CA mv_aux(CA n,index),mv_aux(CA assertion,1u));}
-   else mv_move(CA mv_aux(CA n,index),d[shift+5u]);
-  }
+  else if(i<captures+fresh) {uint index=i-captures,value=mv_n(CA mv_fresh(CA MV_TYPE,0u,0u));d[value+16u]=MV_AT(type_values,index);mv_set64(CA value+18u,uint64_t(MV_AT(bindings,index)));mv_connect(CA d[value+5u],d[shift+5u]);}
+  else {uint index=i-captures-fresh+1u;if(check && reused==MV_NONE && index==operands) {mv_connect(CA d[mv_n(CA return_box)+5u],d[shift+5u]);mv_move(CA mv_aux(CA n,index),mv_aux(CA assertion,1u));}else mv_move(CA mv_aux(CA n,index),d[shift+5u]);}
   previous=fan;
  }
- mv_move(CA d[n+5u],mv_aux(CA previous,0u));mv_drop_wrappers(CA wrapped,function);mv_drop(CA function);mv_drop(CA n);d[H_PRACTICAL]++;return 1u;
+ if(drop_tail_demands) mv_drop_operation_demands(CA n);
+ mv_move(CA d[n+5u],mv_aux(CA previous,0u));
+ if(reused!=MV_NONE) {uint reused_assertion=mv_tail_assertion_body(CA reused);if(reused_assertion!=MV_NONE) {d[reused+20u]=d[op+5u];d[reused_assertion+20u]=d[op+5u];}}
+ mv_drop_wrappers(CA wrapped,function);mv_drop(CA function);mv_drop(CA n);d[H_PRACTICAL]++;return 1u;
 }
 void mv_finish(CX uint n,uint value) {
  uint arity=d[n+7u]-2u;

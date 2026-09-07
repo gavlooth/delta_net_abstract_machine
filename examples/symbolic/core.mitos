@@ -1,0 +1,52 @@
+module symbolic_core
+
+// The base library owns the expression nominal and the generic operations.
+// Any children let imported modules extend the language without changing this file.
+export enum Expr:
+  Lit(value of I64)
+  Add(left of Any, right of Any)
+  Div(left of Any, right of Any)
+end
+
+export eval(value of Expr) of I64:
+  match value:
+    Lit(number): number
+    Add(left, right): eval(left) + eval(right)
+    Div(left, right): eval(left) / eval(right)
+  end
+end
+
+export simplify(value of Expr) of Any:
+  match value:
+    Lit(number): Lit(number)
+    Add(left, right):
+      simplified_left := simplify(left)
+      simplified_right := simplify(right)
+      fold_add(simplified_left, simplified_right)
+    Div(left, right): Div(simplify(left), simplify(right))
+  end
+end
+
+fold_add(left of Any, right of Any) of Any:
+  Add(left, right)
+end
+
+fold_add(left of Expr, right of Expr) of Any:
+  match left:
+    Lit(left_value):
+      match right:
+        Lit(right_value): Lit(left_value + right_value)
+        _: Add(left, right)
+      end
+    _: Add(left, right)
+  end
+end
+
+export combine(left of I64, right of I64) of I64:
+  left + right
+end
+
+export combine(left of Expr, right of Expr) of I64:
+  eval(left) + eval(right)
+end
+

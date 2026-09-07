@@ -1,0 +1,42 @@
+module symbolic_neg
+import "core.mitos" as core
+
+export enum NegExpr:
+  Neg(value of Any)
+end
+
+// These are contributions to core's exported generics, not new local
+// generics. The extension owns NegExpr, so dispatch remains coherent.
+core.eval(value of NegExpr) of I64:
+  match value:
+    Neg(inner): -core.eval(inner)
+  end
+end
+
+core.simplify(value of NegExpr) of Any:
+  match value:
+    Neg(inner): fold_neg(core.simplify(inner))
+  end
+end
+
+fold_neg(value of NegExpr) of Any:
+  match value:
+    Neg(inner): inner
+  end
+end
+
+fold_neg(value of Any) of Any:
+  Neg(value)
+end
+
+core.combine(left of NegExpr, right of I64) of I64:
+  core.eval(left) + right
+end
+
+core.combine(left of I64, right of NegExpr) of I64:
+  left + core.eval(right)
+end
+
+core.combine(left of NegExpr, right of NegExpr) of I64:
+  core.eval(left) + core.eval(right)
+end

@@ -65,7 +65,7 @@ uint mv_generic(CX uint n,uint op) {
    if(d[H_RULE_ERROR]==8u) return 2u;
    if(more) {dominated=true;break;}
   }
-  if(!dominated) {if(selected!=MV_NONE) {d[H_RULE_ERROR]=5u;return 3u;}selected=i;}
+  if(!dominated) {if(selected!=MV_NONE) {d[H_RULE_ERROR]=5u;d[H_ERROR_DETAIL_A]=selected;d[H_ERROR_DETAIL_B]=i;return 3u;}selected=i;}
  }
  if(selected==MV_NONE) {d[H_RULE_ERROR]=6u;return 3u;}
  uint template_index=d[list+selected*2u+1u];if(template_index==MV_NONE) return 0u;

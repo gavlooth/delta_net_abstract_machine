@@ -5554,3 +5554,207 @@ fn void replaced_preparation_classifier_can_wait_for_external_graph_observation(
  assert(execution.formatted == "[42, 42]");
  assert(probe.observed_before_return && probe.found);
 }
+
+struct TailSpaceSnapshot
+{
+ usz node_slots;
+ usz demands;
+ usz branches;
+ usz assertions;
+ usz continuations;
+}
+
+fn TailSpaceSnapshot tail_space_snapshot(String source, ulong budget, uint workers = 1)
+{
+ MitosParseResult parsed = mitos::parse_program(source, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled =
+  delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem, 1));
+ defer execution.deinit();
+ execution.config.workers = workers;
+ execution.config.max_steps = budget;
+ assert(execution.drive() == DELTA_REDUCTION_STEP_LIMIT);
+ TailSpaceSnapshot snapshot = { .node_slots = execution.net.nodes.next_id };
+ for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+ {
+  if (!execution.net.nodes.contains_id(id)) continue;
+  Node* node = execution.net.nodes.get_ref_id(id);
+  if (node.type == NET_BRANCH_AGENT) snapshot.branches++;
+  if (node.type == NET_DEMAND_AGENT) snapshot.demands++;
+  if (node.type == NET_OPERATION_AGENT
+   && node.agent.practical.descriptor == compiled.image.result_assertion)
+  { snapshot.assertions++; }
+  if (node.type == NET_FUNCTION_AGENT
+   && node.agent.practical.descriptor == compiled.image.continuation_signature)
+  { snapshot.continuations++; }
+ }
+ return snapshot;
+}
+
+fn void tail_calls_bound_live_contracts_while_non_tail_work_grows() @test
+{
+ String direct =
+  "loop(value of I64) of I64:\n  loop(value)\nend\n"
+  "main() of I64:\n  loop(42)\nend\n";
+ String unannotated =
+  "loop(value):\n  loop(value)\nend\n"
+  "main():\n  loop(42)\nend\n";
+ String explicit_any =
+  "loop(value of Any) of Any:\n  loop(value)\nend\n"
+  "main() of Any:\n  loop(42)\nend\n";
+ String same_origin =
+  "loop(value of I64) of I64:\n  loop(value)\nend\n"
+  "main() of I64:\n  loop(spread(1, 2))\nend\n";
+ String alternating =
+  "abstract Animal\n"
+  "type Dog is Animal\n"
+  "call(action of Function) of Any:\n  action(action)\nend\n"
+  "left(action of Function) of Animal:\n  call(action)\nend\n"
+  "main() of Animal:\n"
+  "  left(do(self of Function) of Dog:\n    left(self)\n  end)\nend\n";
+ String non_tail =
+  "loop(value):\n  loop(value) + 1\nend\n"
+  "main():\n  loop(42)\nend\n";
+ TailSpaceSnapshot direct_low = tail_space_snapshot(direct, 128);
+ TailSpaceSnapshot direct_high = tail_space_snapshot(direct, 1024);
+ TailSpaceSnapshot unannotated_low = tail_space_snapshot(unannotated, 128);
+ TailSpaceSnapshot unannotated_high = tail_space_snapshot(unannotated, 1024);
+ TailSpaceSnapshot explicit_any_low = tail_space_snapshot(explicit_any, 128);
+ TailSpaceSnapshot explicit_any_high = tail_space_snapshot(explicit_any, 1024);
+ TailSpaceSnapshot same_origin_low = tail_space_snapshot(same_origin, 128);
+ TailSpaceSnapshot same_origin_high = tail_space_snapshot(same_origin, 1024);
+ TailSpaceSnapshot alternating_low = tail_space_snapshot(alternating, 128);
+ TailSpaceSnapshot alternating_high = tail_space_snapshot(alternating, 1024);
+ TailSpaceSnapshot non_tail_low = tail_space_snapshot(non_tail, 128);
+ TailSpaceSnapshot non_tail_high = tail_space_snapshot(non_tail, 1024);
+ assert(direct_high.node_slots <= direct_low.node_slots + 8);
+ assert(direct_high.demands <= direct_low.demands + 2
+  && direct_high.assertions <= direct_low.assertions + 2
+  && direct_high.continuations <= direct_low.continuations + 2);
+ assert(unannotated_high.node_slots <= unannotated_low.node_slots + 8);
+ assert(unannotated_high.demands <= unannotated_low.demands + 2
+  && unannotated_high.assertions <= unannotated_low.assertions + 2
+  && unannotated_high.continuations <= unannotated_low.continuations + 2);
+ assert(explicit_any_high.node_slots <= explicit_any_low.node_slots + 8);
+ assert(explicit_any_high.demands <= explicit_any_low.demands + 2
+  && explicit_any_high.assertions <= explicit_any_low.assertions + 2
+  && explicit_any_high.continuations <= explicit_any_low.continuations + 2);
+ assert(same_origin_high.node_slots <= same_origin_low.node_slots + 8);
+ assert(same_origin_high.demands <= same_origin_low.demands + 2
+  && same_origin_high.branches <= same_origin_low.branches + 2
+  && same_origin_high.assertions <= same_origin_low.assertions + 2
+  && same_origin_high.continuations <= same_origin_low.continuations + 2);
+ assert(alternating_high.node_slots <= alternating_low.node_slots + 8);
+ assert(alternating_high.demands <= alternating_low.demands + 2
+  && alternating_high.assertions <= alternating_low.assertions + 2
+  && alternating_high.continuations <= alternating_low.continuations + 2);
+ assert(non_tail_high.node_slots > non_tail_low.node_slots * 4);
+ assert(non_tail_high.demands > non_tail_low.demands * 4);
+}
+
+fn void automatic_cpu_tail_calls_compact_prepared_continuation_carriers() @test
+{
+ String[2] cases = {
+  "loop(value of I64) of I64:\n  loop(value)\nend\n"
+   "main() of I64:\n  loop(42)\nend\n",
+  "loop(value of I64) of I64:\n  loop(value + 0)\nend\n"
+   "main() of I64:\n  loop(42)\nend\n",
+ };
+ foreach (source : cases)
+ {
+  TailSpaceSnapshot low = tail_space_snapshot(source, 128, 4);
+  TailSpaceSnapshot high = tail_space_snapshot(source, 1024, 4);
+  assert(high.node_slots <= low.node_slots + 8);
+  assert(high.demands <= low.demands + 2
+   && high.assertions <= low.assertions + 2
+   && high.continuations <= low.continuations + 2);
+ }
+}
+
+fn void same_origin_tail_calls_preserve_correlation_and_result_failure() @test
+{
+ assert_net_and_native_result(
+  "enum Nat:\n  Zero\n  Next(rest of Nat)\nend\n"
+  "walk(depth of Nat, value of I64) of I64:\n"
+  "  match depth:\n"
+  "    Zero: value\n"
+  "    Next(rest): walk(rest, value)\n"
+  "  end\n"
+  "end\n"
+  "main():\n"
+  "  shared := spread(1, 2)\n"
+  "  gather(walk(Next(Next(Zero())), shared) + shared)\n"
+  "end\n",
+  "[2, 4]");
+ assert_net_and_native_failure(
+  "enum Nat:\n  Zero\n  Next(rest of Nat)\nend\n"
+  "dynamic(value):\n  value\nend\n"
+  "bad(value of I64) of I64:\n  dynamic(\"wrong\")\nend\n"
+  "walk(depth of Nat, value of I64) of I64:\n"
+  "  match depth:\n"
+  "    Zero: bad(value)\n"
+  "    Next(rest): walk(rest, value)\n"
+  "  end\n"
+  "end\n"
+  "main():\n"
+  "  shared := spread(1, 2)\n"
+  "  walk(Next(Next(Zero())), shared)\n"
+  "end\n");
+}
+
+fn void tail_result_contract_reports_the_deepest_call_boundary() @test
+{
+ String source =
+  "bad(value) of I64:\n  value\nend\n"
+  "forward(value) of I64:\n  bad(value)\nend\n"
+  "main():\n  forward(\"wrong\")\nend\n";
+ MitosParseResult parsed = mitos::parse_program(source, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled =
+  delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ for (usz mode = 0; mode < 2; mode++)
+ {
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  defer execution.deinit();
+  mitos_jit::NetNativeContext native;
+  if (mode)
+  {
+   assert(native.init(&execution.runtime, mem));
+   execution.config.leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.trusted_leaf = &mitos_jit::delta_net_native_rewrite;
+   execution.config.prepare_leaf = &mitos_jit::delta_net_native_prepare;
+   execution.config.trusted_prepare = &mitos_jit::delta_net_native_prepare;
+   execution.config.leaf_context = &native;
+  }
+  defer { if (mode) native.deinit(); }
+  assert(execution.drive() == DELTA_REDUCTION_RULE_ERROR);
+  assert(execution.runtime.diagnostic.span.start.row == 5);
+ }
+ char[160] artifact_buffer;
+ String artifact_path = unique_aot_test_path(artifact_buffer[..], "tail-result-contract");
+ reserve_aot_test_path(artifact_path);
+ defer (void)libc::remove(artifact_path.zstr_tcopy());
+ MitosAotResult written = delta_net_abstract_machine::write_mitos_aot(
+  &lowered.program, &compiled.image, artifact_path, mem);
+ assert(written.status == MitosAotStatus.COMPLETE);
+ written.free();
+ MitosAotResult persisted = delta_net_abstract_machine::execute_mitos_aot(artifact_path, mem);
+ assert(persisted.status == MitosAotStatus.ERROR);
+ assert(persisted.diagnostic_span.start.row == 5);
+ persisted.free();
+}

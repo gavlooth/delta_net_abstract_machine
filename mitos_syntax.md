@@ -11,6 +11,33 @@ evaluator. Native failures never restart or replay the program.
 
 **Runtime scope:** this reference defines language behavior across executable-net backends. The [canonical runtime roadmap](docs/DELTA_RUNTIME_PLAN.md) requires sharing, automatic CPU scheduling, actual Vulkan graph reduction, deterministic effects/errors, and measured acceptance. Backend implementations alone do not prove its performance or complete cross-backend coverage gates.
 
+## Recursive execution and tail space
+
+Source calls, including direct and mutual recursion, closure calls, and generic
+dispatch, continue by graph reduction rather than recursive C/C3 evaluation.
+The language/runtime contract requires a semantic tail call with fixed-size
+inputs and results not to retain completed activation, Demand, result-contract,
+or continuation chains. This applies equally to unannotated and explicit `Any`
+results. Serial, automatic CPU, JIT, source-free AOT, portable indexed validation,
+and actual Vulkan satisfy the roadmap's explicit 128/1,024 bounded witness
+windows. This measured acceptance is not an unlimited-depth mathematical claim;
+implementation traversal and device-capacity limits remain explicit and preserve
+the ordinary-call correctness path when tail reuse is ineligible.
+Repeated branches from the same `spread` origin may reuse a tail boundary only when their complete
+ordered origin/branch assignment path is identical; the assignments remain
+attached and correlated.
+
+This is a live-state guarantee, not a bound on cumulative rewrites or an
+append-only indexed arena's high-water mark. A non-tail call, a new independent
+spread origin, an unconsumed input spine, a pending handler/effect/suspension, or
+other ordinary computation may retain additional graph state as required by its
+semantics. Tail result checks are coalesced only when exact continuation shape,
+assignment identity, and type implication prove the older check redundant. The
+first failing check retains its expected type and source span; malformed or
+ineligible shapes are not normalized. Implementations use bounded frontier walks
+rather than an interpreter fallback, a second trampoline, or raised recursion
+limits.
+
 ## Source modules
 
 An optional `module Name` header precedes imports and declarations. Every imported

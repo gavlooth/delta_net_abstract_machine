@@ -58,15 +58,15 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
 
 ## Current implementation boundary
 
-Functional checkpoint, 2026-09-07: current-source review found no concrete remaining
-functional defect in the reviewed transition. A fresh assurance run passed all 165
-regressions and bounded differential/stateful campaigns. Seven actual-source cases
-passed 35 exact-output checks across serial, CPU4, JIT, Vulkan, and source-free AOT;
-dynamic result mismatch and negative indexing passed ten cross-route rejection
-checks. The live REPL preserved retained bindings and same-origin correlation.
-See the dated functional-resumption entry in the session report for inputs, commands,
-and coverage limits. This is functional evidence, not exhaustive lifecycle proof,
-fresh concurrency measurement, or acceptance of DR-08's performance gates.
+Functional checkpoint, 2026-09-07: the repaired executable-net runtime passes all
+170 C3 regressions plus the bounded differential and mandatory stateful campaigns.
+The symbolic multi-module application passes 36 exact checks (33 execution
+outcomes and three AOT writes): serial, CPU4, JIT, actual Vulkan, and source-free
+AOT agree on successful values and positioned division/method errors; its imported
+native `IO.abs` binding reaches libc `llabs` on each live backend and rejects I64
+minimum before the C call. Copied module sources are deleted before source-free
+AOT execution. This is functional and bounded resource evidence, not exhaustive
+lifecycle proof, fresh performance measurement, or acceptance of DR-08.
 
 - `src/mitos_delta_program.c3` is compile-time typed IR and semantic metadata.
   `src/mitos_net_compile.c3` produces finite executable Fan subnets, not recursive
@@ -268,6 +268,125 @@ fresh concurrency measurement, or acceptance of DR-08's performance gates.
 - Assurance tools under `tools/fuzz/` and `scripts/` remain bounded checks.
   Neither code presence nor a small passing corpus establishes DR-08 scaling,
   cross-backend lifecycle coverage, or universal optimality.
+
+## Recursion and tail-live-space readiness contract
+
+Core freeze and application-led standard-library expansion require the following
+runtime contract to be implemented and evidenced first. This is a correctness and
+resource-readiness gate for DR-02, DR-03, and DR-06; it neither resumes optimization
+work nor changes the unaccepted DR-08 performance gates.
+
+- Executing another source call must not add a C/C3 call frame. Reducer,
+  scheduler, host-worker, JIT, AOT, and Vulkan control stacks are bounded
+  independently of source recursion depth. A bounded run ending at its explicit
+  graph step limit is valid evidence; raising a recursion or host-stack limit,
+  adding a source interpreter or trampoline, or suppressing a failure is not.
+- A call is in semantic tail position when its result is passed directly to the
+  current activation's inherited success continuation, with no pending ordinary
+  computation. Across direct recursion, mutual recursion, higher-order/closure
+  calls, and multi-argument generic dispatch, replacing such an activation must
+  retain only depth-independent live activation, continuation, result-contract,
+  branch-assignment, and runtime metadata state. For a fixed program and backend,
+  after separating the fixed input/output and genuinely pending semantic work,
+  the live-state bound may depend on the program and enabled capabilities but not
+  on the number of completed tail transitions.
+- Input values, unconsumed data, suspended effects, live handler authority, and
+  non-tail continuations remain real live state. They may grow when source
+  semantics keep more work pending. A depth-$n$ `Nat` spine is therefore not by
+  itself a tail-space failure: evidence using it must separately count the
+  shrinking input and retained return chain. Conversely, an avoidable chain of
+  ordinary application/result-contract nodes is not exempt merely because it is
+  graph state rather than a host call stack.
+- Every declared result remains a return-boundary contract. Tail replacement may
+  coalesce checks only when the checks' order and implication prove the removed
+  check redundant. The first check that would fail in uncollapsed execution must
+  still determine the expected type and source span. Alternating compatible and
+  distinct contracts, dynamically resolved generic contracts, successful
+  subtype returns, and mismatches are required witnesses. Branch assignments
+  cannot be dropped or reordered during coalescing.
+- Tail replacement preserves deterministic errors and effects, lexical handler
+  selection, State snapshots, Cells and affine ownership, suspension identity,
+  captures, sharing, and exactly-once resource retirement. Semantically pending
+  work may remain; completed activations may not retain authority or resources.
+- Acceptance compares bounded increasing depths by live nodes/ports/wires,
+  specifically retained application, continuation, result-check and metadata
+  records, plus effect/host/resource state. Timings and cumulative allocation
+  counts are not evidence. A non-tail recursive case is the required positive
+  control for legitimate continuation growth. Serial, automatic CPU, JIT,
+  source-free AOT, and actual Vulkan device execution must agree; the portable
+  indexed reference is not a substitute for the Vulkan run.
+
+The initial bounded reproduction on 2026-09-07 used constant-size nonterminating
+source cycles stopped only by budgets 128, 256, 512, and 1,024. The safe optimized
+single-module host probe completed under a 256 KiB process stack. Before repair,
+direct and mutual typed tail cycles retained 253/475/947/1,849 live nodes and
+15/29/58/114 result assertions; default and explicit-`Any` cycles retained
+14/25/49/95 Demand nodes, and a fixed same-origin `spread(1, 2)` cycle retained
+14/26/49/96 branch wrappers. The non-tail control grew as required.
+
+The repaired call rule stages every fallible allocation before mutation, tags only
+an exact generated return-continuation shape, matches complete ordered spread
+assignments, coalesces only implied result checks, updates the surviving assertion
+span at the reuse commit, and splices the exact consecutive Demand frontier of a
+proven tail result. Automatic CPU preparation can copy a generated continuation
+through unary sharing carriers; the coordinator therefore recognizes only bounded
+auxiliary-to-principal chains of unobservable, unpaired, arity-one Replicators and
+composes repeated carriers in place with the core merge rule's signed delta law.
+Workers never mutate or retain that external continuation state. Compiler lowering
+records whether an explicit declared-result wrapper was generated; net compilation
+validates that metadata against the source declaration and exact typed-IR boundary
+before removing the duplicate. Unannotated methods, lambdas, and user typed
+bindings are not stripped.
+
+Final 128/1,024 host samples use the same direct, default-result, explicit-`Any`,
+mutual, closure, two-type dispatch, alternating-contract, fixed same-origin spread,
+fixed-size tail arithmetic, and non-tail control programs. Serial node-slot samples
+are 31/31, 31/31, 31/31, 31/31, 78/78, 66/66, 50/50, 60/60,
+39/39, and 258/1,949 respectively. Automatic CPU4, attached JIT, and freshly
+reloaded source-free AOT agree at 33/33, 33/33, 33/33, 33/33, 86/86,
+74/74, 60/60, 65/65, 42/42, and 259/1,950. The JIT arithmetic
+witness records 6/49 native rewrites, proving that an eligible native leaf executed;
+no speed claim follows. Every nonterminating host run ended normally at
+`DELTA_REDUCTION_STEP_LIMIT`. The pure witnesses observed zero in-flight, retained,
+and owned host state with submitted equal to retired; this is not evidence about
+resource-bearing recursion.
+
+For source-free AOT, each ordinary source image was serialized, then its parsed,
+lowered, compiled, and runtime-owned objects were destroyed and every copied
+`.mitos` source removed. Only then was the artifact read into a fresh program,
+image, and execution. Application output parity alone is not counted as this
+live-space evidence.
+
+The final portable indexed C run validates after every individual rewrite. Its
+fixed arithmetic sample reports 24/32 imported node slots, two Demand nodes, one
+result check, and 2/3 continuations. A shader rebuilt from the same shared rule
+reports the same actual-Vulkan arithmetic state, exact device steps 128/1,024,
+and 6/48 dispatches. The final rebuilt-shader witness set reports typed,
+unannotated-default, and explicit-`Any` at 28/25 each, mutual 28/25,
+closure 42/38, two-type dispatch 37/37, alternating contracts 32/42,
+fixed-origin spread 57/53, and the non-tail control 256/1,950. These are
+imported live slot counts; the indexed lease's append-only arena high-water
+remains cumulative work and is not relabeled
+as live space.
+
+Permanent regressions cover the CPU4 prepared-carrier and arithmetic-Demand
+frontiers as well as bounded serial typed/default/`Any` and fixed-origin tail
+state, legitimate non-tail growth, same-origin correlation, terminating result
+failure, and first-failure spans. The final assurance run passes 171/171 tests,
+mandatory differential and stateful campaigns, and the final symbolic/native
+application parity passes all 36 checks. Earlier focused MemorySanitizer and
+ThreadSanitizer tail runs passed four checks each, and host Memcheck reported no
+error or definite leak. Vulkan-under-Valgrind timed out before application output
+and remains negative evidence only.
+
+The recursion and tail-live-space readiness gate is accepted for these explicit
+128/1,024 bounded observation windows across serial, automatic CPU, JIT,
+source-free AOT, portable indexed validation, and actual Vulkan. This is not a
+mathematical claim for unlimited depth: structural walks are deliberately bounded
+(1,024 host entries and 128 indexed entries), malformed or over-limit topology
+uses the correctness-preserving ordinary-call path, indexed/device capacity errors
+remain explicit, and no CPU redispatch or source evaluation substitutes for device
+execution. DR-08 performance and general scaling remain outside this gate.
 
 ## Current language and persistence boundary
 

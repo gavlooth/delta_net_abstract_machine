@@ -1033,6 +1033,36 @@ fn void DeltaNetCompileContext.handler_expression(&self, mitos::DeltaNode* node,
  }
 }
 
+// Declared function results are enforced by the runtime application boundary.
+// Lowering marks and wraps only explicitly annotated method roots. Validate both
+// typed-IR provenance and the matching parsed declaration before removing that
+// duplicate; a user-authored typed binding at an unannotated root stays visible.
+fn mitos::DeltaNodeId DeltaNetCompileContext.declared_result_body(
+ &self, mitos::DeltaMethodRoot* method)
+{
+ if (method.function_index >= (usz)self.source.functions.len)
+ {
+  self.fail("method result provenance has no matching source declaration");
+  return mitos::DELTA_NODE_INVALID;
+ }
+ bool declared = self.source.functions[(sz)method.function_index].result.value != null;
+ if (method.has_declared_result != declared)
+ {
+  self.fail("method result provenance disagrees with its source declaration");
+  return mitos::DELTA_NODE_INVALID;
+ }
+ if (!declared) { return method.root; }
+ mitos::DeltaNode* node = mitos::delta_node(self.program, method.root);
+ if (!node || node.kind != mitos::DeltaNodeKind.DELTA_TYPE_ASSERT
+  || node.static_type != method.result_type
+  || node.descriptor != (usz)method.result_type || node.inputs.len != 1)
+ {
+  self.fail("declared method result is missing its typed-IR boundary");
+  return mitos::DELTA_NODE_INVALID;
+ }
+ return node.inputs[0];
+}
+
 fn void DeltaNetCompileContext.expression(&self, mitos::DeltaNodeId id,
  DeltaNetBinding* scope, DeltaNetBinding* resume, DeltaNetBinding* k,
  DeltaNetBinding* h, NetRef destination, ulong level)
@@ -1078,7 +1108,8 @@ fn void DeltaNetCompileContext.expression(&self, mitos::DeltaNodeId id,
    if (!self.failed)
    {
     usz count = function.bindings.len;
-    self.expression(node.inputs[0], function.scope, null, &function.bindings[count - 2],
+    mitos::DeltaNodeId body = node.inputs[0];
+    self.expression(body, function.scope, null, &function.bindings[count - 2],
      &function.bindings[count - 1], function.body, level);
     self.expose_captures(function.node, signature, captures, level);
     DeltaNetBinding closure;
@@ -1240,7 +1271,8 @@ fn DeltaNetCompileResult compile_delta_nets(mitos::DeltaProgram* program,
   if (!compiler.failed)
   {
    usz count = function.bindings.len;
-   compiler.expression(input.root, function.scope, null, &function.bindings[count - 2],
+   mitos::DeltaNodeId body = compiler.declared_result_body(input);
+   compiler.expression(body, function.scope, null, &function.bindings[count - 2],
     &function.bindings[count - 1], function.body, 0);
    compiler.link(compiler.principal(function.node), method.graph.interfaces.get_ref(method.root).port);
   }

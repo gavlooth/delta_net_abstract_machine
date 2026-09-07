@@ -1914,6 +1914,7 @@ fn DeltaProgramBuildResult lower_delta_program(Program* source, Allocator alloca
 			.parameter_patterns = parameter_patterns,
 			.result_type = result_type,
 			.result_pattern = result_pattern,
+			.has_declared_result = function.result.value != null,
 			.effect_row = owned_effects,
 			.source_order = (usz)function_index,
 		};

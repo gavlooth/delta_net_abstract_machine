@@ -271,6 +271,7 @@ struct DeltaMethodRoot
 	MethodTypePattern[] parameter_patterns;
 	TypeId result_type;
 	MethodTypePattern result_pattern;
+	bool has_declared_result;
 	ResolvedEffectRow effect_row;
 	usz source_order;
 }

@@ -145,6 +145,80 @@ fn String delta_vk_type_failure(DeltaNetRuntime* runtime, uint* d) @private
  return diagnostic.message.copy(runtime.allocator);
 }
 
+fn uint delta_vk_peer(uint* d, uint port) @private
+{
+ uint p = d[9] + port * 16;
+ if (port >= d[7] || !d[p + 2] || d[p + 5] >= d[10]) return uint::max;
+ uint wire = d[12] + d[p + 5] * 8;
+ return d[wire + 4] == port ? d[wire + 5]
+  : d[wire + 5] == port ? d[wire + 4] : uint::max;
+}
+
+fn uint delta_vk_value_type(uint* d, uint port) @private
+{
+ uint peer = delta_vk_peer(d, port);
+ for (uint depth = 0; depth < 512 && peer != uint::max; depth++)
+ {
+  uint p = d[9] + peer * 16;
+  if (peer >= d[7] || !d[p + 2] || d[p + 4] >= d[4]) return 0;
+  uint node = d[6] + d[p + 4] * 32;
+  if (!d[node + 2] || peer != d[node + 5]) return 0;
+  if (d[node + 4] != (uint)AgentType.NET_BRANCH_AGENT) return d[node + 16];
+  if (d[node + 7] != 1) return 0;
+  port = d[d[15] + d[node + 6]];
+  peer = delta_vk_peer(d, port);
+ }
+ return 0;
+}
+
+// Reconstruct only the diagnostic payload proven by the failed indexed generic
+// redex. This reads immutable operation/method metadata and ready argument types;
+// it neither imports the failed graph nor reruns dispatch on the CPU.
+fn String delta_vk_generic_failure(DeltaNetRuntime* runtime, uint* d) @private
+{
+ if ((d[61] != 5 && d[61] != 6) || d[51] >= d[4]) return {};
+ uint node = d[6] + d[51] * 32;
+ if (!d[node + 2] || d[node + 4] != (uint)AgentType.NET_OPERATION_AGENT
+  || d[node + 17] >= runtime.image.operations.len) return {};
+ DeltaNetOperation* operation = &runtime.image.operations[d[node + 17]];
+ if (operation.kind != NET_GENERIC_CALL
+  || operation.target >= runtime.program.methods.generics.len()
+  || operation.arity > 256 || d[node + 7] != operation.arity + 2) return {};
+ mitos::TypeId[256] actual @noinit;
+ for (uint i = 0; i < operation.arity; i++)
+ {
+  uint type = delta_vk_value_type(d, d[d[15] + d[node + 6] + i]);
+  if (!type || type >= d[54]) return {};
+  actual[i] = (mitos::TypeId)type;
+ }
+ mitos::TypeRegistry staged;
+ if (!delta_vk_stage_types(runtime, d, &staged)) return {};
+ defer { if (staged.allocator) { staged.deinit(); } }
+ mitos::TypeRegistry* types = staged.allocator ? &staged : &runtime.program.types;
+ mitos::GenericFunction* generic = &runtime.program.methods.generics[(sz)operation.target];
+ DString message;
+ message.init(runtime.allocator);
+ defer message.free();
+ if (d[61] == 6)
+ {
+  message.append_string("MethodError: '");
+  message.append_string(generic.name);
+  message.append_string("' has no method for ");
+  mitos::append_concrete_tuple(types, &message, actual[:(sz)operation.arity]);
+ }
+ else
+ {
+  if (d[73] >= generic.methods.len() || d[75] >= generic.methods.len()) return {};
+  message.append_string("AmbiguousMethodError: '");
+  message.append_string(generic.name);
+  message.append_string("' has incomparable maximal candidates: ");
+  mitos::append_method_signature(types, &message, generic.name, &generic.methods[(sz)d[73]]);
+  message.append_string("; ");
+  mitos::append_method_signature(types, &message, generic.name, &generic.methods[(sz)d[75]]);
+ }
+ return message.str_view().copy(runtime.allocator);
+}
+
 fn uint[] delta_vk_export(DeltaNetRuntime* runtime, NetRef root,
  DeltaReductionConfig config, DeltaReductionResult* result) @private
 {
@@ -605,7 +679,8 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
   case 1: result.status = DELTA_REDUCTION_DONE;
   case 2: delta_vk_error(&result, DELTA_REDUCTION_STEP_LIMIT, "Vulkan bounded dispatch step limit reached");
   case 4:
-   String detailed = d[61] == 9 ? delta_vk_type_failure(runtime, d) : (String){};
+  String detailed = d[61] == 9 ? delta_vk_type_failure(runtime, d)
+   : d[61] == 5 || d[61] == 6 ? delta_vk_generic_failure(runtime, d) : (String){};
    defer alloc::free(runtime.allocator, detailed);
    String reason = d[39] == 1 ? "Vulkan graph allocation/queue capacity exhausted before rewrite publication"
     : "Vulkan graph rule contract failed before publication";
@@ -615,8 +690,8 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
     case 2: reason = "remainder by zero";
     case 3: reason = "integer overflow in division";
     case 4: reason = "Array index out of bounds";
-    case 5: reason = "generic method dispatch is ambiguous";
-    case 6: reason = "generic method dispatch has no matching method";
+   case 5: reason = detailed.len ? detailed : "generic method dispatch is ambiguous";
+   case 6: reason = detailed.len ? detailed : "generic method dispatch has no matching method";
     case 7: reason = "match has no branch for the runtime constructor";
     case 8: reason = "Vulkan indexed type metadata capacity exhausted before publication";
     case 9: if (detailed.len) { reason = detailed; }

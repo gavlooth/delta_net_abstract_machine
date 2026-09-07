@@ -80,6 +80,8 @@
 /* Rule error 9 carries TypeIds for host-only diagnostic formatting. */
 #define H_ERROR_ACTUAL 71u
 #define H_ERROR_EXPECTED 72u
+#define H_ERROR_DETAIL_A 73u
+#define H_ERROR_DETAIL_B 75u
 #define H_SHADER_DISPATCHES 74u
 #define H_ROOT_CAP 76u
 #define H_ORDERED_COMMITS 77u

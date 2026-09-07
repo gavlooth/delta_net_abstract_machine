@@ -1,0 +1,5 @@
+module symbolic_native
+
+export effect IO:
+  abs(value of I64) of I64
+end
