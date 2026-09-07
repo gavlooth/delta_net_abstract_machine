@@ -17,6 +17,10 @@ requires the complete evidence and performance gates; implementation is not acce
 6. [`.agents/SESSION_REPORT.md`](../.agents/SESSION_REPORT.md) retains chronological
    evidence. [`.agents/PLAN.md`](../.agents/PLAN.md) concerns a separate Neovim/Jujutsu
    plugin, not the Mitos roadmap.
+7. After the user's explicit stop to optimization churn, resumed work is scoped to
+   the requested functional net transition and concrete regression repair. Earlier
+   tuning recommendations are not authorization for more experiments. The DR-08
+   performance gates below remain unproved and unaccepted, not silently waived.
 
 ## Approved destination and rejected substitutions
 
@@ -53,6 +57,16 @@ source, executable nets, automatic parallelism, and compiled execution. Their ru
 CUDA implementation, and published claims do not prove Mitos optimality or speedups.
 
 ## Current implementation boundary
+
+Functional checkpoint, 2026-09-07: current-source review found no concrete remaining
+functional defect in the reviewed transition. A fresh assurance run passed all 165
+regressions and bounded differential/stateful campaigns. Seven actual-source cases
+passed 35 exact-output checks across serial, CPU4, JIT, Vulkan, and source-free AOT;
+dynamic result mismatch and negative indexing passed ten cross-route rejection
+checks. The live REPL preserved retained bindings and same-origin correlation.
+See the dated functional-resumption entry in the session report for inputs, commands,
+and coverage limits. This is functional evidence, not exhaustive lifecycle proof,
+fresh concurrency measurement, or acceptance of DR-08's performance gates.
 
 - `src/mitos_delta_program.c3` is compile-time typed IR and semantic metadata.
   `src/mitos_net_compile.c3` produces finite executable Fan subnets, not recursive
@@ -550,8 +564,9 @@ witnesses. Compare implementation claims with source and reproducible observatio
 A changed user decision must update this plan and affected contracts directly;
 record the decision and reason in the session report, not as competing current rules.
 New discoveries update current-state evidence and gates without fabricating acceptance.
-The native read-only `MitosArchitecture` advisor in root `WATCHDOG.yml`, enabled by
-project `.omp/config.yml`, checks proposals against these IDs; it is not a test oracle.
+The read-only `MitosArchitecture` and `MitosScopeGuard` advisors in root `WATCHDOG.yml`,
+enabled by project `.omp/config.yml`, review architecture and scope respectively.
+Neither advisor is a test oracle or authority to expand the user's request.
 Use `/advisor status` to inspect activation and `/advisor on` when needed; config edits
 do not guarantee refresh of an already-running session. Final reports must distinguish
 milestone acceptance, bounded experiments, known gaps, and overall DR-08 completion.
