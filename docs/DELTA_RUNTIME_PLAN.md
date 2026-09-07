@@ -142,6 +142,17 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   of 8.326/7.968 ms, so no wall-clock improvement or scaling is established.
   The retained two-line allocation change passes 25 public-route comparisons,
   selected CPU4 Memcheck cases and the 165-regression assurance entrypoint.
+- Practical sharing transfers an owned inline String leaf's byte allocation to its
+  first replica only after all fallible staging; remaining replicas still copy.
+  Failed staging leaves the source owner intact, and publication transfers its
+  payload charge exactly once. Stored handles, resource preflight and sharing
+  boundaries are unchanged. The depth-16 String control avoids 514 allocations
+  and copies totaling 514 MiB with unchanged output, reduction work and graph growth.
+  Four fresh CPU4 pairs have overlapping ranges and medians 0.748273/0.740604
+  seconds; no repeatable wall-clock benefit or worker scaling is established.
+  The retained path passes 12 successful allocation/erasure boundary cases and
+  28 injected allocation failures under Memcheck, 25 public-route comparisons,
+  selected source lifetime checks and the 165-regression assurance entrypoint.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.

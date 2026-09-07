@@ -570,6 +570,8 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
  Replicator* rep = &duplicator.agent.replicator;
  usz count = rep.auxiliaries.len;
  usz arity = p.auxiliaries.len;
+ bool move_text = source.type == STRING_AGENT && count > 0 && !arity
+  && p.owns_text && p.storage == mitos_storage::INVALID_STORAGE_HANDLE;
  if (pivot > arity) { return delta_net_rule_error(runtime, "Invalid practical sharing port"); }
  if (!delta_net_effect_share_probe(runtime, value, count))
  { return delta_net_rule_error(runtime, "Cannot share an unauthenticated or exhausted effect authority"); }
@@ -613,7 +615,7 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   target.storage = mitos_storage::INVALID_STORAGE_HANDLE;
   target.owns_text = false;
   target.text = "";
-  if (p.owns_text)
+  if (p.owns_text && !(move_text && copy_slot == &copies[0]))
   {
    char[]? text_allocation = alloc::alloc_array_try(mem, char, p.text.len);
    if (catch text_allocation) { return delta_net_rule_error(runtime, "Could not copy immutable String"); }
@@ -677,6 +679,18 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   (void)delta_net_move_port(net, rep.auxiliaries[i], pivot ? target.auxiliaries[pivot - 1] : target.principal);
  }
  delta_net_effect_erase(runtime, value);
+ if (move_text)
+ {
+  // Staging failures leave the source as the sole owner of these bytes.
+  Node* target = net.nodes.get_ref(copies[0]);
+  usz bytes = p.text.len;
+  net_account_node_payload_free(net, source);
+  net_account_node_payload_allocate(net, target, bytes);
+  target.agent.practical.text = p.text;
+  target.agent.practical.owns_text = true;
+  p.owns_text = false;
+  p.text = "";
+ }
  destroy_node(net, value);
  destroy_node(net, sharing);
  stage.committed = true;
