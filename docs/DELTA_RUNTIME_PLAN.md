@@ -153,6 +153,16 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   The retained path passes 12 successful allocation/erasure boundary cases and
   28 injected allocation failures under Memcheck, 25 public-route comparisons,
   selected source lifetime checks and the 165-regression assurance entrypoint.
+- A temporary authenticated shared-storage String representation reduces the
+  recursive control's whole-process peak RSS from about 52 MiB to 18 MiB.
+  Its existing bytewise leased comparison is slower; a separate bounded libc
+  comparison control lowers four-pair CPU4 median drive from 0.727426 to
+  0.696496 seconds (4.25%), with unchanged output/work and nonoverlapping samples.
+  Neither conversion is retained: an ordinary depth-six tree of independent
+  1 MiB String leaves returns `64` under production limits but fails at the
+  shared-storage quota after conversion. The depth-five control passes both.
+  This resource-contract counterexample prevents treating the representation
+  as a drop-in optimization; no quota increase or fallback is introduced.
 - Cached host mappings remove measured readback overhead: approximately 1.95
   seconds becomes 37–41 ms on the recursive 16-by-depth-4 control. Initial
   indexed validation takes about 50 microseconds and remains intact.
