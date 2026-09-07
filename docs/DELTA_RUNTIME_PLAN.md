@@ -154,7 +154,7 @@ CUDA implementation, and published claims do not prove Mitos optimality or speed
   28 injected allocation failures under Memcheck, 25 public-route comparisons,
   selected source lifetime checks and the 165-regression assurance entrypoint.
 - A temporary authenticated shared-storage String representation reduces the
-  recursive control's whole-process peak RSS from about 52 MiB to 18 MiB.
+  recursive control's whole-process peak RSS from about 51 MiB to 18 MiB.
   Its existing bytewise leased comparison is slower; a separate bounded libc
   comparison control lowers four-pair CPU4 median drive from 0.727426 to
   0.696496 seconds (4.25%), with unchanged output/work and nonoverlapping samples.
