@@ -1,0 +1,485 @@
+diff --git a/csource/mitos_vulkan_bridge.h b/csource/mitos_vulkan_bridge.h
+index 142d88d..cd615f8 100644
+--- a/csource/mitos_vulkan_bridge.h
++++ b/csource/mitos_vulkan_bridge.h
+@@ -178,6 +178,17 @@ typedef struct MitosVulkanRunStats {
+     uint64_t logical_checkpoints;
+     uint64_t queue_submit_calls;
+     uint64_t fence_wait_calls;
++    /* BHSA-ISO temporary (isolated only): disjoint host-thread wall ns.
++     * wait_ns contains outstanding device work; never overhead/GPU elapsed.
++     * clock_ok=0 invalidates all buckets for the run. */
++    uint64_t bhsa_clock_ok;
++    uint64_t bhsa_session_ns;
++    uint64_t bhsa_buffer_setup_ns;
++    uint64_t bhsa_submit_ns;
++    uint64_t bhsa_wait_ns;
++    uint64_t bhsa_cache_maint_ns;
++    uint64_t bhsa_host_house_ns;
++    uint64_t bhsa_readback_ns;
+ } MitosVulkanRunStats;
+ 
+ uint32_t *mitos_vulkan_net_create(const MitosVulkanNetLimits *limits,
+diff --git a/csource/mitos_vulkan_dispatch.inc b/csource/mitos_vulkan_dispatch.inc
+index 6be3c59..a37f714 100644
+--- a/csource/mitos_vulkan_dispatch.inc
++++ b/csource/mitos_vulkan_dispatch.inc
+@@ -1,4 +1,15 @@
+ /* Included by mitos_vulkan_bridge.c to reuse loader enumeration and diagnostics. */
++#include <time.h>
++/* BHSA-ISO (isolated only): monotonic ns clock. Returns 1 on success, 0 on
++ * clock_gettime failure. On failure the caller must set bhsa_clock_ok=0 and
++ * treat ALL buckets as invalid (never mix partial stamps). */
++static int mv_bhsa_now_ns(uint64_t *out) {
++ struct timespec ts;
++ if(clock_gettime(CLOCK_MONOTONIC,&ts)) return 0;
++ *out=(uint64_t)ts.tv_sec*1000000000ull+(uint64_t)ts.tv_nsec;
++ return 1;
++}
++#define MV_BHSA_STAMP(dst) do { if(!mv_bhsa_now_ns(&(dst))) stats->bhsa_clock_ok=0; } while(0)
+ #include "mitos_vulkan_layout.h"
+ #include "../shaders/delta_net_kernels.h"
+ size_t mitos_vulkan_net_scratch_bytes(void) {return MV_SCRATCH_WORDS*4u;}
+@@ -197,6 +208,7 @@ enum { MV_KERNELS_PER_QUEUE_SUBMIT=8 };
+ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t count,
+  const MitosVulkanRunConfig *config,MitosVulkanRunStats *stats,char *diagnostic,size_t capacity) {
+  if(stats) memset(stats,0,sizeof(*stats));
++ if(stats) stats->bhsa_clock_ok=1;
+  if(!stats || (!diagnostic && capacity))
+   return mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_INVALID_ARGUMENT,"Vulkan run stats output and diagnostic storage must be valid");
+  int status=mitos_vulkan_net_validate(words,count,diagnostic,capacity);
+@@ -238,6 +250,7 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
+  scratch_offset+=padding;
+  VkDeviceSize storage_bytes=scratch_offset+MV_SCRATCH_WORDS*4u;
+  VkBufferCreateInfo bci={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=storage_bytes,.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,.sharingMode=VK_SHARING_MODE_EXCLUSIVE};
++ uint64_t bhsa_setup0=0;MV_BHSA_STAMP(bhsa_setup0);
+  MV_CHECK(vkCreateBuffer(device,&bci,NULL,&buffer));VkMemoryRequirements requirements;vkGetBufferMemoryRequirements(device,buffer,&requirements);
+  if(requirements.size>config->max_buffer_bytes) {
+   status=mitos_vulkan_error(diagnostic,capacity,MITOS_VULKAN_OUT_OF_MEMORY,"aligned Vulkan allocation exceeds buffer byte budget");goto done;
+@@ -317,19 +330,30 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
+  vkCmdPipelineBarrier(command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&after,0,NULL,0,NULL);
+  MV_CHECK(vkEndCommandBuffer(command));
+  VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&command};
++ /* BHSA-ISO: setup bucket ends after command record; initial full flush joins setup. */
++ uint64_t bhsa_setup1=0;MV_BHSA_STAMP(bhsa_setup1);
++ stats->bhsa_buffer_setup_ns=bhsa_setup1-bhsa_setup0;
+  /* Publish the complete upload before any partial invalidation. Between
+   * fences the host observes only the header and updates the stop control. */
+  if(!coherent) MV_CHECK(vkFlushMappedMemoryRanges(device,1,&range));
++ uint64_t bhsa_setup2=0;MV_BHSA_STAMP(bhsa_setup2);
++ stats->bhsa_buffer_setup_ns+=(bhsa_setup2-bhsa_setup1);
+  for(uint32_t dispatch=0;dispatch<config->max_dispatches;dispatch++) {
+   if(d[H_STATE]==MV_FAILED || d[H_STATE]==MV_CANCELLED || d[H_STATE]==MV_BOUNDARY || d[H_STATE]==MV_QUIESCENT) break;
+   uint32_t remaining=config->max_steps-(d[H_STEPS]-initial_steps);if(!remaining) break;
+   stats->logical_checkpoints++;
+   uint32_t steps=remaining<config->steps_per_dispatch?remaining:config->steps_per_dispatch;
++  /* BHSA-ISO disjoint sub-buckets. wait_ns contains outstanding device work;
++   * never overhead/GPU-elapsed. */
++  uint64_t bhsa_house0=0;MV_BHSA_STAMP(bhsa_house0);
+   /* The stop atom also contains device-owned scheduler words. Refresh it
+    * before the host write so its flush cannot replay stale adjacent words. */
++  uint64_t bhsa_cm0=0;MV_BHSA_STAMP(bhsa_cm0);
+   if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&stop_range));
+   uint32_t stop=d[H_STEPS]+steps;scratch[S_STOP]=stop;
+   if(!coherent) MV_CHECK(vkFlushMappedMemoryRanges(device,1,&stop_range));
++  uint64_t bhsa_cm1=0;MV_BHSA_STAMP(bhsa_cm1);
++  stats->bhsa_cache_maint_ns+=(bhsa_cm1-bhsa_cm0);
+   while(d[H_STEPS]<stop) {
+    if(d[H_STATE]==MV_FAILED || d[H_STATE]==MV_CANCELLED || d[H_STATE]==MV_BOUNDARY || d[H_STATE]==MV_QUIESCENT) break;
+    if(config->cancel && config->cancel(config->cancel_context)) {
+@@ -338,19 +362,36 @@ int mitos_vulkan_net_reduce(MitosVulkanSession *session,uint32_t *words,size_t c
+     if(!coherent) MV_CHECK(vkFlushMappedMemoryRanges(device,1,&header_range));
+     break;
+    }
++   uint64_t bhsa_t0=0;MV_BHSA_STAMP(bhsa_t0);
+    MV_CHECK(vkResetFences(device,1,&fence));
+    stats->queue_submit_calls++;
++   uint64_t bhsa_t1=0;MV_BHSA_STAMP(bhsa_t1);
+    MV_CHECK(vkQueueSubmit(queue,1,&submit,fence));
++   uint64_t bhsa_t2=0;MV_BHSA_STAMP(bhsa_t2);
++   stats->bhsa_submit_ns+=(bhsa_t1-bhsa_t0)+(bhsa_t2-bhsa_t1);
+    stats->fence_wait_calls++;
++   uint64_t bhsa_t3=0;MV_BHSA_STAMP(bhsa_t3);
+    MV_CHECK(vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX));
++   uint64_t bhsa_t4=0;MV_BHSA_STAMP(bhsa_t4);
++   stats->bhsa_wait_ns+=(bhsa_t4-bhsa_t3);
+    if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&header_range));
++   uint64_t bhsa_t5=0;MV_BHSA_STAMP(bhsa_t5);
++   stats->bhsa_cache_maint_ns+=(bhsa_t5-bhsa_t4);
++   stats->bhsa_host_house_ns+=(bhsa_t0-bhsa_house0);
++   bhsa_house0=bhsa_t5;
+   }
++  uint64_t bhsa_house1=0;MV_BHSA_STAMP(bhsa_house1);
++  stats->bhsa_host_house_ns+=(bhsa_house1-bhsa_house0);
+  }
+  /* Every successful submission has retired. Make the complete image visible
+   * before its existing validation and publication to the caller. */
++ uint64_t bhsa_rb0=0;MV_BHSA_STAMP(bhsa_rb0);
+  if(!coherent) MV_CHECK(vkInvalidateMappedMemoryRanges(device,1,&range));
+  status=mitos_vulkan_net_validate(mapped,count,diagnostic,capacity);
++ uint64_t bhsa_rb1=0;MV_BHSA_STAMP(bhsa_rb1);
++ stats->bhsa_readback_ns+=(bhsa_rb1-bhsa_rb0);
+  if(!status) memcpy(words,mapped,count*4);
++ { const char *bhsadbg=getenv("BHSA_DEBUG"); if(bhsadbg && bhsadbg[0]=='1') fprintf(stderr,"BHSA_C clock_ok=%llu setup=%llu submit=%llu wait=%llu cm=%llu house=%llu rb=%llu submits=%llu waits=%llu\n",(unsigned long long)stats->bhsa_clock_ok,(unsigned long long)stats->bhsa_buffer_setup_ns,(unsigned long long)stats->bhsa_submit_ns,(unsigned long long)stats->bhsa_wait_ns,(unsigned long long)stats->bhsa_cache_maint_ns,(unsigned long long)stats->bhsa_host_house_ns,(unsigned long long)stats->bhsa_readback_ns,(unsigned long long)stats->queue_submit_calls,(unsigned long long)stats->fence_wait_calls); }
+  done:
+  /* A failed submit/fence may still own the lease. Drain it before freeing
+   * transient descriptors, commands and storage; successful fences already did. */
+diff --git a/src/delta_vulkan.c3 b/src/delta_vulkan.c3
+index 6a25a83..9121989 100644
+--- a/src/delta_vulkan.c3
++++ b/src/delta_vulkan.c3
+@@ -2,6 +2,8 @@ module delta_net_abstract_machine;
+ 
+ import delta_net_abstract_machine::mitos;
+ import delta_net_abstract_machine::mitos_storage;
++import std::time::clock;
++import std::os::env;
+ 
+ // This is a quiescent lease of the actual mutable graph, not result reification.
+ // Unsupported rules stop at a generation-bearing device boundary. This entry
+@@ -12,6 +14,19 @@ struct DeltaVulkanCounters
+  ulong logical_checkpoints;
+  ulong queue_submit_calls;
+  ulong fence_wait_calls;
++ // BHSA-ISO temporary buckets (ns) + validity flag.
++ ulong bhsa_clock_ok;
++ ulong bhsa_session_ns;
++ ulong bhsa_buffer_setup_ns;
++ ulong bhsa_submit_ns;
++ ulong bhsa_wait_ns;
++ ulong bhsa_cache_maint_ns;
++ ulong bhsa_host_house_ns;
++ ulong bhsa_readback_ns;
++ ulong bhsa_lower_encode_ns;
++ ulong bhsa_export_validate_ns;
++ ulong bhsa_import_ns;
++ ulong bhsa_deinit_ns;
+  ulong device_steps;
+  ulong practical;
+  uint queued;
+@@ -37,6 +52,17 @@ fn void DeltaVulkanCounters.accumulate(&self, DeltaVulkanCounters* batch)
+  self.logical_checkpoints += batch.logical_checkpoints;
+  self.queue_submit_calls += batch.queue_submit_calls;
+  self.fence_wait_calls += batch.fence_wait_calls;
++ self.bhsa_clock_ok = batch.bhsa_clock_ok;
++ self.bhsa_session_ns += batch.bhsa_session_ns;
++ self.bhsa_buffer_setup_ns += batch.bhsa_buffer_setup_ns;
++ self.bhsa_submit_ns += batch.bhsa_submit_ns;
++ self.bhsa_wait_ns += batch.bhsa_wait_ns;
++ self.bhsa_cache_maint_ns += batch.bhsa_cache_maint_ns;
++ self.bhsa_host_house_ns += batch.bhsa_host_house_ns;
++ self.bhsa_readback_ns += batch.bhsa_readback_ns;
++ self.bhsa_lower_encode_ns += batch.bhsa_lower_encode_ns;
++ self.bhsa_export_validate_ns += batch.bhsa_export_validate_ns;
++ self.bhsa_import_ns += batch.bhsa_import_ns;
+  self.device_steps += batch.device_steps;
+  self.practical += batch.practical;
+  self.completed += batch.completed;
+@@ -100,9 +126,18 @@ struct VulkanRunConfig @private
+ }
+ struct VulkanRunStats @private
+ {
++ // Must match isolated MitosVulkanRunStats layout exactly.
+  ulong logical_checkpoints;
+  ulong queue_submit_calls;
+  ulong fence_wait_calls;
++ ulong bhsa_clock_ok;
++ ulong bhsa_session_ns;
++ ulong bhsa_buffer_setup_ns;
++ ulong bhsa_submit_ns;
++ ulong bhsa_wait_ns;
++ ulong bhsa_cache_maint_ns;
++ ulong bhsa_host_house_ns;
++ ulong bhsa_readback_ns;
+ }
+ fn int delta_vk_cancel(void* context) @private
+ {
+@@ -648,11 +683,19 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
+  { delta_vk_error(&result, DELTA_REDUCTION_CANCELLED, "Vulkan execution cancelled before graph export"); return result; }
+  if (!runtime.effects && !delta_net_effects_init(runtime))
+  { delta_vk_error(&result, DELTA_REDUCTION_ALLOCATION_FAILED, "Could not initialize device authority lease"); return result; }
++ // BHSA-ISO: gate + outer spans (lower/encode, export-validate, import).
++ bool bhsa_on = false;
++ String? bhsa_gate = env::get_var(mem, "BHSA_TIMING");
++ if (catch bhsa_gate) {} else { if (bhsa_gate == "1") { bhsa_on = true; } }
++ Clock bhsa_phase = clock::now();
+  uint[] words = delta_vk_export(runtime, root, config, &result);
++ long bhsa_export_ns = (long)bhsa_phase.mark();
+  if (!words.len) return result;
+  defer mitos_vulkan_net_free(words.ptr);
+  char[512] message;
+- if (mitos_vulkan_net_validate(words.ptr, (usz)words.len, &message[0], message.len))
++ int bhsa_val_status = mitos_vulkan_net_validate(words.ptr, (usz)words.len, &message[0], message.len);
++ long bhsa_val_ns = (long)bhsa_phase.mark();
++ if (bhsa_val_status)
+  {
+   usz length = 0; while (length < message.len && message[length]) length++;
+   delta_vk_error(&result, DELTA_REDUCTION_INVALID_NET, (String)message[:length]); return result;
+@@ -662,6 +705,15 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
+   .max_buffer_bytes = config.max_metadata_bytes,
+   .cancel = &delta_vk_cancel, .cancel_context = &config };
+  VulkanRunStats run_stats;
++ // Zero the extended mirror so any ABI drift surfaces as zeros, not garbage.
++ run_stats.bhsa_clock_ok = 0;
++ run_stats.bhsa_session_ns = 0;
++ run_stats.bhsa_buffer_setup_ns = 0;
++ run_stats.bhsa_submit_ns = 0;
++ run_stats.bhsa_wait_ns = 0;
++ run_stats.bhsa_cache_maint_ns = 0;
++ run_stats.bhsa_host_house_ns = 0;
++ run_stats.bhsa_readback_ns = 0;
+  int status = mitos_vulkan_net_reduce(session.handle, words.ptr, (usz)words.len,
+   &run, &run_stats, &message[0], message.len);
+  if (counters)
+@@ -669,6 +721,16 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
+   counters.logical_checkpoints = run_stats.logical_checkpoints;
+   counters.queue_submit_calls = run_stats.queue_submit_calls;
+   counters.fence_wait_calls = run_stats.fence_wait_calls;
++  counters.bhsa_clock_ok = run_stats.bhsa_clock_ok;
++  counters.bhsa_session_ns = run_stats.bhsa_session_ns;
++  counters.bhsa_buffer_setup_ns = run_stats.bhsa_buffer_setup_ns;
++  counters.bhsa_submit_ns = run_stats.bhsa_submit_ns;
++  counters.bhsa_wait_ns = run_stats.bhsa_wait_ns;
++  counters.bhsa_cache_maint_ns = run_stats.bhsa_cache_maint_ns;
++  counters.bhsa_host_house_ns = run_stats.bhsa_host_house_ns;
++  counters.bhsa_readback_ns = run_stats.bhsa_readback_ns;
++  counters.bhsa_lower_encode_ns = bhsa_on ? (ulong)bhsa_export_ns : 0;
++  counters.bhsa_export_validate_ns = bhsa_on ? (ulong)bhsa_val_ns : 0;
+  }
+  if (status)
+  {
+@@ -677,21 +739,51 @@ fn DeltaReductionResult delta_reduce_net_vulkan(DeltaVulkanSession* session,
+   return result;
+  }
+  uint* d = words.ptr;
++ // BHSA-ISO: the success literal must carry the bhsa buckets (aggregate assignment overwrites all fields).
++ ulong bhsa_keep_clock_ok = run_stats.bhsa_clock_ok;
++ ulong bhsa_keep_buffer_setup_ns = run_stats.bhsa_buffer_setup_ns;
++ ulong bhsa_keep_submit_ns = run_stats.bhsa_submit_ns;
++ ulong bhsa_keep_wait_ns = run_stats.bhsa_wait_ns;
++ ulong bhsa_keep_cache_maint_ns = run_stats.bhsa_cache_maint_ns;
++ ulong bhsa_keep_host_house_ns = run_stats.bhsa_host_house_ns;
++ ulong bhsa_keep_readback_ns = run_stats.bhsa_readback_ns;
+  if (counters) *counters = { .kernel_dispatches = delta_vk_get64(d, 74),
+   .logical_checkpoints = run_stats.logical_checkpoints, .queue_submit_calls = run_stats.queue_submit_calls,
+-  .fence_wait_calls = run_stats.fence_wait_calls, .device_steps = d[28], .practical = d[45],
++  .fence_wait_calls = run_stats.fence_wait_calls,
++  .bhsa_clock_ok = bhsa_keep_clock_ok,
++  .bhsa_buffer_setup_ns = bhsa_keep_buffer_setup_ns,
++  .bhsa_submit_ns = bhsa_keep_submit_ns,
++  .bhsa_wait_ns = bhsa_keep_wait_ns,
++  .bhsa_cache_maint_ns = bhsa_keep_cache_maint_ns,
++  .bhsa_host_house_ns = bhsa_keep_host_house_ns,
++  .bhsa_readback_ns = bhsa_keep_readback_ns,
++  .bhsa_lower_encode_ns = bhsa_on ? (ulong)bhsa_export_ns : 0,
++  .bhsa_export_validate_ns = bhsa_on ? (ulong)bhsa_val_ns : 0, .device_steps = d[28], .practical = d[45],
+   .queued = d[20], .in_flight = d[21], .deferred = d[22], .completed = d[23], .failed = d[24],
+   .host_boundaries = d[25], .state = d[3], .error = d[39], .boundary = INVALID_NET_REF,
+   .boundary_reason = d[25] ? d[d[26] + 3] : 0, .parallel_steps = d[64], .parallel_rounds = d[65],
+   .peak_claims = d[66], .peak_rewrites = d[68], .claim_conflicts = d[69] };
++ // BHSA-ISO: re-assert C3-side spans after the aggregate assignment.
++ if (counters)
++ {
++  counters.bhsa_lower_encode_ns = bhsa_on ? (ulong)bhsa_export_ns : 0;
++  counters.bhsa_export_validate_ns = bhsa_on ? (ulong)bhsa_val_ns : 0;
++ }
+  NetRef boundary = INVALID_NET_REF;
++ bool bhsa_imported = false;
++ // BHSA-ISO: dedicated import clock — the shared bhsa_phase last marked at
++ // validate, before the whole bridge call; reusing it here would swallow
++ // submit/wait/cache/readback into the import bucket (double count).
++ Clock bhsa_imp_phase = clock::now();
+  if (d[3] != 4 && d[3] != 5)
+  {
+   if (!delta_vk_import(runtime, d, &boundary))
+   { delta_vk_error(&result, DELTA_REDUCTION_ALLOCATION_FAILED, "Could not import validated device checkpoint; host graph remains unchanged"); return result; }
++  bhsa_imported = true;
+   if (counters) counters.boundary = boundary;
+   runtime.next_origin = delta_vk_get64(d, 52);
+  }
++ if (counters && bhsa_on && bhsa_imported) { counters.bhsa_import_ns = (ulong)(long)bhsa_imp_phase.mark(); }
+  result.steps = d[28];
+  result.counters = { .beta = d[29], .fan_replication = d[30], .replicator_annihilation = d[31],
+   .replicator_commutation = d[32], .eraser_eraser = d[33], .fan_erasure = d[34], .replicator_erasure = d[35],
+diff --git a/src/main.c3 b/src/main.c3
+index e834dac..103e1cc 100644
+--- a/src/main.c3
++++ b/src/main.c3
+@@ -4,6 +4,8 @@ import delta_net_abstract_machine::mitos;
+ import delta_net_abstract_machine::mitos_jit;
+ import std::core::main_stub;
+ import std::io;
++import std::time::clock;
++import std::os::env;
+ import std::io::file;
+ 
+ const usz MAX_SOURCE_BYTES = 16 * 1024 * 1024;
+@@ -121,7 +123,10 @@ fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage
+  usz threads, bool specialize = false, uint[] vulkan_shader = {})
+ {
+  DeltaNetExecution execution;
+- defer execution.deinit();
++ // BHSA-ISO: NO defer here — deinit is invoked explicitly on every path so the teardown span is real,
++ // never a stale pre-defer read. Failure paths deinit before returning (same order as before).
++ bool bhsa_exec_owned = false;
++ defer if (bhsa_exec_owned) execution.deinit();
+  if (!execution.init(program, image, mem)
+   || (vulkan_shader.len && !execution.init_vulkan(vulkan_shader)))
+  {
+@@ -130,6 +135,7 @@ fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage
+    execution.runtime.diagnostic.span, program.source_names);
+   return 1;
+  }
++ bhsa_exec_owned = true;
+  execution.config.workers = (uint)threads;
+  mitos_jit::NetNativeContext native;
+  defer native.deinit();
+@@ -146,7 +152,10 @@ fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage
+   execution.config.trusted_prepare = &mitos_jit::delta_net_native_prepare;
+   execution.config.leaf_context = &native;
+  }
++ // BHSA-ISO: drive clock starts AFTER session init, immediately before drive. Label drive_ns, not total.
++ Clock bhsa_drive = clock::now();
+  DeltaReductionStatus status = execution.drive();
++ long bhsa_drive_ns = (long)bhsa_drive.mark();
+  if (status != DELTA_REDUCTION_DONE)
+  {
+   DeltaNetExternalRequest request;
+@@ -167,7 +176,44 @@ fn int run_delta(String source_name, DeltaProgram* program, DeltaExecutableImage
+   }
+   return 1;
+  }
+- io::printn(execution.formatted);
++ String? bhsa_gate2 = env::get_var(mem, "BHSA_TIMING");
++ bool bhsa_on2 = false;
++ if (catch bhsa_gate2) {} else { if (bhsa_gate2 == "1") { bhsa_on2 = true; } }
++ // BHSA-ISO: stash everything needed after destruction, then run the owned deinit timed.
++ ulong bhsa_s_lower = execution.vulkan.bhsa_lower_encode_ns;
++ ulong bhsa_s_val = execution.vulkan.bhsa_export_validate_ns;
++ ulong bhsa_s_sess = execution.vulkan.bhsa_session_ns;
++ ulong bhsa_s_setup = execution.vulkan.bhsa_buffer_setup_ns;
++ ulong bhsa_s_submit = execution.vulkan.bhsa_submit_ns;
++ ulong bhsa_s_wait = execution.vulkan.bhsa_wait_ns;
++ ulong bhsa_s_cm = execution.vulkan.bhsa_cache_maint_ns;
++ ulong bhsa_s_house = execution.vulkan.bhsa_host_house_ns;
++ ulong bhsa_s_rb = execution.vulkan.bhsa_readback_ns;
++ ulong bhsa_s_imp = execution.vulkan.bhsa_import_ns;
++ long bhsa_s_clockok = (long)execution.vulkan.bhsa_clock_ok;
++ long bhsa_s_submits = (long)execution.vulkan.queue_submit_calls;
++ long bhsa_s_waits = (long)execution.vulkan.fence_wait_calls;
++ long bhsa_s_ckpt = (long)execution.vulkan.logical_checkpoints;
++ long bhsa_s_kernels = (long)execution.vulkan.kernel_dispatches;
++ long bhsa_s_steps = (long)execution.steps;
++ long bhsa_s_pract = (long)execution.vulkan.practical;
++ long bhsa_s_par = (long)execution.vulkan.parallel_steps;
++ long bhsa_s_rounds = (long)execution.vulkan.parallel_rounds;
++ long bhsa_s_peak = (long)execution.vulkan.peak_claims;
++ long bhsa_s_conf = (long)execution.vulkan.claim_conflicts;
++ long bhsa_s_state = (long)execution.vulkan.state;
++ String bhsa_s_formatted = execution.formatted;
++ execution.formatted = {};
++ Clock bhsa_teardown = clock::now();
++ bhsa_exec_owned = false;
++ execution.deinit();
++ long bhsa_teardown_ns = (long)bhsa_teardown.mark();
++ if (bhsa_on2)
++ {
++  io::eprintfn("BHSA buckets_ns drive=%d indexed_export=%d export_validate=%d session=%d buffer_setup=%d submit=%d wait=%d cache_maint=%d host_house=%d readback=%d import=%d teardown=%d clock_ok=%d submits=%d waits=%d checkpoints=%d kernels=%d steps=%d practical=%d parallel=%d rounds=%d peak=%d conflicts=%d state=%d",
++   bhsa_drive_ns, bhsa_s_lower, bhsa_s_val, bhsa_s_sess, bhsa_s_setup, bhsa_s_submit, bhsa_s_wait, bhsa_s_cm, bhsa_s_house, bhsa_s_rb, bhsa_s_imp, bhsa_teardown_ns, bhsa_s_clockok, bhsa_s_submits, bhsa_s_waits, bhsa_s_ckpt, bhsa_s_kernels, bhsa_s_steps, bhsa_s_pract, bhsa_s_par, bhsa_s_rounds, bhsa_s_peak, bhsa_s_conf, bhsa_s_state);
++ }
++ io::printn(bhsa_s_formatted);
+  return 0;
+ }
+ 
+@@ -214,8 +260,10 @@ fn int process_parsed_source(
+ 		print_diagnostics(source_name, parsed.diagnostics, parsed.program.source_names);
+ 		return 1;
+ 	}
++ Clock bhsa_cli = clock::now();
+ 	DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ 	defer lowered.deinit();
++	long bhsa_cli_lower_ns = (long)bhsa_cli.mark();
+ 	if (!lowered.ok())
+ 	{
+ 		print_diagnostics(source_name, lowered.diagnostics, parsed.program.source_names);
+@@ -224,6 +272,7 @@ fn int process_parsed_source(
+  if (mode == CLI_CHECK) { return 0; }
+  DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+  defer compiled.deinit();
++ long bhsa_cli_compile_ns = (long)bhsa_cli.mark();
+  if (!compiled.ok())
+  {
+   print_diagnostics(source_name, compiled.diagnostics, parsed.program.source_names);
+@@ -233,8 +282,20 @@ fn int process_parsed_source(
+ 	{
+   case CLI_RUN:
+   case CLI_JIT:
+-  case CLI_VULKAN: return run_delta(source_name, &lowered.program, &compiled.image,
+-   threads, mode == CLI_JIT, vulkan_shader);
++  case CLI_VULKAN:
++  {
++   int bhsa_rc = run_delta(source_name, &lowered.program, &compiled.image,
++    threads, mode == CLI_JIT, vulkan_shader);
++   long bhsa_cli_dispatch_ns = (long)bhsa_cli.mark();
++   String? bhsa_cli_gate = env::get_var(mem, "BHSA_TIMING");
++   bool bhsa_cli_on = false;
++   if (catch bhsa_cli_gate) {} else { if (bhsa_cli_gate == "1") { bhsa_cli_on = true; } }
++   if (bhsa_cli_on)
++   {
++    io::eprintfn("BHSA_CLI buckets_ns lower=%d compile=%d dispatch=%d", bhsa_cli_lower_ns, bhsa_cli_compile_ns, bhsa_cli_dispatch_ns);
++   }
++   return bhsa_rc;
++  }
+   case CLI_AOT: return write_aot_program(source_name, &lowered.program, &compiled.image, output);
+ 		default: return 1;
+ 	}
+diff --git a/src/mitos_net_runtime.c3 b/src/mitos_net_runtime.c3
+index 2564cfa..f678573 100644
+--- a/src/mitos_net_runtime.c3
++++ b/src/mitos_net_runtime.c3
+@@ -2,6 +2,7 @@ module delta_net_abstract_machine;
+ 
+ import delta_net_abstract_machine::mitos;
+ import delta_net_abstract_machine::mitos_storage;
++import std::time::clock;
+ 
+ fn mitos::TypeDescriptor clone_runtime_type_descriptor(
+  mitos::TypeDescriptor* source,
+@@ -1378,6 +1379,8 @@ struct DeltaNetExecution
+  // survives a reduction. Host workers must stop before this session is freed.
+  DeltaVulkanSession vulkan_session;
+  DeltaVulkanCounters vulkan;
++ // BHSA-ISO temporary: per-process session-create wall ns (C3 side).
++ ulong bhsa_session_ns;
+  ulong steps;
+  String formatted;
+  bool initialized;
+@@ -1418,7 +1421,10 @@ fn bool DeltaNetExecution.init_vulkan(&self, uint[] spirv, uint device_index = u
+   || self.runtime.net != &self.net || self.runtime.program != &self.metadata)
+  { return false; }
+  char[512] message;
++ Clock bhsa_sess = clock::now();
+  int status = self.vulkan_session.init(spirv, device_index, message[..]);
++ long bhsa_sess_ns = (long)bhsa_sess.mark();
++ self.bhsa_session_ns = (ulong)bhsa_sess_ns;
+  if (!status) { return true; }
+  usz length = 0; while (length < message.len && message[length]) length++;
+  delta_net_fail(&self.runtime, (String)message[:length]);
+@@ -1498,6 +1504,8 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
+    self.reduction = delta_reduce_net_vulkan(&self.vulkan_session, &self.runtime,
+     self.root, config, &batch, self.allocator);
+    self.vulkan.accumulate(&batch);
++   // BHSA-ISO: fold per-process C3 session span into the reported counters.
++   self.vulkan.bhsa_session_ns = self.bhsa_session_ns;
+   }
+   else
+   {
+@@ -1553,6 +1561,8 @@ fn bool DeltaNetExecution.deinit(&self)
+  { return false; }
+  if (self.vulkan_session.owner && self.vulkan_session.owner != &self.vulkan_session)
+  { return false; }
++ // BHSA-ISO: teardown is timed by the caller (run_delta) around its explicit deinit call.
++ // No self-write here: emission happens before deferred deinit and would read a stale value.
+  if (!self.host.shutdown()) { return false; }
+  if (!self.vulkan_session.deinit()) { return false; }
+  if (self.initialized)

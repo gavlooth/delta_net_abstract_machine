@@ -1,0 +1,25 @@
+BHSA buckets_ns drive=1839137769 indexed_export=2297005 export_validate=212484 session=740250365 buffer_setup=61612668 submit=10059629 wait=1714901551 cache_maint=219986 host_house=161210 readback=9415856 import=1040860 teardown=4141645 clock_ok=1 submits=104 waits=104 checkpoints=104 kernels=832 steps=6631 practical=1548 parallel=311 rounds=49 peak=2 conflicts=0 state=1
+BHSA_CLI buckets_ns lower=1254457 compile=1399693 dispatch=2584177214
+	Command being timed: "/tmp/mitos-bhsa/iso-out/mitos vulkan /home/heefoo/Documents/code/c3-experiments/mito/.agents/evidence/cms7/recursive_nat_closure.mitos /tmp/mitos-bhsa/iso-out/delta_net.spv"
+	User time (seconds): 0.09
+	System time (seconds): 0.12
+	Percent of CPU this job got: 8%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:02.59
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 391532
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 12103
+	Voluntary context switches: 390
+	Involuntary context switches: 26
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 0
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
