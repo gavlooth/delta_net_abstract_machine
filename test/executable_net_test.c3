@@ -191,11 +191,14 @@ fn void bounded_reserved_constructor_partial_failures_are_atomic() @test
 
 	delta_net_abstract_machine::DeltaNetStageReservation context;
 	assert(execution.prepare_stage_reservation(1, 0, 0, 0, &context));
+	assert(!execution.observation_allowed());
+	assert(execution.drive(false) == DELTA_REDUCTION_RULE_ERROR);
 	assert(delta_net_abstract_machine::delta_net_stage_new_eraser(
 		&execution.runtime, CHILD, &context)
 		== delta_net_abstract_machine::INVALID_NET_REF);
 	assert(delta_net_abstract_machine::delta_net_stage_reservation_release(
 		&execution.runtime, &context));
+	assert(execution.observation_allowed());
 	execution.runtime.diagnostic.deinit();
 	execution.runtime.failed = false;
 

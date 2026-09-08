@@ -1445,6 +1445,9 @@ struct DeltaNetExecution
 	stable_slot_arena::StableSlotReservationService{InterfacePort}* interface_reservations;
 	usz reservation_metadata_committed;
 	usz staged_graph_bytes;
+	// Coordinator observation lease: arena/network observers must not snapshot
+	// while a staged prefix owns live slots; it ends only on commit or abort.
+	bool staging_active;
 	// Owns immutable linked kernels/device across host boundaries; no graph lease
 	// survives a reduction. Host workers must stop before this session is freed.
 	DeltaVulkanSession vulkan_session;
@@ -1521,6 +1524,11 @@ fn bool DeltaNetExecution.reserve_stage_graph_budget(&self, usz bytes)
 	{ return false; }
 	self.staged_graph_bytes += bytes;
 	return true;
+}
+
+fn bool DeltaNetExecution.observation_allowed(&self)
+{
+	return self.initialized && !self.staging_active;
 }
 
 fn void DeltaNetExecution.release_stage_graph_budget(&self, usz bytes)
@@ -1760,11 +1768,13 @@ fn bool DeltaNetExecution.prepare_stage_reservation(
 	DeltaNetStageReservation* out
 )
 {
-	if (!out || out.node_active || out.port_active || out.wire_active
+	if (self.staging_active
+		|| !out || out.node_active || out.port_active || out.wire_active
 		|| out.node_binding.service || out.port_binding.service || out.wire_binding.service)
 	{ return false; }
 	*out = {};
 	if (!self.reserve_stage_graph_budget(graph_bytes)) return false;
+	self.staging_active = true;
 	out.graph_bytes = graph_bytes;
 	bool ok = true;
 	if (nodes)
@@ -1841,6 +1851,7 @@ fn bool delta_net_stage_reservation_release(
 		execution.release_stage_graph_budget(reservation.graph_bytes);
 		reservation.graph_bytes = 0;
 	}
+	execution.staging_active = false;
 	return ok;
 }
 
@@ -1904,7 +1915,8 @@ fn bool delta_net_publish_device_boundary(DeltaNetExecution* self) @private
 // an externally retained completion. false never waits for native workers.
 fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 {
- if (!self.initialized || self.runtime.failed || self.runtime.net != &self.net
+ if (!self.initialized || self.runtime.failed || self.staging_active
+  || self.runtime.net != &self.net
   || self.runtime.program != &self.metadata || self.host.runtime != &self.runtime)
  { return DELTA_REDUCTION_RULE_ERROR; }
  if (self.vulkan_session.owner && self.vulkan_session.owner != &self.vulkan_session)
