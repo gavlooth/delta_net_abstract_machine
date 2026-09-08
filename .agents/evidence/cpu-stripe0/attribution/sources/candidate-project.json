@@ -1,0 +1,94 @@
+{
+  "langrev": "1",
+  "warnings": [
+    "no-unused"
+  ],
+  "dependency-search-paths": [
+    "/home/heefoo/Documents/code/c3-experiments/mito/lib"
+  ],
+  "dependencies": [
+    "mpc"
+  ],
+  "sources": [
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/delta_vulkan.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_delta_program.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_net_effects.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_net_iteration.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_net_values.c3",
+    "/tmp/mitos-cpu-stripe0-candidate/mitos_net_runtime_diagnostic.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_dispatch.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_net_compile.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_delta_lower.c3",
+    "/tmp/mitos-cpu-attribution/candidate-delta_cpu-attribution.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/stable_slot_arena.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_net_image.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_net_host.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_modules.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_effects.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/net_model.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/reductions.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/net_validation.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/net_operations.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/delta_vulkan_image.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/net_allocation.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/delta_vulkan_effects.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_jit.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_aot.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_net_program.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_mir.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_parser.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_types.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_core.c3",
+    "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_storage.c3",
+    "/tmp/mitos-cpu-attribution/delta_serial-attribution.c3"
+  ],
+  "test-sources": [
+    "/home/heefoo/Documents/code/c3-experiments/mito/test/**"
+  ],
+  "c-sources": [
+    "/home/heefoo/Documents/code/c3-experiments/mito/lib/mir/mir.c",
+    "/home/heefoo/Documents/code/c3-experiments/mito/lib/mir/mir-gen.c",
+    "/home/heefoo/Documents/code/c3-experiments/mito/csource/mitos_mir_bridge.c",
+    "/home/heefoo/Documents/code/c3-experiments/mito/csource/mitos_vulkan_bridge.c",
+    "/home/heefoo/Documents/code/c3-experiments/mito/csource/mitos_vulkan_net.c"
+  ],
+  "c-include-dirs": [
+    "/home/heefoo/Documents/code/c3-experiments/mito/lib/mir",
+    "/home/heefoo/Documents/code/c3-experiments/mito/csource"
+  ],
+  "linked-libraries": [
+    "dl"
+  ],
+  "cflags": "-std=gnu11 -D_GNU_SOURCE -include stdarg.h -include alloca.h",
+  "build-dir": "build",
+  "output": "build",
+  "targets": {
+    "mitos": {
+      "type": "executable",
+      "sources": [
+        "/home/heefoo/Documents/code/c3-experiments/mito/src/main.c3",
+        "/home/heefoo/Documents/code/c3-experiments/mito/src/mitos_repl.c3"
+      ]
+    },
+    "probe": {
+      "type": "executable",
+      "sources": [
+        "/tmp/mitos-cpu-stripe0-candidate/workload_probe.c3"
+      ]
+    },
+    "quota": {
+      "type": "executable",
+      "sources": [
+        "/tmp/mitos-cpu-stripe0-candidate/quota_probe.c3"
+      ]
+    },
+    "calibration": {
+      "type": "executable",
+      "sources": [
+        "/tmp/mitos-cpu-attribution/timer_calibration.c3"
+      ]
+    }
+  },
+  "cpu": "generic",
+  "opt": "O2"
+}

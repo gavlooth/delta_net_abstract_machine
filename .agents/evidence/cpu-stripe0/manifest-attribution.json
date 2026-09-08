@@ -1,0 +1,322 @@
+{
+  "compiler": "C3 Compiler Version:       0.8.2\nInstalled directory:       /home/heefoo/.c3\nGit Hash:                  9516a396c25782cd5616572c9bc3d77e13919218\nBackends:                  LLVM\nLLVM version:              22.1.8\nLLVM default target:       x86_64-unknown-linux-gnu",
+  "kernel": {
+    "system": "Linux",
+    "node": "ArchZerus",
+    "release": "7.2.3-zen1-2-zen",
+    "version": "#1 ZEN SMP PREEMPT_DYNAMIC Thu, 03 Sep 2026 18:37:05 +0000",
+    "machine": "x86_64",
+    "processor": ""
+  },
+  "workload": "/tmp/mitos-cpu-cms6-drain-candidate/recursive-scale64-depth16.mitos",
+  "workload_sha256": "f2c830c156c30973452a74c70d41a595fdf6585e15e2401ad5529bcb7c640cec",
+  "note": "Attribution sources were isolated; production sources were unchanged. Scripts and argv are retained exactly as executed. Original stripe-zero eval cells were recovered verbatim from the indexed JSONL and were not rerun.",
+  "files": {
+    "affinity-pcore-raw.json": {
+      "sha256": "ae606b1e3252a083e6f2f7bf014feaa045e8005bec861d65b7564ca86b5c3283",
+      "bytes": 28748
+    },
+    "affinity-pcore-summary.json": {
+      "sha256": "e12236469039474fa4a81a7a510d96586722b521774c93cdda2e810355ae6a18",
+      "bytes": 3114
+    },
+    "attribution/analyze.py": {
+      "sha256": "f1642e5f3f4a094b6b8bfc3315a0fa3e05806a77c3df39e8622272bec207adf3",
+      "bytes": 7987
+    },
+    "attribution/approved-plan.txt": {
+      "sha256": "f6f1b4a4068d9cbe0cb11ea4cfe746d9dfbc6879bd8ff689fe73f6f7b34c0733",
+      "bytes": 5827
+    },
+    "attribution/decision.json": {
+      "sha256": "11eb9f99d33cae8d68d2d674727ed170b494ac40cfb0b488bd2f2ea78abaa88e",
+      "bytes": 7019
+    },
+    "attribution/quota.json": {
+      "sha256": "4b53f84d7fd5aa2f37ba2e30b7a38a213a7654f003c90f0b630becb9d6ad5705",
+      "bytes": 8233
+    },
+    "attribution/quota_check.py": {
+      "sha256": "3554c783ce3d8ae486a424f7293b0770e876e6b1b9983a785723d3b0cc4e09d8",
+      "bytes": 1715
+    },
+    "attribution/raw.json": {
+      "sha256": "7f55bdc92969a700f2b27360bd4ae227c09a8383ff50ad3b1c3b25a954ae288c",
+      "bytes": 89860
+    },
+    "attribution/sample.py": {
+      "sha256": "320c52c96d226e27608c6adbdac0be52636e1a7f136569f82f78504076f930c2",
+      "bytes": 5568
+    },
+    "attribution/sources/baseline-delta_cpu-attribution.c3": {
+      "sha256": "c8d9b96c1cd70dc3d7d4374586de0ab7ad8cd42021c80f0d5e91a58a91f6eec5",
+      "bytes": 35794
+    },
+    "attribution/sources/baseline-project.json": {
+      "sha256": "31ba884cf00fb3cdfebb7ecac4002e0626ec39d8ca6321bc83c789599d42500f",
+      "bytes": 4065
+    },
+    "attribution/sources/baseline-runtime-diagnostic.c3": {
+      "sha256": "f909865d55a99faa09afb92d38690881617258bb1794f15227bfcfbaca18ac7c",
+      "bytes": 79672
+    },
+    "attribution/sources/candidate-delta_cpu-attribution.c3": {
+      "sha256": "7fa64e193cac20570e997bde5ba71094e639914121179be7d5d9190c31f59294",
+      "bytes": 36655
+    },
+    "attribution/sources/candidate-project.json": {
+      "sha256": "01f76293b6bb7efa2d09f4fcb9da3061307c6928c1e7f49bd6bdbbdb07c6f334",
+      "bytes": 4067
+    },
+    "attribution/sources/candidate-runtime-diagnostic.c3": {
+      "sha256": "905b1f58e787a4a6ee3f9409c98ad49ca9eea4ef369f5f70d818e48e3c9c736b",
+      "bytes": 79666
+    },
+    "attribution/sources/delta_serial-attribution.c3": {
+      "sha256": "af629d0ba395caa7e8d6d2977602aea662b78b5db410e2c630b03a81e57bfb87",
+      "bytes": 44966
+    },
+    "attribution/sources/quota_probe.c3": {
+      "sha256": "3aa8d88df1b6aa0b1a4e67a78f980363684c71efe15a5d29f0f581e9aca703a9",
+      "bytes": 2065
+    },
+    "attribution/sources/timer_calibration.c3": {
+      "sha256": "702c3e9ce69dad86d9ed0289fd72ade10831ecb900d88c51bf09141f0c5ff964",
+      "bytes": 417
+    },
+    "attribution/sources/workload_probe.c3": {
+      "sha256": "b5a221a0bc37845edccba208041dec802316b482d24c3a66254bba2747433a82",
+      "bytes": 2956
+    },
+    "attribution/summary.json": {
+      "sha256": "2b0a0b7622677f0d68addadb4baaea442d39f1ab79c23a4d20c2ce6859744ed1",
+      "bytes": 12984
+    },
+    "benchmark-raw.json": {
+      "sha256": "c826bbe3f9986dedef2a596822e2a2376685c1602a7e9fc7cfa22228d7285e94",
+      "bytes": 160691
+    },
+    "benchmark-summary.json": {
+      "sha256": "cba4e6e440fe38aede1d4f213c23c5e136924070c43823cccef9d69717cb14a1",
+      "bytes": 14692
+    },
+    "candidate-suite.txt": {
+      "sha256": "1e787c22d7bcbaf9148b38c986561df94ed79f27fd445731147e4461a4d35b99",
+      "bytes": 29547
+    },
+    "environment-and-hashes.json": {
+      "sha256": "6a71423629ba0ed4bd2742e29c6cf8fe584616b7e0852bc851aa8b201e2bd8d7",
+      "bytes": 6170
+    },
+    "gnu-time-summary.json": {
+      "sha256": "fa35aeb760128410b69727589f2362bc15b5b49b39a1e07e5e80303896d26488",
+      "bytes": 1915
+    },
+    "independent-source-review.json": {
+      "sha256": "5904b29718868299195c2feb1f887cf456071200ae6e94a9f4e2664d5bedc64f",
+      "bytes": 351
+    },
+    "manifest.txt": {
+      "sha256": "b2d9ac07b455958ceeb42647717ec7ab196151b7f7e9022c3e270cfdd1ca2829",
+      "bytes": 3277
+    },
+    "metadata-thresholds.json": {
+      "sha256": "90a4045f7aefbe9be918c98ed92febced46a847c268c382fe65057830cd169ee",
+      "bytes": 6182
+    },
+    "probe-correctness-matrix.json": {
+      "sha256": "7822dd28c170b23cabd48b51133b461f881d520cc2ee853c79ca536ae8790cfb",
+      "bytes": 12451
+    },
+    "proof-instrument-matrix.json": {
+      "sha256": "a47303885ebc8d4fe8b925fef9923f52bce56e604559d5210753f5e2bc4272a2",
+      "bytes": 8238
+    },
+    "scheduler-layout-sizes.json": {
+      "sha256": "3dad91cbde6dd49c18a913e1991221bc989fb5f55e61ea314af431610ae9022f",
+      "bytes": 327
+    },
+    "scheduler-summary.json": {
+      "sha256": "3f20d92141d8c4fc3bbc03844129b81dc5381d5e0667fa7ae113097648843169",
+      "bytes": 11352
+    },
+    "scripts/history-00-prerequisite-imports-and-paths.py": {
+      "sha256": "e1aa813ae10f9b65dfa07262a022ce4b7d98e183b279462813e5d6a898d3b920",
+      "bytes": 1381
+    },
+    "scripts/history-01-probe-argv-mapping.py": {
+      "sha256": "c814d737573e40db0a2078aa46bc1276625da8056dcc98671eed9a94a4b681d1",
+      "bytes": 1111
+    },
+    "scripts/history-02-field-parser.py": {
+      "sha256": "8d232e3818fe80f70199c4b0f05c9a1fa08989138f6bcb0f0413ee2eb2b23131",
+      "bytes": 739
+    },
+    "scripts/history-03-unrestricted-sampling.py": {
+      "sha256": "849ec9c16507d0c12843136c84256f6c925a0cf334684391023cd0cb30889787",
+      "bytes": 2947
+    },
+    "scripts/history-04-paired-bootstrap-analysis.py": {
+      "sha256": "98fa2c37bd3642e64aca9aef2827e4dc3dd8253e63d533c38037b5efdeb14e93",
+      "bytes": 2933
+    },
+    "scripts/history-05-pcore-sampling-analysis.py": {
+      "sha256": "626faf47be3de200696dda51f0bab4074b4946bd3b07ac8c1cb7d68ecea574e9",
+      "bytes": 1711
+    },
+    "scripts/history-index.json": {
+      "sha256": "c965fd9ace1870b6c0618fa8489d2da47b806aa8e4e82f918c2a42f18706d774",
+      "bytes": 2443
+    },
+    "sources/baseline-diagnostic-delta_cpu.c3": {
+      "sha256": "a9156b4f723ccf6acae544d0c98b58b59a35eca4b9a4d481ce7f5faf3b50fc4d",
+      "bytes": 30148
+    },
+    "sources/baseline-diagnostic-project.json": {
+      "sha256": "49c147016d6dcc29b9b8d81e14716e06509d54861006ff340b16605e1eed03f5",
+      "bytes": 3942
+    },
+    "sources/baseline-diagnostic-runtime.c3": {
+      "sha256": "f909865d55a99faa09afb92d38690881617258bb1794f15227bfcfbaca18ac7c",
+      "bytes": 79672
+    },
+    "sources/baseline-project.json": {
+      "sha256": "298aadadaa9ac59f3606ee837a47db456724f06aab7d1870eecece704dbba500",
+      "bytes": 3950
+    },
+    "sources/baseline-size-instrument.c3": {
+      "sha256": "b07498b33c408b076b7bec57c9879b6fb4a08a90c488e7358893c5f1bf34da36",
+      "bytes": 30435
+    },
+    "sources/candidate-delta_cpu.c3": {
+      "sha256": "8c8164b62a655c85460e0ee4cfce0502e7c2b17ef051a2eff993857e3d467f9b",
+      "bytes": 31105
+    },
+    "sources/candidate-diagnostic-delta_cpu.c3": {
+      "sha256": "c49ee7be925b9cd3560ced8365902a70c1a6d4c1c11619708baf33fe13427b36",
+      "bytes": 31021
+    },
+    "sources/candidate-diagnostic-project.json": {
+      "sha256": "feed0f2654281ea463fa98f3c6895d6c0678c72c1c03fc8c4a491f31daec656a",
+      "bytes": 3934
+    },
+    "sources/candidate-diagnostic-runtime.c3": {
+      "sha256": "905b1f58e787a4a6ee3f9409c98ad49ca9eea4ef369f5f70d818e48e3c9c736b",
+      "bytes": 79666
+    },
+    "sources/candidate-exact.diff": {
+      "sha256": "fd0d52f284645712bdc9944ed45d36aaf52441910b4e5273057a5c8b28f68b6e",
+      "bytes": 7878
+    },
+    "sources/candidate-project.json": {
+      "sha256": "fedfa30b8c68730636df87f4b8a93e0fd98286aba7614437e4e018e068cf5d6f",
+      "bytes": 3931
+    },
+    "sources/candidate-size-instrument.c3": {
+      "sha256": "503c2dd22d7751462c093762fc0f74d67d23b7ac986c98002b4bd8150873c8e7",
+      "bytes": 31308
+    },
+    "sources/diagnostic-only.diff": {
+      "sha256": "3cba87eb1ec8c4039209b7b373cc435aa0f9f1bf3943b67943d30745412c86f7",
+      "bytes": 1488
+    },
+    "sources/proof-delta_cpu.c3": {
+      "sha256": "26f644e3b574cb1e441f13a3707f9ab6d7063ad2fdb8c7446e3067dc723a371f",
+      "bytes": 33479
+    },
+    "sources/proof-probe.c3": {
+      "sha256": "9d2f40d76ce373eb9cb2e8e8ac00d16ceb7f76bfa9bd963388170fb292d69ad8",
+      "bytes": 2631
+    },
+    "sources/quota-probe.c3": {
+      "sha256": "3aa8d88df1b6aa0b1a4e67a78f980363684c71efe15a5d29f0f581e9aca703a9",
+      "bytes": 2065
+    },
+    "sources/recursive-scale64-depth16.mitos": {
+      "sha256": "f2c830c156c30973452a74c70d41a595fdf6585e15e2401ad5529bcb7c640cec",
+      "bytes": 7194
+    },
+    "sources/reviewed-proof-plan-preexecution.txt": {
+      "sha256": "977db6ec5087d91432ae4ac5f949d64b5a1c63a8a67731a6cc2456ebf756b21d",
+      "bytes": 9932
+    },
+    "sources/size-probe.c3": {
+      "sha256": "90c1d85278af9a3282d57eee3c90c1cca1c4da5c37906d55738231b52e29dea8",
+      "bytes": 253
+    },
+    "sources/workload-probe.c3": {
+      "sha256": "b5a221a0bc37845edccba208041dec802316b482d24c3a66254bba2747433a82",
+      "bytes": 2956
+    },
+    "validation-and-decision.json": {
+      "sha256": "d2d94e7ae4e7353b612de8faeda7c4614c7e5ff5715423e5edc26adc79572a24",
+      "bytes": 13540
+    }
+  },
+  "build_commands": {
+    "candidate": "cd /tmp/mitos-cpu-attribution-candidate && c3c clean && c3c build mitos && c3c build probe && c3c build quota && c3c build calibration",
+    "baseline": "cd /tmp/mitos-cpu-attribution-baseline && c3c clean && c3c build mitos && c3c build probe && c3c build quota && c3c build calibration"
+  },
+  "binary_sha256": {
+    "instrumented_baseline_mitos": {
+      "path": "/tmp/mitos-cpu-attribution-baseline/build/mitos",
+      "sha256": "b2ca2996d40993dabdc4b55ec4ac78e86d5ba888b5663db33ccc8073d9c29c9c",
+      "bytes": 5934224
+    },
+    "instrumented_baseline_probe": {
+      "path": "/tmp/mitos-cpu-attribution-baseline/build/probe",
+      "sha256": "4ff181d007242bfb83c06e8da7db015a151408af469d74356b906364f9d39d9d",
+      "bytes": 5279832
+    },
+    "instrumented_baseline_quota": {
+      "path": "/tmp/mitos-cpu-attribution-baseline/build/quota",
+      "sha256": "ec7c3270069c680666c0b7243eb9d0995cb9fc98e78ff4c59df02ccc10ae6789",
+      "bytes": 5276632
+    },
+    "instrumented_baseline_calibration": {
+      "path": "/tmp/mitos-cpu-attribution-baseline/build/calibration",
+      "sha256": "8fea84a0816ec625033568cec7ea2427cf2c350992d3ca355a3123afaaa5a84a",
+      "bytes": 1466912
+    },
+    "instrumented_candidate_mitos": {
+      "path": "/tmp/mitos-cpu-attribution-candidate/build/mitos",
+      "sha256": "2013f02dc6449cefa7e70471fdc64dae0e4d264519474fc855cd51d25e7214b0",
+      "bytes": 5935376
+    },
+    "instrumented_candidate_probe": {
+      "path": "/tmp/mitos-cpu-attribution-candidate/build/probe",
+      "sha256": "3669ca9d90301ee21ab3467093f8b8d38ac48cb08be56464a7cb22e0b82a225b",
+      "bytes": 5280992
+    },
+    "instrumented_candidate_quota": {
+      "path": "/tmp/mitos-cpu-attribution-candidate/build/quota",
+      "sha256": "9f5a8ea6dd3f6efcbc34c086f9ca27e48d212c189f7c6c3e411589e058e37985",
+      "bytes": 5277784
+    },
+    "instrumented_candidate_calibration": {
+      "path": "/tmp/mitos-cpu-attribution-candidate/build/calibration",
+      "sha256": "e33249bf344900149080ff4916b31ae03b80838a87c3fa4efd5d589512fe919a",
+      "bytes": 1466936
+    },
+    "uninstrumented_baseline_mitos": {
+      "path": "/tmp/mitos-cpu-stripe0-baseline-diagnostic/output/mitos",
+      "sha256": "f37b795b6b8a9a3263396a2c38482c9fd5b75f9c3e43184f086eb8d30c6ae80b",
+      "bytes": 8013008
+    },
+    "uninstrumented_baseline_probe": {
+      "path": "/tmp/mitos-cpu-stripe0-baseline-diagnostic/output/probe",
+      "sha256": "37d490ec0f210c5a12f84cbee324675bfa27b6e61f54e146fef5641465899932",
+      "bytes": 7195584
+    },
+    "uninstrumented_candidate_mitos": {
+      "path": "/tmp/mitos-cpu-stripe0-candidate-diagnostic/output/mitos",
+      "sha256": "8a336ac5d8ecfc3c2991b4567f3317bfd7a162d516e161e53935fa9a0b98ef3d",
+      "bytes": 8014336
+    },
+    "uninstrumented_candidate_probe": {
+      "path": "/tmp/mitos-cpu-stripe0-candidate-diagnostic/output/probe",
+      "sha256": "f712148bdeb22170dca639464028bb7a0824738b59d549b7dbb8dee32e3d3762",
+      "bytes": 7196920
+    }
+  }
+}

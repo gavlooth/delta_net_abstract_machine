@@ -2871,23 +2871,60 @@ KiB, not bytes; candidate diagnostic medians ranged from 24,608 KiB at N1 to
 24,756 KiB at N8.
 
 The candidate removed one helper round trip and therefore made coordinator-only
-N1 11.43% faster than baseline N1, but it did not create scaling. Only 15,202
-of 73,996 CPU steps (20.54%) were worker commits. The unchanged 1,523 waves
-averaged 9.98 worker jobs and retained 29,401 coordinator preparations.
-Of those waves, 695 had fewer than eight jobs, only 291 had at least 16, only
-37 had at least 32, and one reached 64. At candidate N2 the median measured
-overlap count was zero (range 0–8) and median peak concurrency was one despite
-both lanes eventually being used. The residual is helper wake/join latency
-around tiny commits, not the helper-record count.
+N1 11.43% faster than baseline N1, but it did not create scaling. The earlier
+20.54% worker-rewrite figure, 1,523 waves, and 29,401 preparations are counts,
+not wall shares; the prior statement that the residual was helper wake/join
+latency was unmeasured and is superseded by the attribution below.
 
-The experiment is complete, but CPU scaling and candidate adoption remain
-UNACCEPTED. Coordinator-only savings and isolated public CPU2/CPU8 gains do not
-close a multi-lane scaling gate. No production adoption was made. The smallest
-next proposal, not launched here, is a separately authorized dense-wave
-experiment that executes small waves coordinator-only and adds one helper-ready
-acknowledgement only for dense waves, directly isolating wake latency before
-considering broader preparation work. It must not add eligible rules, a leaf
-API, or the rejected eraser drain.
+A three-round attribution-only diagnostic used the actual diagnostic-routed
+`mitos run FILE --threads 1|2` surface as primary and the retained probe only
+as a supplemental counter/timing surface. Candidate N1/N2 median coordinator
+intervals in milliseconds were: driver 2.067/2.360, frontier 112.536/116.682,
+serial practical 14.167/15.155, preparation probe 24.033/24.820, leaf probe
+44.328/45.856, reserve 9.164/9.623, commit 30.368/32.165, wave claim
+1.931/2.023, wave publish/join 1.462/12.472, and post-join reclaim
+1.577/4.034. The intentionally unbracketed high-frequency serial-core category
+is zero; its work remains in the enclosing driver/frontier intervals.
+Coordinator totals were 241.633/264.977 ms against probe-drive medians
+244.856/267.982 ms, leaving 3.087/3.130 ms outside the reducer bracket.
+Per-record category-sum residual was exactly zero by the phase clock's
+telescoping construction; that proves arithmetic closure, not correct phase
+placement.
+
+The candidate N2-minus-N1 coordinator delta was 23.345 ms. Publish/join added
+11.010 ms (47.16%) and reclaim added 2.457 ms (10.53%), together 13.467 ms
+(57.69%); frontier added 4.146 ms, commit 1.798 ms, leaf probe 1.528 ms, and
+preparation probe 0.787 ms. This coarse result locates most of the observed
+multi-lane regression around the per-wave rendezvous and subsequent retirement;
+it does not show that removing those costs would produce speedup rather than
+merely erase the regression, and it does not turn counts into Amdahl weights.
+
+Per-lane monotonic elapsed medians were N1 lane zero 1.318 ms across 1,523
+stripes/15,202 jobs; N2 lane zero 0.796 ms across 1,523 stripes/7,978 jobs and
+lane one 2.212 ms across 1,441 stripes/7,224 jobs. Maximum stripe medians were
+0.0065, 0.0037, and 0.0183 ms respectively. These spans overlap and include
+descheduling: they are not CPU-busy time and are never summed into coordinator
+wall. Attribution N2 retained legitimate median overlap/conflict counts of
+18/0; the uninstrumented scaling sample's 0-overlap median remains separately
+valid because instrumentation changed scheduling.
+
+Instrumentation was material: candidate actual-CLI instrumented/control wall
+ratios had medians 1.1533 at N1 and 1.1383 at N2 (ranges
+1.1475–1.1809 and 1.1260–1.1391). Exact helper calibration conservatively
+bounded timer work at 34.534/34.596 ms for N1/N2, so the result supports only
+coarse phase attribution, not a new scaling claim or subtraction-adjusted
+speed estimate. Instrumented and control outputs had zero semantic mismatches;
+all eight retained N1/N2 metadata thresholds and threshold-minus-one cases
+matched exactly. Production remained unchanged and no scheduler candidate was
+launched. The smallest source-grounded review locus is the publish/wake,
+coordinator stripe, completion wait, and post-join retirement boundary in
+`delta_cpu_wave`; any future action requires separate authorization and must be
+reconciled with primary literature rather than inferred from rewrite counts.
+
+The experiment and attribution are complete, but CPU scaling and candidate
+adoption remain UNACCEPTED. Coordinator-only savings and isolated public
+CPU2/CPU8 gains do not close a multi-lane scaling gate. No production adoption
+was made.
 
 ### Bounded CMS-7 K8 host-stage attribution (BHSA)
 
@@ -2901,10 +2938,13 @@ Measured medians/ranges: session 727.389 ms (723.286–740.250); drive 1839.138 
 
 Wait is outstanding device work plus driver/fence/OS wait; it is not fence overhead or GPU elapsed time. The old 2.52 s uninstrumented process proves same stdout/status only, not source/flags or semantic/work equivalence, and cannot bound observer effect; no speed claim is made. Instrumentation fixes corrected the C3 aggregate overwrite of BHSA fields, import-clock double counting, and pre-deinit zero reporting.
 
-Next: deferred clean same-source/same-flags control provenance repair, followed only by a separately gated GPU timestamp-query experiment if real device attribution is required. CPU attribution lease remains active.
+Next: deferred clean same-source/same-flags control provenance repair, followed only by a separately gated GPU timestamp-query experiment if real device attribution is required. CPU attribution measurement is complete; no further performance sampling or scheduler implementation was launched.
 
 Final sources, project manifests, raw timed samples, CIs, exact proof cases,
 metadata boundaries, layout sizes, compiler/binary hashes, and the rejection
-decision are indexed by `.agents/evidence/cpu-stripe0/manifest.txt`.
+decision are indexed by `.agents/evidence/cpu-stripe0/manifest.txt`. The
+attribution sources, exact executed scripts/argv, raw phase clocks, quota
+checks, analysis, decision, and recovered original sampling cells are indexed
+by `.agents/evidence/cpu-stripe0/manifest-attribution.json`.
 
 Signature: openai-codex/gpt-6-astra

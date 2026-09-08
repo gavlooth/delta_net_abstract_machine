@@ -1,0 +1,47 @@
+CPU same-CLI attribution diagnostic — source-only plan
+=====================================================
+Status: approved diagnostic scope, not implemented or executed. GPU BHSA retains the exclusive execution lease. No production/report edits, builds, profiles, timings, or analysis runs are authorized now.
+
+Evidence constraint
+-------------------
+The retained stripe-zero evidence measures whole probe stages but not worker-commit or coordinator substage wall time. `cpu.rewrites=15,202` and `coordinator_preparations=29,401` are counts, not time weights. The next diagnostic must produce disjoint coordinator wall intervals before any next scheduling implementation is proposed.
+
+Isolation
+---------
+- Start from the retained baseline diagnostic N1/N2 source and final isolated stripe-zero diagnostic source; keep the frozen workload checksum and same CLI/probe argv.
+- Create an attribution-only source under `/tmp`; do not modify production, eligibility, graph semantics, cancellation cadence, quotas, allocation limits, worker count, or leaf contracts.
+- Use diagnostic-only BSS/module state for timing accumulators so `sizeof(DeltaCpuPool)`, allocator calls, and metadata charging are byte-identical to each corresponding uninstrumented source. Restrict the attribution binary to one reduction per process; never expose the globals as production/library behavior.
+- Export one diagnostic snapshot getter consumed only by the isolated probe. Do not add timing fields to the production counters or pool.
+
+Disjoint coordinator clock
+--------------------------
+Use one coordinator-owned phase clock with an explicit current category. A phase switch closes the previous interval with `MonotonicTimer.mark()` and starts the next; categories never overlap. Capture/restore the prior category across nested frontier/wave calls. Required categories:
+1. driver/other coordinator work;
+2. frontier traversal plus `delta_cpu_job` raw-footprint materialization and conflict checks (`src/delta_cpu.c3:537-595` excluding categories below);
+3. serial core/practical work outside worker waves (`src/delta_serial.c3:985-1058`), with practical work subdivided into probe, reserve, and commit;
+4. `parallel_prepare` preparation callback (`src/delta_cpu.c3:623`), false leaf probe (`:629`), reserve (`:643-644`), and true commit (`:645`), each separate;
+5. wave aggregate reserve/claim (`src/delta_cpu.c3:221-291` and claim prefix before coordinator lease release);
+6. wave publish/join wall from coordinator lease release through every participating lane joining;
+7. post-join coordinator reacquire plus claim release/record retirement/reuse.
+Close the active coordinator phase before every reducer return. The sum of coordinator categories must equal the diagnostic reducer wall interval within the measured timer-bracket residual; report the residual explicitly rather than assigning it.
+
+Per-lane commit timing
+----------------------
+Bracket one entire `delta_cpu_stripe` invocation per participating lane, not every tiny job. Helpers add elapsed nanoseconds and stripe/job counts to diagnostic-only per-lane atomics; coordinator lane zero records through the same path. Report lane totals, maximum stripe duration, stripe samples, and job counts. Lane durations overlap and MUST be reported separately: never add them to coordinator wall or call their sum elapsed wall time.
+
+Timer overhead and observer effect
+----------------------------------
+- The isolated probe measures the exact `start()`/`mark()` bracket used by the instrumentation in an empty fixed-count loop, retaining iterations, total, minimum, maximum, and mean nanoseconds. Report raw durations plus a conservative bracket-overhead bound; do not blindly subtract tiny intervals.
+- Build instrumented and byte-frozen uninstrumented controls only after lease transfer. Warm each route once, then run three matched alternating instrumented/uninstrumented samples for baseline diagnostic N1/N2 and stripe-zero diagnostic N1/N2. Use the same full parse/lower/materialize/drive/readback/startup path.
+- Retain exact command argv and the recovered original sampling harness provenance. This is observer-effect bounding, not a new scaling claim and not a substitute for the earlier seven-round gate.
+
+Correctness gates
+-----------------
+For every instrumented/uninstrumented pair require exact status, formatted result, steps, rule counters, arena live/high-water values, payload/storage values, helper counts, batches, conflicts, stale claims, cancellation behavior, and quota boundary. The timing sidecar must perform no allocator call and leave the existing metadata thresholds unchanged byte-for-byte. Reject if coordinator categories overlap, their sum exceeds reducer wall beyond the timer bound, any lane duration is added to wall, or source/argv/workload identity changes.
+
+Decision rule
+-------------
+- Do not infer Amdahl limits from rewrite counts.
+- Dense-wave gating/ready acknowledgement is not presently justified: only 37/1,523 waves have at least 32 jobs, and their wall weight is unknown.
+- If measured coordinator practical probe/reserve/commit dominates, the next design review may consider a narrowly authenticated prepared-practical raw-footprint/commit boundary. A new leaf contract is not prohibited a priori, but must preserve aggregate reserve/all-or-none claims, no allocation/callback during worker commit, join-before-retire/reuse, and exact quota/lifetime behavior.
+- If wave publish/join dominates while dense wave commit duration is material, evaluate a dense-only rendezvous. If frontier/materialize/conflict dominates, investigate that concrete copied-footprint boundary. If no category offers a meaningful parallel wall share after overhead bounds, close the CPU scaling route for this workload rather than inventing another mechanism.
