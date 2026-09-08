@@ -3486,3 +3486,13 @@ Signature: openai-codex/gpt-6-astra
 - Lock/callback source proof: `.agents/evidence/gp/gp-c03-c04-lock-callback-source-proof.txt`; observer source proof: `.agents/evidence/gp/gp-c03-c04-observer-current-source-proof.txt`.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 — C04 fail-closed cleanup obligations
+
+- Fix: reservation release/unbind now clears active flags and bindings only after the underlying service call confirms success. Any failure transfers the remaining handles, graph reservation bytes, and observation lease into execution-owned `failed_stage_reservation` state; credits and `staging_active` are retained, observers remain blocked, `drive` remains rejected, and `deinit` refuses unsafe service teardown.
+- Retry/policy: owner-only `retry_failed_stage_cleanup()` retries the actual release/unbind APIs. Original runtime diagnostics remain authoritative. If corruption makes retry impossible, execution remains poisoned and cannot be deinitialized/freed; the caller must abandon the execution owner rather than claim cleanup.
+- Isolated actual API fault proof: source-copy hooks fail `StableSlotReservationService.release` and `unbind_arena` separately. Tests assert retained handle/binding state, retained credits, retained observer exclusion, `deinit` refusal, successful retry, credit restoration, graph invariance, and original-error precedence. Both tests passed; raw output and exact hook/harness diff: `.agents/evidence/gp/gp-c03-c04-current-source-cleanup-failure-final-raw.txt`, `.agents/evidence/gp/gp-c03-c04-failclosed-cleanup-proof.txt`.
+- Current-source OOM seams were rerun after the fail-closed source refresh: aux, template text, and port-map tests each passed with target-hit assertions. Raw output: `.agents/evidence/gp/gp-c03-c04-current-source-oom-failclosed-raw.txt`.
+- Current production assurance after this fix: serialized `scripts/run-assurance.sh` passed 181 tests, differential campaign, all mandatory stateful families, and `RUN_ASSURANCE_EXIT=0`; raw output: `.agents/evidence/gp/gp-c03-c04-failclosed-run-assurance-raw.txt`.
+
+Signature: openai-codex/gpt-6-astra

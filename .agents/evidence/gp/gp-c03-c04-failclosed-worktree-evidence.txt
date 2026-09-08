@@ -1,0 +1,43 @@
+FINAL FAIL-CLOSED C03/C04 WORKTREE EVIDENCE
+CODE_BASE ecd20faa
+Working copy changes:
+M .agents/SESSION_REPORT.md
+A .agents/evidence/gp/gp-c03-c04-current-source-cleanup-failure-final-raw.txt
+A .agents/evidence/gp/gp-c03-c04-current-source-cleanup-failure-raw.txt
+A .agents/evidence/gp/gp-c03-c04-current-source-oom-failclosed-raw.txt
+A .agents/evidence/gp/gp-c03-c04-failclosed-cleanup-proof.txt
+A .agents/evidence/gp/gp-c03-c04-failclosed-public-smoke-raw.txt
+A .agents/evidence/gp/gp-c03-c04-failclosed-run-assurance-raw.txt
+A .agents/evidence/gp/gp-c03-c04-failclosed-worktree-evidence.txt
+M src/mitos_net_runtime.c3
+Working copy  (@) : nxyptrut 205f6295 (no description set)
+Parent commit (@-): tqnyszto 03ac989b Archive final staged graph assurance evidence
+
+CURRENT_SOURCE_HASHES
+8032d255bfb80ac53ae4a7dc1b8c8ad6a3fa565cdbd39e1ff1767c9cfe3b23b2  src/mitos_net_runtime.c3
+8e41bc762ff9342bdd25cd4ddf5916107587417980f136aa6b8b36ce357bdcf4  src/mitos_net_values.c3
+67726d33e6ec0d4267b155e026e06c1fa3d95968b2112b3362a0928df4330a3d  src/stable_slot_arena.c3
+c7d28655bb3c95397fd828d559154145338aaf99dcd8600e6034377723531d35  .agents/SESSION_REPORT.md
+
+RAW_EVIDENCE_HASHES
+a580df602183a5a6cc5749f6a45593977ad35c86880abe42d6f351d3eb0125d0  .agents/evidence/gp/gp-c03-c04-failclosed-run-assurance-raw.txt
+4036989116bad7caa00003858762c29bda33f1e9f484a0ebb5859b83f2572529  .agents/evidence/gp/gp-c03-c04-failclosed-public-smoke-raw.txt
+0692ec7f6fe8f6da29f0656b06a24cec82fafae010dcf60a61ff4ad890755612  .agents/evidence/gp/gp-c03-c04-current-source-cleanup-failure-final-raw.txt
+73d3ddb26b13e6078a9edb499720ed1c44bc10ce0e8cc1651938f1ae0ef57b49  .agents/evidence/gp/gp-c03-c04-current-source-oom-failclosed-raw.txt
+5025f6c9b1a48e802d811a964eeb5722878a91917df8cdeb758965a056ecfa82  .agents/evidence/gp/gp-c03-c04-failclosed-cleanup-proof.txt
+
+ASSURANCE_TAIL
+Testing delta_net_abstract_machine::stable_slot_execution_budget_includes_host_retained_bytes ................................................... [PASS] (50.82us)
+Testing delta_net_abstract_machine::stable_slot_execution_budget_is_shared_across_lazy_services ................................................. [PASS] (61.42us)
+
+181 tests run.
+
+Test Result: PASSED: 181 passed, 0 failed, 0 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun
+Program completed with exit code 0.
+assurance: differential campaign
+assurance: stateful campaign
+stateful mandatory coverage: arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, storage_record
+assurance: all checks passed
+RUN_ASSURANCE_EXIT=0

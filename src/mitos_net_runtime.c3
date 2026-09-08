@@ -1445,6 +1445,10 @@ struct DeltaNetExecution
 	stable_slot_arena::StableSlotReservationService{InterfacePort}* interface_reservations;
 	usz reservation_metadata_committed;
 	usz staged_graph_bytes;
+	// Failed cleanup retains the exact reservation handles and graph credit
+	// until an owner retry confirms release/unbind. It is never treated as free.
+	DeltaNetStageReservation failed_stage_reservation;
+	bool failed_stage_reservation_active;
 	// Coordinator observation lease: arena/network observers must not snapshot
 	// while a staged prefix owns live slots; it ends only on commit or abort.
 	bool staging_active;
@@ -1830,11 +1834,10 @@ fn bool DeltaNetExecution.prepare_stage_reservation(
 	DeltaNetStageReservation* out
 )
 {
-	if (self.staging_active
+	if (self.staging_active || self.failed_stage_reservation_active
 		|| !out || out.node_active || out.port_active || out.wire_active
 		|| out.node_binding.service || out.port_binding.service || out.wire_binding.service)
 	{ return false; }
-	*out = {};
 	if (!self.reserve_stage_graph_budget(graph_bytes)) return false;
 	self.staging_active = true;
 	self.begin_stage_observation(out);
@@ -1875,48 +1878,81 @@ fn bool delta_net_stage_reservation_release(
 	bool ok = true;
 	if (reservation.node_active)
 	{
-		if (!execution.node_reservations
-			|| !execution.node_reservations.release(&reservation.node_binding, &reservation.nodes))
-		{ ok = false; }
-		reservation.node_active = false;
+		bool released = execution.node_reservations
+			&& execution.node_reservations.release(
+				&reservation.node_binding, &reservation.nodes);
+		if (released) { reservation.node_active = false; }
+		else { ok = false; }
 	}
 	if (reservation.port_active)
 	{
-		if (!execution.port_reservations
-			|| !execution.port_reservations.release(&reservation.port_binding, &reservation.ports))
-		{ ok = false; }
-		reservation.port_active = false;
+		bool released = execution.port_reservations
+			&& execution.port_reservations.release(
+				&reservation.port_binding, &reservation.ports);
+		if (released) { reservation.port_active = false; }
+		else { ok = false; }
 	}
 	if (reservation.wire_active)
 	{
-		if (!execution.wire_reservations
-			|| !execution.wire_reservations.release(&reservation.wire_binding, &reservation.wires))
-		{ ok = false; }
-		reservation.wire_active = false;
+		bool released = execution.wire_reservations
+			&& execution.wire_reservations.release(
+				&reservation.wire_binding, &reservation.wires);
+		if (released) { reservation.wire_active = false; }
+		else { ok = false; }
 	}
 	if (reservation.node_binding.service)
 	{
-		if (!execution.unbind_node_reservation(&reservation.node_binding)) ok = false;
-		reservation.node_binding = {};
+		if (execution.unbind_node_reservation(&reservation.node_binding))
+		{ reservation.node_binding = {}; }
+		else { ok = false; }
 	}
 	if (reservation.port_binding.service)
 	{
-		if (!execution.unbind_port_reservation(&reservation.port_binding)) ok = false;
-		reservation.port_binding = {};
+		if (execution.unbind_port_reservation(&reservation.port_binding))
+		{ reservation.port_binding = {}; }
+		else { ok = false; }
 	}
 	if (reservation.wire_binding.service)
 	{
-		if (!execution.unbind_wire_reservation(&reservation.wire_binding)) ok = false;
-		reservation.wire_binding = {};
+		if (execution.unbind_wire_reservation(&reservation.wire_binding))
+		{ reservation.wire_binding = {}; }
+		else { ok = false; }
+	}
+	if (!ok)
+	{
+		if (reservation != &execution.failed_stage_reservation)
+		{ execution.failed_stage_reservation = *reservation; }
+		execution.failed_stage_reservation_active = true;
+		// Retain all remaining credits and the observer lease. The original
+		// runtime diagnostic remains authoritative; cleanup reports only state.
+		return false;
 	}
 	if (reservation.graph_bytes)
 	{
 		execution.release_stage_graph_budget(reservation.graph_bytes);
 		reservation.graph_bytes = 0;
 	}
-	if (reservation.observation_blocked) execution.end_stage_observation(reservation);
+	if (reservation.observation_blocked)
+	{ execution.end_stage_observation(reservation); }
 	execution.staging_active = false;
-	return ok;
+	if (reservation == &execution.failed_stage_reservation)
+	{
+		execution.failed_stage_reservation = {};
+		execution.failed_stage_reservation_active = false;
+	}
+	return true;
+}
+
+fn bool DeltaNetExecution.retry_failed_stage_cleanup(&self)
+// Owner-only retry for fail-closed cleanup obligations. Until this succeeds,
+// staging_active, observer exclusion, handles, and credits remain retained.
+// If corruption makes retry impossible, execution stays poisoned and deinit
+// refuses to free it; the caller must abandon the execution owner rather than
+// claim the retained reservation is released.
+{
+	if (!self.failed_stage_reservation_active) return true;
+	return delta_net_stage_reservation_release(
+		&self.runtime, &self.failed_stage_reservation);
 }
 
 // Select Vulkan once, before any drive can publish work. Shader storage is
@@ -2064,6 +2100,8 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 fn bool DeltaNetExecution.deinit(&self)
 {
  if (!self.allocator) { return true; }
+ if (self.failed_stage_reservation_active) { return false; }
+ if (self.initialized && self.staging_active) { return false; }
  if (self.initialized && (self.runtime.net != &self.net || self.runtime.program != &self.metadata))
  { return false; }
  if (self.vulkan_session.owner && self.vulkan_session.owner != &self.vulkan_session)
