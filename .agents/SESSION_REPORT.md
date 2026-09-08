@@ -3143,3 +3143,35 @@ printed 42 and exited 0 for both serial and `--threads 4`. Raw proof files are
 unimplemented.
 
 stableSignature: 89f5a0b21bd9de9017aa16a041deb1c1f8341c937a2a62119fde0daf0a7f976
+
+
+## Correction — GP-C01 four-arena aggregate assertions
+
+The C01 proof was tightened after review: the lifecycle consumer now asserts
+all four graph-arena snapshots (ports, wires, nodes, interfaces) at fresh and
+capacity-grown boundaries, including zero states for unaffected arenas and the
+interface capacity transition. Durable raw proof is
+`.agents/evidence/gp/gp-c01-four-arena-proof.txt`; final build and public smoke
+proofs are `gp-c01-four-arena-build-proof.txt` and
+`gp-c01-four-arena-smoke-proof.txt`, all with PIPE_EXIT=0. StorageRuntime
+remains explicitly excluded from this graph-arena aggregate. C02 remains
+unimplemented and pending Main acceptance of C01.
+
+stableSignature: 9ebc7364c43bb1238c904539a881d7fb75e5a6bedc89b9658f27358afdfcc11a
+
+
+## Correction — GP-C01 distinct four-arena capacity regression
+
+The existing lifecycle consumer regression now independently reserves distinct
+nonzero capacities in ports, wires, nodes, and interfaces (1, 257, 513, and
+769 pushes). It asserts each arena's unused capacity and exact page-plus-directory
+retained bytes, then asserts the Net aggregate equals the sum of all four
+independent observations. This catches cross-wired aggregate fields while the
+existing payload allocation/drop consumer remains unchanged. Durable proof:
+`.agents/evidence/gp/gp-c01-distinct-arena-proof.txt`,
+`gp-c01-distinct-arena-build-proof.txt`, and
+`gp-c01-distinct-arena-smoke-proof.txt`; test/build/smoke PIPE_EXIT=0 and the
+fresh binary prints 42 for serial and CPU4. C01 is ready for Main acceptance;
+C02 remains unimplemented.
+
+stableSignature: openai-codex/gpt-6-astra

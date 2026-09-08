@@ -1332,35 +1332,70 @@ fn void stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages() @test
 	assert(fresh_net.node_payload_bytes_accounted);
 	assert(fresh_net.unused_capacity_units == 0);
 	assert(fresh_net.retained_bytes == 0);
+	assert(fresh_net.ports.live == 0 && fresh_net.ports.free == 0
+		&& fresh_net.ports.unused_capacity_units == 0);
+	assert(fresh_net.wires.live == 0 && fresh_net.wires.free == 0
+		&& fresh_net.wires.unused_capacity_units == 0);
+	assert(fresh_net.nodes.live == 0 && fresh_net.nodes.free == 0
+		&& fresh_net.nodes.unused_capacity_units == 0);
+	assert(fresh_net.interfaces.live == 0 && fresh_net.interfaces.free == 0
+		&& fresh_net.interfaces.unused_capacity_units == 0);
 
-	// try_reserve remains capacity-only: it allocates two pages for 257
-	// potential pushes but publishes no slots and no ordinary free-list entries.
-	assert(net.interfaces.try_reserve(257));
+	// Capacity-only reservations grow each graph arena independently. Distinct
+	// requests cross-check that the aggregate does not copy one arena's view.
+	assert(net.ports.try_reserve(1));
+	assert(net.wires.try_reserve(257));
+	assert(net.nodes.try_reserve(513));
+	assert(net.interfaces.try_reserve(769));
+	StableSlotLifecycle{Port} ports_spare = net.ports.lifecycle();
+	StableSlotLifecycle{Wire} wires_spare = net.wires.lifecycle();
+	StableSlotLifecycle{Node} nodes_spare = net.nodes.lifecycle();
 	StableSlotLifecycle{InterfacePort} spare = net.interfaces.lifecycle();
-	assert(spare.live == 0 && spare.claimed == 0
-		&& spare.retired == 0 && spare.free == 0);
-	assert(spare.allocated_pages == 2 && spare.used_pages == 0
-		&& spare.spare_pages == 2);
-	assert(spare.page_pointer_capacity >= spare.allocated_pages);
+	assert(ports_spare.live == 0 && ports_spare.free == 0
+		&& ports_spare.unused_capacity_units == STABLE_SLOT_PAGE_CAPACITY{Port});
+	assert(wires_spare.live == 0 && wires_spare.free == 0
+		&& wires_spare.unused_capacity_units == 2 * STABLE_SLOT_PAGE_CAPACITY{Wire});
+	assert(ports_spare.retained_bytes
+		== ports_spare.allocated_pages * StableSlotPage{Port}::size
+		+ ports_spare.page_pointer_capacity * StableSlotPage{Port}*::size);
+	assert(wires_spare.retained_bytes
+		== wires_spare.allocated_pages * StableSlotPage{Wire}::size
+		+ wires_spare.page_pointer_capacity * StableSlotPage{Wire}*::size);
+	assert(nodes_spare.retained_bytes
+		== nodes_spare.allocated_pages * StableSlotPage{Node}::size
+		+ nodes_spare.page_pointer_capacity * StableSlotPage{Node}*::size);
+	assert(nodes_spare.live == 0 && nodes_spare.free == 0
+		&& nodes_spare.unused_capacity_units == 3 * STABLE_SLOT_PAGE_CAPACITY{Node});
+	assert(spare.live == 0 && spare.free == 0
+		&& spare.unused_capacity_units == 4 * STABLE_SLOT_PAGE_CAPACITY{InterfacePort});
 	usz expected_retained = spare.allocated_pages * StableSlotPage{InterfacePort}::size
 		+ spare.page_pointer_capacity * StableSlotPage{InterfacePort}*::size;
 	assert(spare.retained_bytes == expected_retained);
-	assert(spare.unused_capacity_units == 2 * STABLE_SLOT_PAGE_CAPACITY{InterfacePort});
 	NetLifecycleSnapshot spare_net = net.lifecycle_snapshot();
 	assert(spare_net.node_payload_bytes == 0);
-	assert(spare_net.unused_capacity_units == spare.unused_capacity_units);
-	assert(spare_net.retained_bytes == spare.retained_bytes);
-
+	assert(spare_net.unused_capacity_units
+		== ports_spare.unused_capacity_units + wires_spare.unused_capacity_units
+		+ nodes_spare.unused_capacity_units + spare.unused_capacity_units);
+	assert(spare_net.retained_bytes
+		== ports_spare.retained_bytes + wires_spare.retained_bytes
+		+ nodes_spare.retained_bytes + spare.retained_bytes);
+	assert(spare_net.ports.unused_capacity_units == ports_spare.unused_capacity_units);
+	assert(spare_net.wires.unused_capacity_units == wires_spare.unused_capacity_units);
+	assert(spare_net.nodes.unused_capacity_units == nodes_spare.unused_capacity_units);
+	assert(spare_net.interfaces.unused_capacity_units == spare.unused_capacity_units);
 	NetRef first = net.interfaces.push({ });
 	StableSlotLifecycle{InterfacePort} live = net.interfaces.lifecycle();
 	assert(live.live == 1 && live.claimed == 0
 		&& live.retired == 0 && live.free == 0);
-	assert(live.allocated_pages == 2 && live.used_pages == 1
-		&& live.spare_pages == 1);
+	assert(live.allocated_pages == 4 && live.used_pages == 1
+		&& live.spare_pages == 3);
 	assert(live.unused_capacity_units == spare.unused_capacity_units - 1);
 	assert(live.retained_bytes == expected_retained);
 	NetLifecycleSnapshot live_net = net.lifecycle_snapshot();
 	assert(live_net.unused_capacity_units + 1 == spare_net.unused_capacity_units);
+	assert(live_net.interfaces.live == 1
+		&& live_net.interfaces.unused_capacity_units
+		== spare_net.interfaces.unused_capacity_units - 1);
 
 	assert(net.interfaces.claim(first));
 	StableSlotLifecycle{InterfacePort} claimed = net.interfaces.lifecycle();
