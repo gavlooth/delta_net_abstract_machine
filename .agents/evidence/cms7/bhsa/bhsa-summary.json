@@ -204,24 +204,20 @@
       "min": 0.9324486614901333,
       "max": 0.9336680812668793
     },
-    "timed_wall_seconds": {
+    "external_wall_seconds_raw_observations": {
       "instrumented": [
         2.59,
         2.58,
         2.52
       ],
-      "median": 2.58,
-      "range": [
+      "instrumented_median": 2.58,
+      "instrumented_range": [
         2.52,
         2.59
       ],
-      "control": 2.52,
-      "delta_vs_control_range_s": [
-        0.0,
-        0.07
-      ],
-      "median_delta_s": 0.06,
-      "resolution_s": 0.01
+      "old_uninstrumented_control": 2.52,
+      "resolution_s": 0.01,
+      "comparison_provenance": "The old control has argv and executable/shader hashes but no archived source-tree, compiler, flags, or semantic/work provenance. These raw wall observations must not be used as an instrumentation-overhead bound or a speed comparison."
     }
   }
 }

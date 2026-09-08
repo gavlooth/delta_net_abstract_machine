@@ -8,13 +8,15 @@ This is an attribution experiment, not an optimization. It ran only the existing
 - Closure SHA-256: `73b01e4222703fda9b19dd90cf3f8e889824cb151f371188edffab49e3e545b1`.
 - Shader SHA-256: `383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15`.
 - Instrumented isolated executable SHA-256: `70e0496d7aafd85e18c7e455c30f5fd418d9a7847236da6e64c406fca07d05ec`.
-- Matched uninstrumented control SHA-256: `4f5db7d17f551b6385b08335fda48b8b88b796c5c7b5b5250d5f19a21d03fd8c`.
+- Uninstrumented control executable SHA-256: `4f5db7d17f551b6385b08335fda48b8b88b796c5c7b5b5250d5f19a21d03fd8c`.
 
-The raw command harness, patch, hashes, stdout, and stderr are retained beside this report. The harness executed one warm-up, three serial timed public CLI processes with `BHSA_TIMING=1`, then one matched uninstrumented public CLI control. No new cold run, Tree workload, shader, or optimization was introduced.
+The raw command harness, patch, hashes, stdout, and stderr are retained beside this report. The harness executed one warm-up, three serial timed public CLI processes with `BHSA_TIMING=1`, then one uninstrumented public CLI process. No new cold run, Tree workload, shader, or optimization was introduced.
+
+Control-provenance qualification: post-run review verified that the executable actually invoked at `/tmp/mitos-bhsa/mitos` has the same `4f5db7…` hash as the contemporaneous `build/mitos`, and its shader hash is `383ed215…`. The archived old-control record has the invocation and hashes, but not its build transcript, source-tree identity, compiler identity, or flags. It therefore proves the observed same stdout and zero exit status only; it does **not** establish semantic/work equivalence or a same-source/same-flags control. Its hash differs from the earlier retained K8 artifact hash, which does not itself establish a source difference. A clean, unbuilt control workspace is retained for a separately granted provenance-repair run.
 
 ## Correctness and parity
 
-Every warm-up, measured, and control process exited `0` and printed `[42, 42, 42, 42, 42, 42, 42, 42]`. Each timed measured run reported `clock_ok=1` and identical retained semantic/counter values:
+Every warm-up, measured, and control process exited `0` and printed `[42, 42, 42, 42, 42, 42, 42, 42]`; this is stdout/status parity only. Each timed measured run reported `clock_ok=1` and identical retained semantic/counter values:
 
 | field | value |
 | --- | ---: |
@@ -62,9 +64,9 @@ For each measured process, the nine disjoint in-drive components (`indexed_expor
 
 This is host-bucket closure, not device-time closure. The external `/usr/bin/time -v` wall values are rounded to 0.01 s, so they are used only for the whole-process comparison; no exact residual to that rounded number is asserted.
 
-## Instrumentation overhead control
+## Unprovenanced uninstrumented comparison
 
-Timed instrumented external wall values were 2.59, 2.58, and 2.52 s (median 2.58 s; range 2.52–2.59 s). The one matched uninstrumented control was 2.52 s. Observed instrumented-minus-control differences were 0.00–0.07 s, with a 0.06 s median, at the tool's 0.01 s reporting resolution and with only one control sample. This is an overhead bound/observation, not evidence of a speed change or an attribution of the difference to the instrumentation.
+Timed instrumented external wall values were 2.59, 2.58, and 2.52 s (median 2.58 s; range 2.52–2.59 s). The old uninstrumented process recorded 2.52 s. `/usr/bin/time -v` reports these values at 0.01 s resolution. Because the control lacks the required source/flags/compiler/work provenance and there is only one control process, this comparison cannot bound observer effect, establish overhead, or support any speed claim. The values are retained as raw observations only.
 
 The 2.51 s warm-up is recorded only as the prescribed warm-up observation. Earlier isolated instrumentation verification had already exercised the driver/shader state, so it must not be described as a cold-cache result.
 
