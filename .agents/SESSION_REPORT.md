@@ -2955,7 +2955,7 @@ Date/objective/workspace: 2026-09-08, `/home/heefoo/Documents/code/c3-experiment
 Docs-only changes (no runtime implementation, 0%):
 - `.agents/evidence/literature/taelin-research.md` (sole owner `taelin-implementation-research`; 385 lines; HVM1/HVM2/HVM3/HVM4/Bend/bench/IC pins, line-anchored mechanisms, Mitos mapping, ranked implications, non-transferables)
 - `.agents/evidence/literature/taelin-research-prior-scout-note.md` (preserved overwritten 228-line prior note, unchanged)
-- `.agents/evidence/literature/SYNTHESIS.md` (151-line research-backed direction integrating both companion notes)
+- `.agents/evidence/literature/SYNTHESIS.md` (research-backed direction integrating both companion notes)
 - Companion academic note `.agents/evidence/literature/academic-research.md` by the separate academic worker (not duplicated here).
 
 Sources/method: live reads of primary URLs first (raw/API/blob/atom), pinned commit SHAs per repo, exact permalink symbols and algorithm behavior; web search only for discovery; document conversion where needed (author PS via ps2ascii, official PDFs via pdftotext); access limits recorded honestly; no invented citations; full-paper redistribution avoided.
@@ -2964,6 +2964,6 @@ Research coverage complete (not an exhaustive-corpus claim): HVM lineage schedul
 
 Concrete architecture conclusion: Mitos parallelizes narrow ~1.3 ms commit spans while ~112 ms frontier + ~68 ms probes stay coordinator-side; borrow-then-coordinator-commit (`src/delta_cpu.c3:629-645`, line-641 exact-commit) is the concrete obstruction, not just wake cost. Limits/negatives kept: coarse instrumentation (no Amdahl quant), queued-index experiment unadopted, single-core/compiler gaps, CUDA-only HVM2, 96 KB-vs-32 KB budget bar, headline benchmarks unreproduced, HVM3/HVM4 not parallel backends, old micro-focus (wake/batching) abandoned.
 
-No new benchmarks; no runtime code changed. Next design (NOT implemented): persistent admissible-work/dependency bookkeeping + worker-owned bounded local progress/allocation/publication, then GPU multi-block with explicit quiescence — each with stated proof obligations. CMS-6/CMS-7 remain UNACCEPTED. Research paused; future implementation needs separate authorization.
+No new benchmarks; no runtime code changed. Next design (NOT implemented): persistent admissible-work/dependency bookkeeping + worker-owned bounded local progress/allocation/publication, then GPU multi-block with explicit quiescence — each with stated proof obligations. CMS-6/CMS-7 remain UNACCEPTED. This request was research-only; no further implementation was performed. The earlier user authorization to complete the roadmap and scaling is unchanged.
 
 Signature: openai-codex/gpt-6-astra
