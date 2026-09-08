@@ -1,0 +1,392 @@
+{
+  "max_steps:0": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_steps:1": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=1 reduction_steps=1 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=1 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8224 nodes_high=8225 ports_live=21200 ports_high=21203 wires_live=10600 wires_high=10600 interfaces_live=1 interfaces_high=1 payload_bytes=131536 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=1 reduction_steps=1 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=1 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8224 nodes_high=8225 ports_live=21200 ports_high=21203 wires_live=10600 wires_high=10600 interfaces_live=1 interfaces_high=1 payload_bytes=131536 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_steps:2": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=2 reduction_steps=2 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=2 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8232 nodes_high=8234 ports_live=21220 ports_high=21226 wires_live=10610 wires_high=10611 interfaces_live=1 interfaces_high=1 payload_bytes=131600 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=2 reduction_steps=2 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=2 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8232 nodes_high=8234 ports_live=21220 ports_high=21226 wires_live=10610 wires_high=10611 interfaces_live=1 interfaces_high=1 payload_bytes=131600 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_steps:73913": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=73913 reduction_steps=73913 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36124 phase_changes=0 pairing_certifications=0\nfinal nodes_live=265 nodes_high=8944 ports_live=398 ports_high=22909 wires_live=199 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2112 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=73913 reduction_steps=73913 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36124 phase_changes=0 pairing_certifications=0\nfinal nodes_live=265 nodes_high=8944 ports_live=398 ports_high=22909 wires_live=199 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2112 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_steps:73914": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=73914 reduction_steps=73914 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36125 phase_changes=0 pairing_certifications=0\nfinal nodes_live=264 nodes_high=8944 ports_live=396 ports_high=22909 wires_live=198 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2096 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_STEP_LIMIT execution_steps=73914 reduction_steps=73914 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36125 phase_changes=0 pairing_certifications=0\nfinal nodes_live=264 nodes_high=8944 ports_live=396 ports_high=22909 wires_live=198 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2096 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_steps:73915": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    }
+  },
+  "max_steps:73916": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:7": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:8": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:9": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:262": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:263": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:264": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:8943": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=654 reduction_steps=654 cancel_calls=0 requests=0\nbeta=140 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=32 fan_erasure=32 replicator_erasure=32 unpaired_merge=123 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=295 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8932 nodes_high=8935 ports_live=22878 ports_high=22886 wires_live=11439 wires_high=11441 interfaces_live=1 interfaces_high=1 payload_bytes=140784 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_NODE_LIMIT execution_steps=654 reduction_steps=654 cancel_calls=0 requests=0\nbeta=140 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=32 fan_erasure=32 replicator_erasure=32 unpaired_merge=123 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=295 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8932 nodes_high=8935 ports_live=22878 ports_high=22886 wires_live=11439 wires_high=11441 interfaces_live=1 interfaces_high=1 payload_bytes=140784 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:8944": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:8945": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    }
+  },
+  "max_nodes:2000000": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    }
+  },
+  "max_metadata:511": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_metadata:512": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_metadata:393951": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_metadata:393952": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_metadata:393953": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_metadata:1048576": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_METADATA_LIMIT execution_steps=0 reduction_steps=0 cancel_calls=0 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "max_metadata:268435456": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=0 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    }
+  },
+  "cancel:1": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=0 reduction_steps=0 cancel_calls=1 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=0 reduction_steps=0 cancel_calls=1 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=0 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "cancel:2": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=1 reduction_steps=1 cancel_calls=2 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=1 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8224 nodes_high=8225 ports_live=21200 ports_high=21203 wires_live=10600 wires_high=10600 interfaces_live=1 interfaces_high=1 payload_bytes=131536 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=1 reduction_steps=1 cancel_calls=2 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=1 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8224 nodes_high=8225 ports_live=21200 ports_high=21203 wires_live=10600 wires_high=10600 interfaces_live=1 interfaces_high=1 payload_bytes=131536 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "cancel:3": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=2 reduction_steps=2 cancel_calls=3 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=2 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8232 nodes_high=8234 ports_live=21220 ports_high=21226 wires_live=10610 wires_high=10611 interfaces_live=1 interfaces_high=1 payload_bytes=131600 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=2 reduction_steps=2 cancel_calls=3 requests=0\nbeta=0 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=0 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=2 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8232 nodes_high=8234 ports_live=21220 ports_high=21226 wires_live=10610 wires_high=10611 interfaces_live=1 interfaces_high=1 payload_bytes=131600 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "cancel:10": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=9 reduction_steps=9 cancel_calls=10 requests=0\nbeta=2 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=2 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=5 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8689 nodes_high=8691 ports_live=22264 ports_high=22319 wires_live=11132 wires_high=11133 interfaces_live=1 interfaces_high=1 payload_bytes=136832 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=9 reduction_steps=9 cancel_calls=10 requests=0\nbeta=2 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=2 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=5 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8689 nodes_high=8691 ports_live=22264 ports_high=22319 wires_live=11132 wires_high=11133 interfaces_live=1 interfaces_high=1 payload_bytes=136832 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "cancel:100": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=99 reduction_steps=99 cancel_calls=100 requests=0\nbeta=26 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=24 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=49 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8634 nodes_high=8691 ports_live=22110 ports_high=22319 wires_live=11055 wires_high=11133 interfaces_live=1 interfaces_high=1 payload_bytes=136016 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_CANCELLED execution_steps=99 reduction_steps=99 cancel_calls=100 requests=0\nbeta=26 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=0 fan_erasure=0 replicator_erasure=0 unpaired_merge=24 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=49 phase_changes=0 pairing_certifications=0\nfinal nodes_live=8634 nodes_high=8691 ports_live=22110 ports_high=22319 wires_live=11055 wires_high=11133 interfaces_live=1 interfaces_high=1 payload_bytes=136016 storage_bytes=393952\nresult=\n",
+      "stderr": ""
+    }
+  },
+  "cancel:100000": {
+    "same": true,
+    "baseline": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=73916 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    },
+    "candidate": {
+      "returncode": 0,
+      "stdout": "initial nodes_live=8 nodes_high=8 ports_live=18 ports_high=18 wires_live=9 wires_high=9 interfaces_live=1 interfaces_high=1 payload_bytes=80 storage_bytes=393952\nstatus=DELTA_REDUCTION_DONE execution_steps=73915 reduction_steps=73915 cancel_calls=73916 requests=0\nbeta=15375 fan_replication=0 auxiliary_fan_replication=0 replicator_annihilation=0 replicator_commutation=0 eraser_eraser=2368 fan_erasure=2368 replicator_erasure=2368 unpaired_merge=15310 unpaired_decay=0 reachability_erasure=0 erased_nodes=0 practical=36126 phase_changes=0 pairing_certifications=0\nfinal nodes_live=263 nodes_high=8944 ports_live=394 ports_high=22909 wires_live=197 wires_high=11452 interfaces_live=1 interfaces_high=1 payload_bytes=2080 storage_bytes=393952\nresult=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\n",
+      "stderr": ""
+    }
+  }
+}

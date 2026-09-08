@@ -2629,10 +2629,12 @@ relocation, and publishes by a no-clobber move. The three modes passed:
   native build from the relocated bundle.
 
 Each mode passed again after an independent directory rename. The pure checks
-required the exact batch-14 `SymbolicResult`, exact exit-1 MethodError/division
-families, and source-free AOT on serial, CPU4, JIT, and the actual final CMS-5
-Vulkan shader. Native binary/source checks required result 5 and the min-I64
-`IO.abs` exit-1 diagnostic on those routes. Explicitly requesting an
+required the exact batch-14 `SymbolicResult` and exact exit-1
+MethodError/division families across four source-backed routes: serial, CPU4,
+JIT, and the actual final CMS-5 Vulkan shader. A separate source-free
+`aot-run` execution passed the same functional contract. Native binary/source
+checks required result 5 and the min-I64 `IO.abs` exit-1 diagnostic on those
+source-backed routes. Explicitly requesting an
 unavailable shader fails rather than skipping.
 
 CMS-1's private `Fold.step` exposed an overbroad embedding assumption that the
@@ -2662,13 +2664,96 @@ items, language/runtime maturity, or DR-08. CMS-3 and CMS-4 remain verified
 positions: maintained typed-dispatch reflection and State/Cells matched on all
 five functional routes without adding reflection or mutation.
 
-CMS-6 retains the staged, unapplied CPU eraser-drain candidate and earlier
-negative scaling baseline; its performance experiment has not run against
-this connected CMS-5/CMS-2 tree. CMS-7 retains the current K8/RunStats
-implementation and earlier calibration evidence, but its final end-to-end
-benefit gate remains unaccepted and requires its separately authorized
-performance lease. This entry makes no performance, unrestricted-capacity,
-unlimited-recursion, registry, network-loader, or bit-reproducible-build
-claim.
+CMS-6's bounded CPU eraser-drain experiment is now complete and rejected; the
+candidate remains isolated and unapplied. CMS-7 retains the current
+K8/RunStats implementation and earlier calibration evidence, but its final
+end-to-end benefit gate remains unaccepted and requires its separately
+authorized performance lease. This entry makes no accepted CPU/GPU scaling,
+unrestricted-capacity, unlimited-recursion, registry, network-loader, or
+bit-reproducible-build claim.
+
+### CMS-6 isolated eraser-drain experiment
+
+Authorization provenance is the canonical parent JSONL
+`/home/heefoo/.omp/agent/sessions/-Documents-code-c3-experiments-mito/2026-09-05T06-26-16-212Z_01a0703f-1014-7000-be44-bd9fd9438dc5.jsonl:15214`:
+`message.role=user`, attribution `user`, timestamp
+`2026-09-07T14:49:17.267Z`, exact quote: “proceed with all the plan items, and
+also add the scaling”.
+
+The experiment compared production `src/delta_serial.c3`
+(`101efe9ecc54a0b9f45f974fc9eec1bc5bc7e5d3cb27c66557d004722b2cdf71`)
+with an isolated trusted eraser-drain candidate
+(`5579e9c06b9f2e864a494326a87867bcaef9ca885cd774768e9a0d87d2aca1c5`).
+It preserved the CMS-5 discarded-Demand one-rewrite return boundary and
+stopped draining on callbacks, cancellation, rebuild, resource growth,
+non-I64/non-Type-value leaves, quota failure, and rule error. No production
+source was changed or adopted.
+
+The optimized checked candidate passed all 171 C3 tests with zero failures or
+skips. Sixteen baseline/candidate public and diagnostic probe routes produced
+the identical 64-element result of 16s and matched status, rule counts, graph
+live counts, and arena high-water counts. The serial result was 73,915 steps,
+including 15,375 beta and 36,126 practical rewrites; CPU modes were 73,996,
+15,375, and 36,347 respectively. A frozen-source differential covered 30
+step/node/metadata/cancellation boundaries with byte-identical snapshots,
+including the exact 73,914/73,915 step boundary and 8,943/8,944 node boundary.
+A bounded 625-step source added six exact trusted, untrusted,
+trusted-pointer-mismatch, and cancellation-cadence comparisons after the
+full-size untrusted validation path exceeded the 120-second experiment bound.
+The full suite independently retained stale-storage, generation reuse,
+affine-effect lifetime, quota, and resumable CPU-wave coverage. Documented
+resolved contention counters were retained as scheduler observations rather
+than misclassified as correctness failures; there were no stale claims,
+invalid publication, rule errors, lifetime errors, or quota mismatches.
+
+Timing used C3 0.8.2/LLVM 22.1.8, `-O2 --safe=yes --single-module=yes`, one
+warmed build per implementation, and seven sequential rotated/interleaved
+rounds on Linux 7.2.3 with 22 online CPUs and 81,848,908 KiB RAM. Public actual
+CLI baseline/candidate median wall times in milliseconds were
+serial 248.982/248.920, CPU2 257.188/250.954, CPU4 256.901/260.386, and CPU8
+263.093/262.250. Those public serial totals are not scheduler-CPU1 results.
+Paired candidate-versus-baseline throughput ratios (baseline wall divided by
+candidate wall) and bootstrap 95% intervals for those `actualCLI` routes were
+serial 0.9847 [0.9541, 1.0135], CPU2 1.0329 [1.0066, 1.0549], CPU4 0.9890
+[0.9491, 1.0097], and CPU8 0.9980 [0.9822, 1.0481].
+
+The decisive diagnostic used the same CLI path and two narrow isolated
+overrides: a runtime dispatcher copy routed requested worker count 1 through
+the CPU scheduler, and a `delta_cpu` copy retained that one-worker request.
+Both implementations observed exactly 1/2/4/8 requested workers. Candidate
+diagnostic medians were CPU1 251.769 ms, CPU2 257.931 ms, CPU4 257.356 ms, and
+CPU8 264.486 ms. Paired mode/CPU1 median ratios and bootstrap 95% intervals
+were CPU2 1.0269 [1.0035, 1.0342], CPU4 0.9929 [0.9621, 1.0563], and CPU8
+1.0224 [0.9888, 1.0696]. None had an interval wholly below 1.0.
+Candidate-versus-baseline throughput ratios on the matched `diagnosticCLI`
+routes were CPU1 0.9905 [0.9743, 1.0305], CPU2 0.9839
+[0.9766, 0.9895], CPU4 0.9818 [0.9729, 1.0502], and CPU8 1.0193
+[1.0063, 1.0359]. A separately labeled P-core control on CPUs 0-11 likewise
+rejected scaling: candidate
+CPU2/CPU1 was 1.0120 [0.9896, 1.0472], CPU4/CPU1 1.0206
+[1.0167, 1.0684], and CPU8/CPU1 1.0574 [1.0322, 1.0811]. The CPU scheduler
+also raised median peak RSS from about 19.0 MiB serial to about 24.5 MiB.
+
+The causal profile showed that the candidate really drained: 7,104/7,104
+eligible core commits and 3,137 of 5,441 leaf commits continued in the same
+pass. It nevertheless left 15,202 worker rewrites, 1,523 broadcast/join
+batches, and 29,401 coordinator preparations unchanged. Only 20.54% of CPU
+steps entered worker commits, averaging 9.98 tiny pointer-splice rewrites per
+batch, while the coordinator waited at every wave. This explains why removing
+eraser-pass returns did not create end-to-end scaling.
+
+The bounded experiment is complete. The CMS-6 scaling and candidate-adoption
+gates remain UNACCEPTED because the measured intervals reject them.
+The next smallest responsible CPU work unit is not a broader prepared-leaf API: make the
+coordinator execute stripe zero of each already-validated CPU wave while
+`workers - 1` persistent helpers execute the remaining stripes. Requested
+workers then denote total lanes, and scheduler CPU1 uses the identical
+frontier/claim/release path with zero helper threads. Any later experiment
+must preserve aggregate reserve, generation claims, join-before-retire,
+quota/cancellation cadence, and the existing leaf boundary.
+
+Raw commands, exact outputs, hashes, benchmark samples, boundary snapshots,
+P-core controls, diagnostic sources, and the decision are retained under
+`.agents/evidence/cms6/`, indexed by its `manifest.txt`.
 
 Signature: openai-codex/gpt-6-astra

@@ -1,0 +1,442 @@
+{
+  "cli": {
+    "public:baseline:serial": {
+      "median_wall_ms": 248.981829,
+      "min_wall_ms": 244.277812,
+      "max_wall_ms": 257.25601
+    },
+    "public:candidate:serial": {
+      "median_wall_ms": 248.919761,
+      "min_wall_ms": 246.035261,
+      "max_wall_ms": 273.253695
+    },
+    "public:baseline:cpu2": {
+      "median_wall_ms": 257.187798,
+      "min_wall_ms": 245.918047,
+      "max_wall_ms": 263.064807
+    },
+    "public:candidate:cpu2": {
+      "median_wall_ms": 250.953622,
+      "min_wall_ms": 243.813725,
+      "max_wall_ms": 254.363718
+    },
+    "public:baseline:cpu4": {
+      "median_wall_ms": 256.901428,
+      "min_wall_ms": 249.110565,
+      "max_wall_ms": 265.092686
+    },
+    "public:candidate:cpu4": {
+      "median_wall_ms": 260.386252,
+      "min_wall_ms": 254.43635,
+      "max_wall_ms": 272.253432
+    },
+    "public:baseline:cpu8": {
+      "median_wall_ms": 263.09309,
+      "min_wall_ms": 253.824606,
+      "max_wall_ms": 283.269185
+    },
+    "public:candidate:cpu8": {
+      "median_wall_ms": 262.250241,
+      "min_wall_ms": 258.942685,
+      "max_wall_ms": 270.491382
+    },
+    "diag:baseline:cpu1": {
+      "median_wall_ms": 254.582624,
+      "min_wall_ms": 245.289619,
+      "max_wall_ms": 261.413541
+    },
+    "diag:candidate:cpu1": {
+      "median_wall_ms": 251.769062,
+      "min_wall_ms": 244.760015,
+      "max_wall_ms": 274.263808
+    },
+    "diag:baseline:cpu2": {
+      "median_wall_ms": 253.524786,
+      "min_wall_ms": 245.913157,
+      "max_wall_ms": 281.859909
+    },
+    "diag:candidate:cpu2": {
+      "median_wall_ms": 257.930993,
+      "min_wall_ms": 252.412946,
+      "max_wall_ms": 285.745113
+    },
+    "diag:baseline:cpu4": {
+      "median_wall_ms": 254.905697,
+      "min_wall_ms": 249.604948,
+      "max_wall_ms": 270.272099
+    },
+    "diag:candidate:cpu4": {
+      "median_wall_ms": 257.356126,
+      "min_wall_ms": 249.982886,
+      "max_wall_ms": 272.191541
+    },
+    "diag:baseline:cpu8": {
+      "median_wall_ms": 266.294791,
+      "min_wall_ms": 255.733022,
+      "max_wall_ms": 282.604366
+    },
+    "diag:candidate:cpu8": {
+      "median_wall_ms": 264.486049,
+      "min_wall_ms": 253.292844,
+      "max_wall_ms": 269.302527
+    }
+  },
+  "probe": {
+    "public:candidate:serial": {
+      "median_wall_ms": 248.170204,
+      "min_wall_ms": 241.504186,
+      "max_wall_ms": 250.32533,
+      "median_drive_ms": 226.868244,
+      "min_drive_ms": 220.405156,
+      "max_drive_ms": 231.446115
+    },
+    "public:baseline:serial": {
+      "median_wall_ms": 248.215729,
+      "min_wall_ms": 240.895327,
+      "max_wall_ms": 259.806742,
+      "median_drive_ms": 223.743012,
+      "min_drive_ms": 221.084305,
+      "max_drive_ms": 229.653795
+    },
+    "public:candidate:cpu2": {
+      "median_wall_ms": 255.808891,
+      "min_wall_ms": 250.488809,
+      "max_wall_ms": 267.009278,
+      "median_drive_ms": 235.959425,
+      "min_drive_ms": 227.542029,
+      "max_drive_ms": 247.730126
+    },
+    "public:baseline:cpu2": {
+      "median_wall_ms": 259.44144,
+      "min_wall_ms": 254.316288,
+      "max_wall_ms": 277.522989,
+      "median_drive_ms": 234.830636,
+      "min_drive_ms": 228.431446,
+      "max_drive_ms": 258.948857
+    },
+    "public:candidate:cpu4": {
+      "median_wall_ms": 261.391609,
+      "min_wall_ms": 248.226816,
+      "max_wall_ms": 277.599645,
+      "median_drive_ms": 235.978587,
+      "min_drive_ms": 229.431562,
+      "max_drive_ms": 256.546985
+    },
+    "public:baseline:cpu4": {
+      "median_wall_ms": 260.092643,
+      "min_wall_ms": 248.402028,
+      "max_wall_ms": 264.741846,
+      "median_drive_ms": 234.470806,
+      "min_drive_ms": 224.612791,
+      "max_drive_ms": 239.265133
+    },
+    "public:candidate:cpu8": {
+      "median_wall_ms": 262.747622,
+      "min_wall_ms": 252.077293,
+      "max_wall_ms": 271.277013,
+      "median_drive_ms": 240.715673,
+      "min_drive_ms": 232.316659,
+      "max_drive_ms": 249.012979
+    },
+    "public:baseline:cpu8": {
+      "median_wall_ms": 261.355311,
+      "min_wall_ms": 249.688315,
+      "max_wall_ms": 267.316796,
+      "median_drive_ms": 237.708935,
+      "min_drive_ms": 230.027284,
+      "max_drive_ms": 246.686377
+    },
+    "diag:candidate:cpu1": {
+      "median_wall_ms": 252.06485,
+      "min_wall_ms": 242.622388,
+      "max_wall_ms": 261.286525,
+      "median_drive_ms": 226.662387,
+      "min_drive_ms": 222.808818,
+      "max_drive_ms": 234.786297
+    },
+    "diag:baseline:cpu1": {
+      "median_wall_ms": 247.310244,
+      "min_wall_ms": 241.365499,
+      "max_wall_ms": 257.204787,
+      "median_drive_ms": 225.188606,
+      "min_drive_ms": 220.081302,
+      "max_drive_ms": 230.636609
+    },
+    "diag:candidate:cpu2": {
+      "median_wall_ms": 257.525246,
+      "min_wall_ms": 252.127706,
+      "max_wall_ms": 268.9552,
+      "median_drive_ms": 234.836476,
+      "min_drive_ms": 227.114125,
+      "max_drive_ms": 244.169042
+    },
+    "diag:baseline:cpu2": {
+      "median_wall_ms": 254.99519,
+      "min_wall_ms": 249.002906,
+      "max_wall_ms": 270.182701,
+      "median_drive_ms": 234.192721,
+      "min_drive_ms": 220.161134,
+      "max_drive_ms": 244.852978
+    },
+    "diag:candidate:cpu4": {
+      "median_wall_ms": 264.509548,
+      "min_wall_ms": 242.456616,
+      "max_wall_ms": 269.461753,
+      "median_drive_ms": 233.554714,
+      "min_drive_ms": 223.959748,
+      "max_drive_ms": 246.000255
+    },
+    "diag:baseline:cpu4": {
+      "median_wall_ms": 261.661436,
+      "min_wall_ms": 251.632112,
+      "max_wall_ms": 273.592861,
+      "median_drive_ms": 235.740594,
+      "min_drive_ms": 230.526013,
+      "max_drive_ms": 248.325691
+    },
+    "diag:candidate:cpu8": {
+      "median_wall_ms": 259.130406,
+      "min_wall_ms": 253.736549,
+      "max_wall_ms": 270.047516,
+      "median_drive_ms": 238.454346,
+      "min_drive_ms": 234.540187,
+      "max_drive_ms": 245.674807
+    },
+    "diag:baseline:cpu8": {
+      "median_wall_ms": 262.105108,
+      "min_wall_ms": 253.178365,
+      "max_wall_ms": 271.392247,
+      "median_drive_ms": 240.120846,
+      "min_drive_ms": 231.366577,
+      "max_drive_ms": 248.790218
+    }
+  },
+  "candidate_vs_baseline": {
+    "public:serial": {
+      "ratios": [
+        1.0030809333077315,
+        1.0726174237001902,
+        1.0480742761851822,
+        1.0249397557441833,
+        0.957075486788433,
+        0.9866435009484047,
+        1.0155452684501307
+      ],
+      "median_ratio": 1.0155452684501307,
+      "bootstrap95_median": [
+        0.9866435009484047,
+        1.0480742761851822
+      ]
+    },
+    "public:cpu2": {
+      "ratios": [
+        0.9479988043600731,
+        0.9357731522809624,
+        0.993400241725577,
+        1.0329816786484158,
+        0.9669241617712855,
+        0.9681778856233058,
+        0.9851439376388981
+      ],
+      "median_ratio": 0.9681778856233058,
+      "bootstrap95_median": [
+        0.9479988043600731,
+        0.993400241725577
+      ]
+    },
+    "public:cpu4": {
+      "ratios": [
+        1.0111270936823844,
+        1.0270122352602364,
+        0.990404576497722,
+        1.005075053908978,
+        0.9903850766367508,
+        1.0536028811142555,
+        1.0790392387641228
+      ],
+      "median_ratio": 1.0111270936823844,
+      "bootstrap95_median": [
+        0.990404576497722,
+        1.0536028811142555
+      ]
+    },
+    "public:cpu8": {
+      "ratios": [
+        0.9900285294456043,
+        0.9383008533031929,
+        1.0020434240573795,
+        1.0331947132028643,
+        0.9541273875893066,
+        1.018095961850463,
+        1.0056949317774124
+      ],
+      "median_ratio": 1.0020434240573795,
+      "bootstrap95_median": [
+        0.9541273875893066,
+        1.018095961850463
+      ]
+    },
+    "diag:cpu1": {
+      "ratios": [
+        1.0095843422526747,
+        1.1037721091325616,
+        1.0232647550571987,
+        0.955153185609354,
+        0.9704458699012957,
+        0.9705987009792665,
+        1.0264154798984788
+      ],
+      "median_ratio": 1.0095843422526747,
+      "bootstrap95_median": [
+        0.9704458699012957,
+        1.0264154798984788
+      ]
+    },
+    "diag:cpu2": {
+      "ratios": [
+        1.0240071442733845,
+        1.0137841668003944,
+        1.017557238002138,
+        1.0106249769204025,
+        1.0354427559156585,
+        0.9619679155869648,
+        1.0164068618648443
+      ],
+      "median_ratio": 1.0164068618648443,
+      "bootstrap95_median": [
+        1.0106249769204025,
+        1.0240071442733845
+      ]
+    },
+    "diag:cpu4": {
+      "ratios": [
+        0.9875187332513796,
+        1.027900280246047,
+        0.9522112232532001,
+        1.0666190273106335,
+        1.0266760726436834,
+        1.018584215275643,
+        0.9501412610905515
+      ],
+      "median_ratio": 1.018584215275643,
+      "bootstrap95_median": [
+        0.9522112232532001,
+        1.027900280246047
+      ]
+    },
+    "diag:cpu8": {
+      "ratios": [
+        0.9871057376060624,
+        0.9516586767806694,
+        1.034227206684321,
+        0.9653385791102833,
+        0.9761312529767058,
+        0.9937286792641526,
+        0.9810244619560262
+      ],
+      "median_ratio": 0.9810244619560262,
+      "bootstrap95_median": [
+        0.9653385791102833,
+        0.9937286792641526
+      ]
+    }
+  },
+  "diagnostic_scaling": {
+    "baseline:cpu2/cpu1": {
+      "ratios": [
+        0.989399724311114,
+        1.1343425459798249,
+        0.9697152834175488,
+        0.9774118080320954,
+        0.9502088603050822,
+        1.0405196182865066,
+        1.036981136979955
+      ],
+      "median_ratio": 0.989399724311114,
+      "bootstrap95_median": [
+        0.9697152834175488,
+        1.0405196182865066
+      ]
+    },
+    "baseline:cpu4/cpu1": {
+      "ratios": [
+        1.001269030049749,
+        1.00453275958264,
+        1.0338871428240208,
+        0.983835420529371,
+        0.9765494663297788,
+        1.006574076833042,
+        1.0726126897363724
+      ],
+      "median_ratio": 1.00453275958264,
+      "bootstrap95_median": [
+        0.983835420529371,
+        1.0338871428240208
+      ]
+    },
+    "baseline:cpu8/cpu1": {
+      "ratios": [
+        1.031277986984689,
+        1.137338606156487,
+        0.9782699894647003,
+        1.0115804188031066,
+        1.0289635290286239,
+        1.0632149634174013,
+        1.1191322817456861
+      ],
+      "median_ratio": 1.031277986984689,
+      "bootstrap95_median": [
+        1.0115804188031066,
+        1.1191322817456861
+      ]
+    },
+    "candidate:cpu2/cpu1": {
+      "ratios": [
+        1.0035341712769255,
+        1.0418622678789613,
+        0.9643064520361244,
+        1.0341762984373923,
+        1.0138503460371702,
+        1.0312670801233608,
+        1.0268694928052757
+      ],
+      "median_ratio": 1.0268694928052757,
+      "bootstrap95_median": [
+        1.0035341712769255,
+        1.0341762984373923
+      ]
+    },
+    "candidate:cpu4/cpu1": {
+      "ratios": [
+        0.9793851616124807,
+        0.935482511786608,
+        0.9620960128927591,
+        1.0986484629785536,
+        1.0331333276071513,
+        1.0563381808911885,
+        0.9929054984523873
+      ],
+      "median_ratio": 0.9929054984523873,
+      "bootstrap95_median": [
+        0.9620960128927591,
+        1.0563381808911885
+      ]
+    },
+    "candidate:cpu8/cpu1": {
+      "ratios": [
+        1.008316368841466,
+        0.980599295842928,
+        0.9887504026566631,
+        1.0223675310470672,
+        1.034991739374605,
+        1.0885520455618538,
+        1.0696410625702693
+      ],
+      "median_ratio": 1.0223675310470672,
+      "bootstrap95_median": [
+        0.9887504026566631,
+        1.0696410625702693
+      ]
+    }
+  }
+}

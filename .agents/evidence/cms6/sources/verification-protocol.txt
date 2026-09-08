@@ -1,0 +1,65 @@
+CMS6 isolated eraser-drain verification and measurement protocol
+================================================================
+No production edit is present. Do not execute until Main grants the exclusive performance/build lease after packaging.
+
+Frozen inputs
+-------------
+- CMS5 serial baseline: src/delta_serial.c3 SHA-256 101efe9ecc54a0b9f45f974fc9eec1bc5bc7e5d3cb27c66557d004722b2cdf71
+- rebased isolated candidate: delta_serial.c3 SHA-256 5579e9c06b9f2e864a494326a87867bcaef9ca885cd774768e9a0d87d2aca1c5
+- isolated same-scheduler CPU1 delta_cpu override: 60332adb5ae490586bff18f0512f0382de5a068270a6f5010ecccc022c5da85b
+- isolated same-scheduler CPU1 runtime route override: de4cd0dccb9820f5c647543d08c71e4c51b0b427f0d1d66321f9ea4f3c5fb8c0
+- frozen ordinary source: recursive-scale64-depth16.mitos SHA-256 f2c830c156c30973452a74c70d41a595fdf6585e15e2401ad5529bcb7c640cec
+- candidate project: project.json SHA-256 3cef1836de66b3f6c28991f43f93ddc75b8c432cb1275f6866bee20861fdafd7
+- baseline project: /tmp/mitos-cpu-cms6-baseline-rebuilt/project.json SHA-256 15474896ae58be95d8ac3fae3b721786e5ff3f5cad4eb87fc42ba1a6149cf53f
+- exact source-only delta: candidate.diff
+
+Candidate boundary
+------------------
+The new CMS5 discarded-Demand rule is byte-identical to production and keeps its mandatory one-rewrite `return 1` boundary. The candidate drains only after an already-valid principal interaction:
+- core pairs whose commit causes no node/port/wire arena high-water growth; slots may still be reused, so generation reuse is tested independently rather than inferred from unchanged next_id values;
+- trusted, non-cancellable zero-resource I64/Type-value erasures whose preflight declares zero nodes, ports, wires, and payload bytes.
+It stops immediately on untrusted callbacks, any cancellation callback, work.rebuild, any high-water growth, Function/storage/effect/observable leaf work, allocation or quota failure, or rule error. It restarts at index zero after each retired rewrite so swap removal and newly enabled existing-generation work preserve the outer-pass order. It does not skip blocked erasers or cache eligibility.
+
+Correctness gates before timing
+-------------------------------
+1. Build optimized checked baseline, candidate, and diagnostic CPU1 targets from the frozen manifests (`-O2 --safe=yes --single-module=yes`). Record compiler and binary/source hashes.
+2. Run the existing focused regressions against the isolated candidate, then the candidate project test suite. At minimum retain:
+   - `affine_cells_freeze_and_reject_implicit_replication` (new discarded-Demand boundary remains one rewrite and authority releases);
+   - `recursive_parallel_execution_obeys_graph_step_budget` (step limits);
+   - `external_effect_suspension_is_affine_and_runtime_local` (cancellation and runtime-local callback state);
+   - `retired_slots_become_reusable_only_after_erase` plus stale stored practical eraser/owner tests (generation and recycled slot safety);
+   - `bounded_cpu_waves_preserve_resumable_collector_wires` (collector/cpu frontier integrity);
+   - storage metadata/quota fail-closed tests.
+3. Use a throwaway differential harness over identical serialized nets/configs to compare baseline and candidate exactly, not merely by output:
+   - success status, formatted result, total steps and every DeltaRuleCounter;
+   - node/port/wire live and next_id values, eraser work generations/positions, storage ownership, payload and metadata bytes;
+   - host requests, retained bytes, authority aliases/states, callback release and revocation counts.
+4. Sweep focused boundaries, not a calibration matrix:
+   - max_steps immediately before, at, and after a drainable pair/leaf; require identical terminal status, committed step count, counters, and graph;
+   - max_nodes/max_ports/max_wires and max_metadata_bytes at exact current footprint and one byte/slot below; no candidate continuation after reserve failure;
+   - a cancellation callback that fires at successive quiescent checkpoints; `config.cancelled` must disable draining and preserve callback/checkpoint cadence;
+   - an untrusted leaf and a trusted-pointer mismatch; both must preserve one-rewrite return and validation cadence;
+   - a prepared leaf with Function/storage/effect/observable work and a zero-resource leaf that nevertheless grows any arena next_id; both must stop after the first commit;
+   - forced eraser-work `rebuild` when a newly published generation exceeds positions; no stale generation may execute;
+   - stable-slot reuse where the retired reference is swap-removed and the same slot is reused with an incremented generation; index-zero restart must observe only the new authenticated reference.
+5. Run the frozen Nat64-depth16 source through baseline and candidate serial/public CPU2/4/8 plus the isolated diagnostic CLI and probe at scheduler CPU1/2/4/8. Require exact output (64 values of 16), exact rule/resource/high-water equivalence, observed worker counts matching the requested scheduler mode, and zero conflicts/errors before any timing sample is accepted.
+
+Performance protocol
+--------------------
+1. Record compiler version, kernel, CPU topology including P/E core sets, governor, RAM, load, and every binary/source/shader hash. Use one optimized checked build per implementation.
+2. Public end-to-end commands are actual CLI routes on the same frozen source:
+   - `mitos run SOURCE --threads 1` (documented serial selector),
+   - `--threads 2`, `--threads 4`, and `--threads 8`.
+   Public CPU1 must never be labeled same-scheduler CPU1.
+3. Only after ordinary validation, build one isolated diagnostic CLI/probe from two narrow copies: the runtime dispatcher routes requested worker count 1 through `delta_reduce_net_cpu`, and the delta_cpu copy removes its `workers == 1` serial return. Together they keep the requested worker count, so the same diagnostic binary and the same full parse/lower/materialize/drive/readback/startup path run scheduler CPU1, CPU2, CPU4, and CPU8. Never ship or expose these overrides.
+4. For baseline and candidate, warm each mode once, then collect at least seven sequential interleaved/rotated rounds. Public actual CLI: serial, CPU2, CPU4, CPU8. Diagnostic actual CLI: scheduler-CPU1, CPU2, CPU4, CPU8 from the identical diagnostic binary. Run the matching probes separately for drive/phase attribution. No concurrent benchmark processes. Record actual CLI wall time and peak RSS plus probe parse/lower/compile/instantiate/drive/readback phases.
+5. Retain exact output, status, rule counters, CPU batches/rewrites/preparations/conflicts/workers-used/peak-inflight/overlap, graph live/high-water counts, metadata/payload bytes, and eraser pass/rewrite/time attribution. Probe timing is attribution only; decisive same-scheduler ratios use actual CLI executions from the single diagnostic binary, never a CLI-to-probe comparison.
+6. Report medians, ranges, paired per-round ratios, and a paired bootstrap uncertainty interval. Record unrestricted scheduling and a separately labeled homogeneous-core affinity control only after identifying the machine's actual P/E cpusets; do not hide hybrid-core regressions.
+7. The drain candidate is only a coordinator-throughput prerequisite. Accept CMS6 scaling only if at least one diagnostic-CLI CPU2/4/8 mode has a repeatable paired actual-wall-time reduction versus diagnostic-CLI scheduler CPU1 with its uncertainty interval wholly below 1.0, while every correctness/resource invariant and observed worker count remains exact. Publish public actual-CLI serial/CPU2/CPU4/CPU8 totals separately and never relabel public serial as scheduler CPU1. If all scheduler modes improve equally but CPU2/4/8 do not beat scheduler CPU1, report the coordinator win but reject the scaling gate.
+
+Stop conditions
+---------------
+- Any semantic/counter/quota/cancel/rebuild/generation mismatch rejects the candidate before timing.
+- Any benchmark input, binary, quota, affinity, or compiler-mode mismatch invalidates that sample.
+- Overlap, instruction-count changes, probe-only speedup, or a single favorable run never accepts scaling.
+- No generalized prepared-leaf API, source evaluator, host pre-enumeration, eligibility cache, skipped blocked eraser, benchmark intrinsic, or special workload behavior is permitted.

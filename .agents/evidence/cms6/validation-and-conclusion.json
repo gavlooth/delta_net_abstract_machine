@@ -1,0 +1,116 @@
+{
+  "candidate_suite": {
+    "command": "c3c --path /tmp/mitos-cpu-cms6-drain-candidate test -O2 --safe=yes --single-module=yes",
+    "result": "171 passed, 0 failed, 0 skipped",
+    "wall_s": 85.51,
+    "artifact": "artifact://1934"
+  },
+  "focused_affine_cell": {
+    "result": "1 passed, 0 failed, 170 skipped",
+    "wall_s": 26.94
+  },
+  "frozen_probe_matrix": {
+    "routes": 16,
+    "unique_formatted_results": 1,
+    "semantic_resource_mismatches": 0,
+    "expected_result": "64 values, each 16"
+  },
+  "boundary_frozen": {
+    "cases_completed": 30,
+    "mismatches": 0,
+    "note": "Untrusted full-size case was intentionally replaced by bounded small workload after exceeding 120 s; subprocess was reaped."
+  },
+  "boundary_small": {
+    "cases": 6,
+    "mismatches": 0
+  },
+  "benchmark": {
+    "unrestricted_rounds": 7,
+    "pcore_rounds": 7,
+    "cli_records": 112,
+    "probe_records": 112,
+    "scaling_gate": "UNACCEPTED (measured rejection)",
+    "experiment_status": "COMPLETE",
+    "candidate_adoption": "UNACCEPTED (isolated candidate rejected)",
+    "candidate_vs_baseline_throughput_ratios": {
+      "public:serial": {
+        "median": 0.9846926878268508,
+        "bootstrap95": [
+          0.9541308500002836,
+          1.013537310121393
+        ]
+      },
+      "public:cpu2": {
+        "median": 1.032868045066127,
+        "bootstrap95": [
+          1.0066436044579161,
+          1.0548536510813737
+        ]
+      },
+      "public:cpu4": {
+        "median": 0.988995356022099,
+        "bootstrap95": [
+          0.949124207920192,
+          1.0096883876851714
+        ]
+      },
+      "public:cpu8": {
+        "median": 0.9979607430094143,
+        "bootstrap95": [
+          0.9822256815383372,
+          1.048078079517867
+        ]
+      },
+      "diag:cpu1": {
+        "median": 0.9905066453078212,
+        "bootstrap95": [
+          0.9742643399132177,
+          1.0304541768019584
+        ]
+      },
+      "diag:cpu2": {
+        "median": 0.9838579780593552,
+        "bootstrap95": [
+          0.9765556867374988,
+          0.9894867263692817
+        ]
+      },
+      "diag:cpu4": {
+        "median": 0.9817548564007407,
+        "bootstrap95": [
+          0.9728570165975938,
+          1.0501871597181254
+        ]
+      },
+      "diag:cpu8": {
+        "median": 1.019342573788771,
+        "bootstrap95": [
+          1.0063108984038693,
+          1.0359059729298945
+        ]
+      }
+    }
+  },
+  "causal_profile": {
+    "serial_core_commits": 7104,
+    "serial_core_continues": 7104,
+    "serial_leaf_commits": 5441,
+    "serial_leaf_continues": 3137,
+    "cpu_rewrites": 15202,
+    "total_cpu_steps": 73996,
+    "cpu_rewrite_share": 0.2054435374885129,
+    "cpu_batches": 1523,
+    "avg_worker_rewrites_per_batch": 9.98161523309258,
+    "cpu_preparations": 29401,
+    "observation": "Drain removes outer returns but does not change CPU batches, worker rewrites, or preparations; tiny pointer-splice jobs still pay a broadcast/join barrier while the coordinator waits."
+  },
+  "next_smallest_work_unit": {
+    "design": "Make the coordinator execute stripe 0 of each already-validated DeltaCpuJob wave while workers-1 persistent helpers execute remaining stripes. Treat requested workers as total lanes; scheduler CPU1 uses the same frontier/claim/release path with zero helper threads. Preserve aggregate reserve, generation claims, join-before-retire, exact quota/cancel cadence, and existing leaf boundary.",
+    "non_goals": [
+      "no generalized leaf API",
+      "no extra eligible rules",
+      "no source pre-enumeration",
+      "no production adoption in CMS6"
+    ]
+  }
+}

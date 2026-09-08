@@ -1,0 +1,98 @@
+{
+  "public:baseline:serial": {
+    "elapsed_s": 0.24,
+    "user_s": 0.23,
+    "sys_s": 0.0,
+    "maxrss_kb": 19048.0
+  },
+  "public:baseline:cpu2": {
+    "elapsed_s": 0.25,
+    "user_s": 0.23,
+    "sys_s": 0.02,
+    "maxrss_kb": 24528.0
+  },
+  "public:baseline:cpu4": {
+    "elapsed_s": 0.25,
+    "user_s": 0.24,
+    "sys_s": 0.02,
+    "maxrss_kb": 24780.0
+  },
+  "public:baseline:cpu8": {
+    "elapsed_s": 0.26,
+    "user_s": 0.25,
+    "sys_s": 0.06,
+    "maxrss_kb": 24704.0
+  },
+  "public:candidate:serial": {
+    "elapsed_s": 0.24,
+    "user_s": 0.24,
+    "sys_s": 0.0,
+    "maxrss_kb": 18956.0
+  },
+  "public:candidate:cpu2": {
+    "elapsed_s": 0.24,
+    "user_s": 0.23,
+    "sys_s": 0.01,
+    "maxrss_kb": 24864.0
+  },
+  "public:candidate:cpu4": {
+    "elapsed_s": 0.25,
+    "user_s": 0.24,
+    "sys_s": 0.02,
+    "maxrss_kb": 24712.0
+  },
+  "public:candidate:cpu8": {
+    "elapsed_s": 0.26,
+    "user_s": 0.25,
+    "sys_s": 0.05,
+    "maxrss_kb": 24768.0
+  },
+  "diag:baseline:cpu1": {
+    "elapsed_s": 0.25,
+    "user_s": 0.24,
+    "sys_s": 0.01,
+    "maxrss_kb": 24676.0
+  },
+  "diag:baseline:cpu2": {
+    "elapsed_s": 0.25,
+    "user_s": 0.24,
+    "sys_s": 0.01,
+    "maxrss_kb": 24624.0
+  },
+  "diag:baseline:cpu4": {
+    "elapsed_s": 0.25,
+    "user_s": 0.24,
+    "sys_s": 0.02,
+    "maxrss_kb": 24652.0
+  },
+  "diag:baseline:cpu8": {
+    "elapsed_s": 0.26,
+    "user_s": 0.26,
+    "sys_s": 0.05,
+    "maxrss_kb": 24640.0
+  },
+  "diag:candidate:cpu1": {
+    "elapsed_s": 0.25,
+    "user_s": 0.23,
+    "sys_s": 0.01,
+    "maxrss_kb": 24428.0
+  },
+  "diag:candidate:cpu2": {
+    "elapsed_s": 0.25,
+    "user_s": 0.23,
+    "sys_s": 0.01,
+    "maxrss_kb": 24448.0
+  },
+  "diag:candidate:cpu4": {
+    "elapsed_s": 0.25,
+    "user_s": 0.24,
+    "sys_s": 0.02,
+    "maxrss_kb": 24620.0
+  },
+  "diag:candidate:cpu8": {
+    "elapsed_s": 0.26,
+    "user_s": 0.26,
+    "sys_s": 0.05,
+    "maxrss_kb": 24540.0
+  }
+}
