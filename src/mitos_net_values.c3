@@ -198,12 +198,15 @@ struct DeltaNetStage
 	bool cleanup_ok;
 }
 
+// A non-null reservation is transferred to the stage; the stage owns release
+// on commit or abort. Borrowed contexts must not be passed to this initializer.
 fn bool DeltaNetStage.init(
 	&self, DeltaNetRuntime* runtime, usz capacity,
 	DeltaNetStageReservation* reservation = null
 )
 {
-	*self = { .runtime = runtime, .reservation = reservation, .cleanup_ok = true };
+	*self = { .runtime = runtime, .reservation = reservation,
+		.owns_reservation = reservation != null, .cleanup_ok = true };
 	NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)capacity);
 	if (catch allocation) { delta_net_fail(runtime, "Could not allocate Delta rewrite staging"); return false; }
 	self.nodes = allocation;
@@ -232,7 +235,7 @@ fn void DeltaNetStage.deinit(&self)
 			if (self.runtime.net.nodes.contains_ref(reference)) self.cleanup_ok = false;
 		}
 	}
-	else if (self.reservation)
+	else if (self.reservation && self.owns_reservation)
 	{
 		for (usz i = 0; i < self.used; i++)
 		{
@@ -242,7 +245,7 @@ fn void DeltaNetStage.deinit(&self)
 			{ net_publish_eraser(self.runtime.net, reference); }
 		}
 	}
-	if (self.reservation)
+	if (self.reservation && self.owns_reservation)
 	{
 		bool reservations_ok = delta_net_stage_reservation_release(
 			self.runtime, self.reservation

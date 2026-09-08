@@ -231,3 +231,49 @@ fn void bounded_reserved_constructor_partial_failures_are_atomic() @test
 	assert(execution.reservation_metadata_committed == metadata_before);
 	assert(delta_net_abstract_machine::validate_net(&execution.net));
 }
+
+fn void bounded_template_commit_publishes_only_surviving_eraser_generations() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	defer execution.deinit();
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	usz work_capacity = execution.net.nodes.next_id + 8;
+	DeltaEraserWork work = {
+		.references = alloc::new_array(mem, NetRef, (sz)work_capacity),
+		.positions = alloc::new_array(mem, usz, (sz)work_capacity)
+	};
+	defer alloc::free(mem, work.references);
+	defer alloc::free(mem, work.positions);
+	execution.net.eraser_work = &work;
+	usz before = work.used;
+	delta_net_abstract_machine::DeltaNetStageReservation context;
+	assert(execution.prepare_stage_reservation(1, 1, 0, 0, &context));
+	delta_net_abstract_machine::DeltaNetStage stage;
+	assert(stage.init(&execution.runtime, 1, &context));
+	assert(stage.keep(delta_net_abstract_machine::delta_net_stage_new_eraser(
+		&execution.runtime, CHILD, &context))
+		!= delta_net_abstract_machine::INVALID_NET_REF);
+	stage.committed = true;
+	stage.deinit();
+	assert(stage.cleanup_ok);
+	assert(work.used > before);
+	usz after = work.used;
+	for (usz i = before; i < after; i++)
+	{
+		NetRef published = work.references[i];
+		assert(execution.net.nodes.contains_ref(published));
+		assert(execution.net.nodes.get_ref(published).type == ERASER);
+	}
+}
+
