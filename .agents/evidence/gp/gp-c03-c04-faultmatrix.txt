@@ -8,3 +8,6 @@ wire-spend: !runtime.execution.wire_reservations.spend( patched to true || !runt
 Hashes and exact replacements are preserved in each /tmp/mito-c03-* copy's FAULT_PATCH.txt; source fixture hashes are also archived in gp-c03-c04-source-smoke.txt. Clean production proofs remain bounded_template (3 focused tests), partial reservation matrix, malformed-wire abort, postcommit eraser generation, and final 181-test assurance. True allocator-fault abort witnesses for aux/text/port-map remain open because the current mem-owned payload paths and std allocator precondition prevent injecting a clean failure without production allocator-semantics changes.
 
 Correct allocator convention rerun (positive sizes only): selected exact-source copies used usz::max conversion and reached std precondition, proving the oversized injection is invalid and not accepted as allocator-fault evidence. Wire-spend remained a clean semantic abort. No clean aux/text/port-map allocator-fault witness is claimed.
+
+
+Clean forwarding-allocator source-copy proof supersedes the oversized attempts for aux/text/port-map: see gp-c03-c04-forwarding-allocator-proof.txt (3 passed, positive-size one-shot OOM, graph/credits unchanged).
