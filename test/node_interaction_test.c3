@@ -1541,6 +1541,15 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	assert(service.reserve(&binding, 3, &owner));
 	StableSlotReservation{InterfacePort} copy = owner;
 	assert(!service.reserve(&binding, 1, &owner));
+	StableSlotLifecycle{InterfacePort} combined_state;
+	usz ordinary_free;
+	usz sidecar_reserved;
+	usz sidecar_ledger_bytes;
+	assert(service.combined_lifecycle(&binding, &combined_state,
+		&ordinary_free, &sidecar_reserved, &sidecar_ledger_bytes));
+	assert(sidecar_reserved == 3
+		&& ordinary_free + sidecar_reserved == combined_state.free
+		&& sidecar_ledger_bytes == ledger_bytes);
 	NetRef reserved_first;
 	NetRef reserved_second;
 	assert(service.spend(&binding, &copy, { }, &reserved_first));

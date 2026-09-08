@@ -23,3 +23,25 @@ fn void stable_slot_budget_boundary_counts_sidecar_once() @test
 	assert(service.metadata_bytes == table_bytes);
 	service.free();
 }
+
+fn void stable_slot_execution_budget_is_shared_across_lazy_services() @test
+{
+	DeltaNetExecution execution;
+	execution.allocator = mem;
+	execution.net.init();
+	defer execution.net.free();
+	usz graph_storage_bytes;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_storage_bytes));
+	usz table_bytes = 4 * (usz)StableSlotReservationRecord{Port}::size;
+	execution.config.max_metadata_bytes = graph_storage_bytes + table_bytes;
+	assert(execution.ensure_port_reservations());
+	assert(execution.reservation_metadata_committed == table_bytes);
+	assert(!execution.ensure_wire_reservations());
+	usz graph_storage_after;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_storage_after));
+	assert(graph_storage_after == graph_storage_bytes);
+	assert(execution.reservation_metadata_committed == table_bytes);
+	execution.port_reservations.free();
+	alloc::free(mem, execution.port_reservations);
+	execution.port_reservations = null;
+}

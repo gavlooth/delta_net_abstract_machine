@@ -3406,3 +3406,36 @@ cutover; C03 remains blocked and no reservation consumer integration beyond
 the explicit service contract is started.
 
 Signature: openai-codex/gpt-6-astra
+
+## Correction — GP-C02 shared metadata authority and lifecycle split
+
+Restored `StableSlotReservationService.init`'s original allocator and
+zero-capacity rejection alongside the live-object guard. Runtime ownership is
+lazy: `DeltaNetExecution` stores four nullable typed service pointers at
+`mitos_net_runtime.c3:1378-1382`; no tables allocate during ordinary
+serial/JIT init. `ensure_*_reservations` precharges the one shared authority
+before table allocation, using `reserve_reservation_budget` at
+`mitos_net_runtime.c3:1418-1435`. That authority recomputes current
+graph/storage bytes through `replicator_net_owned_bytes`, tracks committed
+sidecar bytes, rejects combined exhaustion without mutating graph or credits,
+and releases precharges on allocation failure. Teardown frees only live lazy
+services before Net at `mitos_net_runtime.c3:1680-1699`.
+
+The cross-service proof allocates A with an individually fitting table, rejects
+B when the combined global metadata limit is exhausted, verifies unchanged
+graph bytes/committed credits, and proves reuse after unbind. The generic
+arena lifecycle intentionally counts all FREE slots, including detached stash
+slots; `StableSlotReservationService.combined_lifecycle` now explicitly
+returns ordinary-free versus reserved counts after the service view, rather
+than making the generic arena infer an external ledger.
+
+Final assurance after these fixes passed 176 tests, differential fuzzing, and
+all mandatory stateful families with `ASSURANCE_PIPE_EXIT=0`. Final source-copy
+token/rollback probe and serial/CPU4 smoke passed (both smoke outputs `42`,
+all exits 0, `PIPE_EXIT=0`). Evidence:
+`.agents/evidence/gp/gp-c02-final-shared-budget-assurance.txt`,
+`.agents/evidence/gp/gp-c02-shared-budget-proof.txt`,
+`.agents/evidence/gp/gp-c02-final-source-token-rollback-proof.txt`, and
+`.agents/evidence/gp/gp-c02-final-shared-budget-smoke.txt`.
+
+Signature: openai-codex/gpt-6-astra

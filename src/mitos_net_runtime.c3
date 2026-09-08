@@ -1375,10 +1375,11 @@ struct DeltaNetExecution
 	DeltaHostService host;
 	DeltaReductionConfig config;
 	DeltaReductionResult reduction;
-	stable_slot_arena::StableSlotReservationService{Port} port_reservations;
-	stable_slot_arena::StableSlotReservationService{Wire} wire_reservations;
-	stable_slot_arena::StableSlotReservationService{Node} node_reservations;
-	stable_slot_arena::StableSlotReservationService{InterfacePort} interface_reservations;
+	stable_slot_arena::StableSlotReservationService{Port}* port_reservations;
+	stable_slot_arena::StableSlotReservationService{Wire}* wire_reservations;
+	stable_slot_arena::StableSlotReservationService{Node}* node_reservations;
+	stable_slot_arena::StableSlotReservationService{InterfacePort}* interface_reservations;
+	usz reservation_metadata_committed;
 	// Owns immutable linked kernels/device across host boundaries; no graph lease
 	// survives a reduction. Host workers must stop before this session is freed.
 	DeltaVulkanSession vulkan_session;
@@ -1411,19 +1412,132 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
  self.root = new_interface(&self.net, ROOT, "");
  if (!delta_net_effects_init(&self.runtime)) { return false; }
  if (!self.host.init(&self.runtime, host_workers)) { return false; }
-	usz reservation_budget = self.config.max_metadata_bytes / 4;
-	if (!reservation_budget
-		|| !self.port_reservations.init(allocator, 4, reservation_budget)
-		|| !self.wire_reservations.init(allocator, 4, reservation_budget)
-		|| !self.node_reservations.init(allocator, 4, reservation_budget)
-		|| !self.interface_reservations.init(allocator, 4, reservation_budget))
-	{
-		self.deinit();
-		return false;
-	}
  return delta_net_instantiate(&self.runtime, &image.entry, image.root,
   self.net.interfaces.get_ref(self.root).port);
 }
+fn bool DeltaNetExecution.reserve_reservation_budget(&self, usz bytes)
+{
+	usz graph_storage_bytes;
+	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)) return false;
+	if (graph_storage_bytes > self.config.max_metadata_bytes) return false;
+	usz available = self.config.max_metadata_bytes - graph_storage_bytes;
+	if (self.reservation_metadata_committed > available
+		|| bytes > available - self.reservation_metadata_committed) return false;
+	self.reservation_metadata_committed += bytes;
+	return true;
+}
+
+fn void DeltaNetExecution.release_reservation_budget(&self, usz bytes)
+{
+	assert(self.reservation_metadata_committed >= bytes,
+		"reservation budget accounting underflow");
+	self.reservation_metadata_committed -= bytes;
+}
+
+fn bool DeltaNetExecution.ensure_port_reservations(&self) @private
+{
+	if (self.port_reservations) return true;
+	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Port}::size;
+	if (!self.reserve_reservation_budget(table_bytes)) return false;
+	stable_slot_arena::StableSlotReservationService{Port}[]? allocation =
+		alloc::new_array_try(self.allocator,
+			stable_slot_arena::StableSlotReservationService{Port}, 1);
+	if (catch allocation)
+	{
+		self.release_reservation_budget(table_bytes);
+		return false;
+	}
+	stable_slot_arena::StableSlotReservationService{Port}[] storage = allocation;
+	stable_slot_arena::StableSlotReservationService{Port}* service = &storage[0];
+	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
+	{
+		self.release_reservation_budget(table_bytes);
+		alloc::free(self.allocator, storage);
+		return false;
+	}
+	service.metadata_budget_bytes = self.config.max_metadata_bytes;
+	self.port_reservations = service;
+	return true;
+}
+
+fn bool DeltaNetExecution.ensure_wire_reservations(&self) @private
+{
+	if (self.wire_reservations) return true;
+	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Wire}::size;
+	if (!self.reserve_reservation_budget(table_bytes)) return false;
+	stable_slot_arena::StableSlotReservationService{Wire}[]? allocation =
+		alloc::new_array_try(self.allocator,
+			stable_slot_arena::StableSlotReservationService{Wire}, 1);
+	if (catch allocation)
+	{
+		self.release_reservation_budget(table_bytes);
+		return false;
+	}
+	stable_slot_arena::StableSlotReservationService{Wire}[] storage = allocation;
+	stable_slot_arena::StableSlotReservationService{Wire}* service = &storage[0];
+	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
+	{
+		self.release_reservation_budget(table_bytes);
+		alloc::free(self.allocator, storage);
+		return false;
+	}
+	service.metadata_budget_bytes = self.config.max_metadata_bytes;
+	self.wire_reservations = service;
+	return true;
+}
+
+fn bool DeltaNetExecution.ensure_node_reservations(&self) @private
+{
+	if (self.node_reservations) return true;
+	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Node}::size;
+	if (!self.reserve_reservation_budget(table_bytes)) return false;
+	stable_slot_arena::StableSlotReservationService{Node}[]? allocation =
+		alloc::new_array_try(self.allocator,
+			stable_slot_arena::StableSlotReservationService{Node}, 1);
+	if (catch allocation)
+	{
+		self.release_reservation_budget(table_bytes);
+		return false;
+	}
+	stable_slot_arena::StableSlotReservationService{Node}[] storage = allocation;
+	stable_slot_arena::StableSlotReservationService{Node}* service = &storage[0];
+	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
+	{
+		self.release_reservation_budget(table_bytes);
+		alloc::free(self.allocator, storage);
+		return false;
+	}
+	service.metadata_budget_bytes = self.config.max_metadata_bytes;
+	self.node_reservations = service;
+	return true;
+}
+
+fn bool DeltaNetExecution.ensure_interface_reservations(&self) @private
+{
+	if (self.interface_reservations) return true;
+	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{InterfacePort}::size;
+	if (!self.reserve_reservation_budget(table_bytes)) return false;
+	stable_slot_arena::StableSlotReservationService{InterfacePort}[]? allocation =
+		alloc::new_array_try(self.allocator,
+			stable_slot_arena::StableSlotReservationService{InterfacePort}, 1);
+	if (catch allocation)
+	{
+		self.release_reservation_budget(table_bytes);
+		return false;
+	}
+	stable_slot_arena::StableSlotReservationService{InterfacePort}[] storage = allocation;
+	stable_slot_arena::StableSlotReservationService{InterfacePort}* service = &storage[0];
+	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
+	{
+		self.release_reservation_budget(table_bytes);
+		alloc::free(self.allocator, storage);
+		return false;
+	}
+	service.metadata_budget_bytes = self.config.max_metadata_bytes;
+	self.interface_reservations = service;
+	return true;
+}
+
 
 // Select Vulkan once, before any drive can publish work. Shader storage is
 // borrowed only by this call; no caller mutation can replace retained pipelines.
@@ -1573,10 +1687,26 @@ fn bool DeltaNetExecution.deinit(&self)
  if (self.initialized)
  {
   delta_net_effects_deinit(&self.runtime);
-  self.interface_reservations.free();
-  self.node_reservations.free();
-  self.wire_reservations.free();
-  self.port_reservations.free();
+  if (self.interface_reservations)
+  {
+   self.interface_reservations.free();
+   alloc::free(self.allocator, self.interface_reservations);
+  }
+  if (self.node_reservations)
+  {
+   self.node_reservations.free();
+   alloc::free(self.allocator, self.node_reservations);
+  }
+  if (self.wire_reservations)
+  {
+   self.wire_reservations.free();
+   alloc::free(self.allocator, self.wire_reservations);
+  }
+  if (self.port_reservations)
+  {
+   self.port_reservations.free();
+   alloc::free(self.allocator, self.port_reservations);
+  }
   if (self.net.nodes.allocator) { self.net.free(); }
   self.metadata.types.deinit();
   self.runtime.diagnostic.deinit();

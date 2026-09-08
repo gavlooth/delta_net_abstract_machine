@@ -302,7 +302,7 @@ fn bool StableSlotReservationService.init(
 	usz metadata_budget_bytes = usz::max
 )
 {
-	if (self.live) return false;
+	if (self.live || !allocator || !record_capacity) return false;
 	if (record_capacity > (usz)sz::max / (usz)StableSlotReservationRecord::size)
 	{
 		return false;
@@ -651,6 +651,24 @@ fn bool StableSlotReservationService.lifecycle(
 		*reserved += entry.remaining;
 	}
 	*ledger_bytes = record.metadata_bytes;
+	return true;
+}
+// Combined accounting is explicit at the service boundary. The generic arena
+// lifecycle counts every FREE slot, including FREE slots detached into a
+// reservation stash; callers must use this quiescent service view to split
+// ordinary free from reserved backing.
+fn bool StableSlotReservationService.combined_lifecycle(
+	&self, StableSlotReservationBinding* binding,
+	StableSlotLifecycle* arena_state, usz* ordinary_free,
+	usz* reserved, usz* ledger_bytes
+)
+{
+	if (!binding || !arena_state || !ordinary_free
+		|| !reserved || !ledger_bytes) return false;
+	*arena_state = binding.arena.lifecycle();
+	if (!self.lifecycle(binding, reserved, ledger_bytes)
+		|| arena_state.free < *reserved) return false;
+	*ordinary_free = arena_state.free - *reserved;
 	return true;
 }
 

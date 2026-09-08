@@ -334,7 +334,7 @@ fn bool replicator_current_arena_bytes(
  return true;
 }
 
-fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
+fn bool replicator_net_owned_bytes(Net* net, usz* bytes)
 {
  *bytes = 0;
  usz component;
