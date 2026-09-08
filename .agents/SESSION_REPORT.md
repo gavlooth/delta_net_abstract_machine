@@ -2889,6 +2889,20 @@ acknowledgement only for dense waves, directly isolating wake latency before
 considering broader preparation work. It must not add eligible rules, a leaf
 API, or the rejected eraser drain.
 
+### Bounded CMS-7 K8 host-stage attribution (BHSA)
+
+Date/workspace: 2026-09-08, `/home/heefoo/Documents/code/c3-experiments/mito`; temporary instrumentation only in `/tmp/mitos-bhsa/iso`; production runtime remained unchanged. Baseline source is recoverable as commit `da3a044a4e812d5dc7f50947900b1226b9696dd5`; isolated-only timing changes are retained as `.agents/evidence/cms7/bhsa/bhsa-isolated.patch`.
+
+Coverage: instrumented host attribution is complete. The uninstrumented same-source/same-flags control proof remains OPEN under CPU-execution-lease constraints.
+
+Executed instrumented build command: `c3c build mitos -O2 --safe=yes --single-module=yes --build-dir /tmp/mitos-bhsa/iso-build --output-dir /tmp/mitos-bhsa/iso-out`; retained isolated binary is `70e0496d…`, and the `/tmp/mitos-bhsa/iso` and `/tmp/mitos-bhsa/iso-out` trees remain retained ephemeral copies. Compiler identity was not captured at instrumented build time, so a deferred clean control must record the actual build transcript, source identity, executable/shader hashes, closure identity, full argv, and compiler identity.
+
+Measured medians/ranges: session 727.389 ms (723.286–740.250); drive 1839.138 ms (1786.618–1850.479); wait 1714.902 ms (1666.533–1727.733); in-drive disjoint residual 39.217 ms (39.109–41.279). The full disjoint closure, raw stdout/stderr, harness, and comparison qualification are in `.agents/evidence/cms7/bhsa/REPORT.md` and `bhsa-summary.json`.
+
+Wait is outstanding device work plus driver/fence/OS wait; it is not fence overhead or GPU elapsed time. The old 2.52 s uninstrumented process proves same stdout/status only, not source/flags or semantic/work equivalence, and cannot bound observer effect; no speed claim is made. Instrumentation fixes corrected the C3 aggregate overwrite of BHSA fields, import-clock double counting, and pre-deinit zero reporting.
+
+Next: deferred clean same-source/same-flags control provenance repair, followed only by a separately gated GPU timestamp-query experiment if real device attribution is required. CPU attribution lease remains active.
+
 Final sources, project manifests, raw timed samples, CIs, exact proof cases,
 metadata boundaries, layout sizes, compiler/binary hashes, and the rejection
 decision are indexed by `.agents/evidence/cpu-stripe0/manifest.txt`.
