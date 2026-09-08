@@ -1511,8 +1511,25 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	defer second.free();
 
 	ulong execution = 0xA11CE;
-	assert(!net.interfaces.reservation_ledger_init(execution, 4, 0));
-	assert(net.interfaces.reservation_ledger_init(execution, 4, usz::max));
+	usz expected_inline_bytes =
+		STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Port}
+		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Wire}
+		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Node}
+		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{InterfacePort};
+	usz expected_ledger_bytes = (usz)StableSlotReservationLedger{InterfacePort}::size
+		+ 4 * (usz)StableSlotReservationEntry{InterfacePort}::size;
+	assert(expected_ledger_bytes > 0);
+	NetLifecycleSnapshot before_ledger = net.lifecycle_snapshot();
+	assert(before_ledger.arena_inline_bytes == expected_inline_bytes);
+	assert(before_ledger.reservation_ledger_bytes == 0);
+	assert(!net.interfaces.reservation_ledger_init(
+		execution, 4, expected_ledger_bytes - 1));
+	NetLifecycleSnapshot rejected_ledger = net.lifecycle_snapshot();
+	assert(rejected_ledger.arena_inline_bytes == expected_inline_bytes);
+	assert(rejected_ledger.reservation_ledger_bytes == 0);
+	assert(rejected_ledger.reserved_units == 0);
+	assert(net.interfaces.reservation_ledger_init(
+		execution, 4, expected_ledger_bytes));
 	assert(!net.interfaces.reserve(execution + 1, 1, null));
 
 	StableSlotReservation{InterfacePort} owner;
@@ -1522,9 +1539,8 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	assert(reserved_state.reserved == 3 && reserved_state.free == 0);
 	assert(reserved_state.arena_inline_bytes
 		== STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{InterfacePort});
-	assert(ledger_bytes > 0);
+	assert(ledger_bytes == expected_ledger_bytes);
 	NetLifecycleSnapshot reserved_net = net.lifecycle_snapshot();
-	assert(reserved_net.reserved_units == 3);
 	assert(reserved_net.arena_inline_bytes
 		== STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Port}
 		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Wire}

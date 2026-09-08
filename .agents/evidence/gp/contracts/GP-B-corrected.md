@@ -100,8 +100,15 @@ is no concurrently-exclusive global credit pool, and `try_reserve` is
 explicitly capacity-only. Define the actual ledger before enabling concurrent
 reservation.
 
-- Ledger: arena-owned, bounded, opt-in per arena. Storage arenas that never
-  reserve pay no ledger overhead. The ledger has active/revoked entries,
+- Ledger: arena-owned, bounded, opt-in per arena. “Zero overhead when unused”
+  means zero dynamic ledger allocation: an arena that never enables
+  reservations allocates no `StableSlotReservationLedger` object or entry
+  array. The O(1) arena gateway retains three fixed inline fields
+  (`reserved_count`, lifetime `identity`, and ledger pointer), measured as
+  24 bytes on the target ABI. This is charged once: four graph arenas add
+  96 bytes to the Net boundary, while four StorageState arenas add 96 bytes
+  already included once by `StorageState::size` in the storage quota. No
+  quota is raised or charged twice. The ledger has active/revoked entries,
   authority-issued tokens, overflow-fail-closed behavior, and explicit
   allocator/accounting ownership.
 - Conservation: credits are created only by reserve and backed one-for-one by

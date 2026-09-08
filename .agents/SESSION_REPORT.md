@@ -3326,3 +3326,39 @@ actual `reserve` token transition, prints both terminal assertions, and exits
 0. No production test hooks remain.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-08 — GP-B05 amendment and exact budget-boundary proof
+
+Applied Main's Decision B to the corrected B05 contract: “zero overhead when
+unused” now explicitly means zero dynamic `StableSlotReservationLedger` and
+entry-array allocation for arenas that never enable reservations. The measured
+24-byte O(1) inline gateway is accepted and charged once: 96 bytes across the
+four graph arenas in Net, and 96 bytes across StorageState's four arenas,
+already included once by the StorageState quota owner. No quota was raised and
+no object was charged twice.
+
+Added the permanent exact boundary regression
+`stable_slot_budget_boundary_counts_inline_and_ledger_once`: before enabling
+the ledger, the reducer-owned budget was 394144 bytes, with 96 inline arena
+bytes and 394048 StorageRuntime bytes. A capacity-2 ledger is exactly 160
+bytes; budget `159` rejects atomically and leaves the budget at 394144 with
+zero ledger bytes, while budget `160` succeeds and raises it exactly to
+394304. The existing reservation contract test now also checks the
+capacity-4 ledger's exact metadata budget (`expected - 1` rejects,
+`expected` succeeds) and unchanged inline aggregate. The 174-test assurance
+provenance remains intact; the focused suite is now 175 only because this
+new boundary regression was added, and earlier exact-boundary witnesses are
+unchanged—the observed metadata difference is the intentional C02 inline
+gateway plus opt-in ledger heap, not a quota change.
+
+The actual-source isolated terminal probe remains passing: it compiles a
+throwaway copy of current `stable_slot_arena.c3` and calls the real private
+CAS issuer and real `reserve` transition, with no production hooks. Fresh
+public serial/CPU4 smoke both printed `42` and exited 0 with
+`PIPE_EXIT=0`. Proofs:
+`.agents/evidence/gp/gp-c02-net-budget-proof.txt`,
+`.agents/evidence/gp/gp-c02-budget-measurement.txt`,
+`.agents/evidence/gp/gp-c02-budget-smoke.txt`, and
+`.agents/evidence/gp/gp-c02-source-copy-terminal-probe.txt`.
+
+Signature: openai-codex/gpt-6-astra
