@@ -3292,3 +3292,15 @@ their permanent callers. Proofs:
 `.agents/evidence/gp/gp-c02-hook-removal-smoke.txt`.
 
 Signature: openai-codex/gpt-6-astra
+
+## Correction — GP-C02 terminal proof preserved off-tree
+
+The removed production seams are now covered by the isolated throwaway
+instrumented terminal probe `.agents/evidence/gp/gp-c02-terminal-probe.txt`:
+the copied CAS identity issuer rejects `ulong::max - 1` without global state,
+and the copied reservation token transition accepts `max - 1`, advances to
+`max`, then rejects the next token and marks exhaustion. The probe printed
+`identity_max_rejected=1 token_terminal_rejected=1` and exited 0. The separate
+current-source layout probe remains `.agents/evidence/gp/gp-c02-layout-probe.txt`.
+
+Signature: openai-codex/gpt-6-astra
