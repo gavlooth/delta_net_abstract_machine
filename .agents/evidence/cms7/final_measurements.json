@@ -730,6 +730,10 @@
       "diagnostic": "invalid indexed graph buffer/endianness",
       "note": "stats began with nonzero sentinels and were zeroed before validation"
     },
+    "api_submit_fence_failure_injection": {
+      "exercised": false,
+      "scope": "No vkQueueSubmit or vkWaitForFences failure was injected. Runtime evidence covers successful call counts, cancellation after a completed noncoherent fence, and pre-dispatch validation-error zeroing only. Failed-attempt partial-count behavior is source-reviewed, not runtime-proven."
+    },
     "logical_checkpoint_loop": "Static source at csource/mitos_vulkan_dispatch.inc:323-347 enters a checkpoint once, sets one S_STOP, and repeats queue submit only under d[H_STEPS] < stop while state remains active. Therefore any second submit in that checkpoint follows a completed K8 bundle that retired fewer than the admitted semantic steps; max_dispatches remains the outer checkpoint bound."
   },
   "decision": {
@@ -737,6 +741,12 @@
     "retention_basis": "All four ABBA blocks favored K8; median whole-process wall improved about 4.05%, with exact output and matched semantic/resource counters. Queue/fence calls fell 475->104. Cancellation wall latency can increase to 8 kernels, while S_STOP keeps semantic checkpoint bound at 64 steps.",
     "cms7_accepted": false,
     "failure_basis": "Fastest honest same-job CPU median was about 0.0254 s versus K8 about 2.5133 s (~98.9x slower). Cold K8 was 190.36 s versus cold K1 185.54 s, so batching provides no cold-start win.",
+    "cold_peak_rss_kib": {
+      "k1": 4753476,
+      "k8": 4754704
+    },
+    "measured_bottleneck_evidence": "K8 reduced queue-submit/fence calls 475->104 while warm median fell only 2.61935->2.51333 s; 311/6631 steps were parallel, peak claims were 2, eraser_count was 0 after scanning 12024 device node slots, and isolated cold runs took 185.54/190.36 s with 4753476/4754704 KiB peak RSS.",
+    "inferred_bottleneck_hypothesis": "The residual wall time is likely dominated by cold pipeline compilation and warm one-workgroup frontier/scanning/practical serial work plus buffer lifecycle. No retained stage timer partitions those components, so their individual shares are not measured.",
     "next_grounded_bottleneck": "Fences were not dominant on the final tree: removing 371 queue/fence calls saved only about 0.106 s median. Only 311/6631 semantic steps were parallel (~4.69%), with peak claims 2; final eraser index was unsaturated. Remaining cost is Vulkan cold pipeline compilation plus the one-workgroup scheduler/frontier/practical serial work and full buffer lifecycle, not eraser-index saturation."
   }
 }
