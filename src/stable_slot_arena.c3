@@ -74,6 +74,9 @@ struct StableSlotLifecycle
 	usz allocated_pages;
 	usz used_pages;
 	usz spare_pages;
+	// Capacity guaranteed by allocated pages but not exclusive ownership.
+	// C02's detached reservation count is reported separately as `reserved`.
+	usz unused_capacity_units;
 	usz page_pointer_capacity;
 	usz retained_bytes;
 }
@@ -482,6 +485,11 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 	if (high_water % STABLE_SLOT_PAGE_CAPACITY) used_pages++;
 	assert(used_pages <= allocated_pages,
 		"stable slot arena high-water mark exceeds allocated pages");
+	assert(allocated_pages <= usz::max / STABLE_SLOT_PAGE_CAPACITY,
+		"stable slot arena capacity unit accounting overflow");
+	usz capacity_units = allocated_pages * STABLE_SLOT_PAGE_CAPACITY;
+	assert(high_water <= capacity_units,
+		"stable slot arena high-water exceeds capacity units");
 
 	usz live = 0;
 	usz claimed = 0;
@@ -542,6 +550,7 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 		.allocated_pages = allocated_pages,
 		.used_pages = used_pages,
 		.spare_pages = allocated_pages - used_pages,
+		.unused_capacity_units = capacity_units - high_water,
 		.page_pointer_capacity = page_pointer_capacity,
 		.retained_bytes = page_bytes + directory_bytes,
 	};

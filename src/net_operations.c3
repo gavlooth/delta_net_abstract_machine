@@ -336,6 +336,53 @@ fn Net* Net.init(&self)
  return self;
 }
 
+// Coordinator-facing stable-boundary view over the four graph arenas. Storage
+// runtime allocations are intentionally not included in `retained_bytes`; its
+// authenticated accounting remains owned by StorageRuntime. Callers must be
+// quiescent for the whole Net while this samples arena mutexes sequentially.
+// This keeps existing per-arena lock semantics and introduces no cross-arena
+// lock.
+fn NetLifecycleSnapshot Net.lifecycle_snapshot(&self)
+{
+	NetLifecycleSnapshot snapshot = {
+		.ports = self.ports.lifecycle(),
+		.wires = self.wires.lifecycle(),
+		.nodes = self.nodes.lifecycle(),
+		.interfaces = self.interfaces.lifecycle(),
+		.node_payload_bytes = self.node_payload_bytes,
+		.node_payload_bytes_accounted = self.node_payload_bytes_accounted,
+	};
+	usz capacity = 0;
+	usz retained = 0;
+	usz[] capacities = {
+		snapshot.ports.unused_capacity_units,
+		snapshot.wires.unused_capacity_units,
+		snapshot.nodes.unused_capacity_units,
+		snapshot.interfaces.unused_capacity_units,
+	};
+	usz[] retained_parts = {
+		snapshot.ports.retained_bytes,
+		snapshot.wires.retained_bytes,
+		snapshot.nodes.retained_bytes,
+		snapshot.interfaces.retained_bytes,
+	};
+	foreach (part : capacities)
+	{
+		assert(capacity <= usz::max - part,
+			"net lifecycle unused capacity unit accounting overflow");
+		capacity += part;
+	}
+	foreach (part : retained_parts)
+	{
+		assert(retained <= usz::max - part,
+			"net lifecycle retained byte accounting overflow");
+		retained += part;
+	}
+	snapshot.unused_capacity_units = capacity;
+	snapshot.retained_bytes = retained;
+	return snapshot;
+}
+
 fn void Net.free(&self)
 {
  // Net mutation is coordinator-serialized in this wave, so enumerating live

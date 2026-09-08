@@ -1187,10 +1187,18 @@ fn void cartesian_reductions_preserve_reuse_and_payload_accounting() @test
 	assert(net.nodes.get_ref(practical).accounted_payload_bytes
 		== 3 * (usz)NetRef::size);
 	assert(net.node_payload_bytes == 3 * (usz)NetRef::size);
+	NetLifecycleSnapshot allocated = net.lifecycle_snapshot();
+	assert(allocated.node_payload_bytes == 3 * (usz)NetRef::size);
+	assert(allocated.node_payload_bytes_accounted);
+	assert(allocated.nodes.live == 1);
 	delta_net_abstract_machine::destroy_node(&net, practical);
 	assert(net.node_payload_bytes == 0);
 	assert(net.nodes.free_slots() == 1);
 	assert_net_allocation_counters_exact(&net);
+	NetLifecycleSnapshot dropped = net.lifecycle_snapshot();
+	assert(dropped.node_payload_bytes == 0);
+	assert(dropped.node_payload_bytes_accounted);
+	assert(dropped.nodes.live == 0);
 
 	for (usz iteration = 0; iteration < ITERATIONS; iteration++)
 	{
@@ -1314,39 +1322,50 @@ fn void stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages() @test
 	defer net.free();
 
 	StableSlotLifecycle{InterfacePort} fresh = net.interfaces.lifecycle();
-	assert(fresh.live == 0);
-	assert(fresh.claimed == 0);
-	assert(fresh.retired == 0);
-	assert(fresh.free == 0);
-	assert(fresh.allocated_pages == 0);
-	assert(fresh.used_pages == 0);
-	assert(fresh.spare_pages == 0);
-	assert(fresh.page_pointer_capacity == 0);
+	assert(fresh.live == 0 && fresh.claimed == 0
+		&& fresh.retired == 0 && fresh.free == 0);
+	assert(fresh.allocated_pages == 0 && fresh.used_pages == 0
+		&& fresh.spare_pages == 0 && fresh.page_pointer_capacity == 0);
 	assert(fresh.retained_bytes == 0);
+	NetLifecycleSnapshot fresh_net = net.lifecycle_snapshot();
+	assert(fresh_net.node_payload_bytes == 0);
+	assert(fresh_net.node_payload_bytes_accounted);
+	assert(fresh_net.unused_capacity_units == 0);
+	assert(fresh_net.retained_bytes == 0);
 
 	// try_reserve remains capacity-only: it allocates two pages for 257
-	// potential pushes but publishes no slots and no free-list entries.
+	// potential pushes but publishes no slots and no ordinary free-list entries.
 	assert(net.interfaces.try_reserve(257));
 	StableSlotLifecycle{InterfacePort} spare = net.interfaces.lifecycle();
 	assert(spare.live == 0 && spare.claimed == 0
 		&& spare.retired == 0 && spare.free == 0);
-	assert(spare.allocated_pages == 2);
-	assert(spare.used_pages == 0);
-	assert(spare.spare_pages == 2);
+	assert(spare.allocated_pages == 2 && spare.used_pages == 0
+		&& spare.spare_pages == 2);
 	assert(spare.page_pointer_capacity >= spare.allocated_pages);
-	assert(spare.retained_bytes > 0);
+	usz expected_retained = spare.allocated_pages * StableSlotPage{InterfacePort}::size
+		+ spare.page_pointer_capacity * StableSlotPage{InterfacePort}*::size;
+	assert(spare.retained_bytes == expected_retained);
+	assert(spare.unused_capacity_units == 2 * STABLE_SLOT_PAGE_CAPACITY{InterfacePort});
+	NetLifecycleSnapshot spare_net = net.lifecycle_snapshot();
+	assert(spare_net.node_payload_bytes == 0);
+	assert(spare_net.unused_capacity_units == spare.unused_capacity_units);
+	assert(spare_net.retained_bytes == spare.retained_bytes);
 
 	NetRef first = net.interfaces.push({ });
 	StableSlotLifecycle{InterfacePort} live = net.interfaces.lifecycle();
-	assert(live.live == 1 && live.claimed == 0);
-	assert(live.retired == 0 && live.free == 0);
-	assert(live.allocated_pages == 2 && live.used_pages == 1);
-	assert(live.spare_pages == 1);
+	assert(live.live == 1 && live.claimed == 0
+		&& live.retired == 0 && live.free == 0);
+	assert(live.allocated_pages == 2 && live.used_pages == 1
+		&& live.spare_pages == 1);
+	assert(live.unused_capacity_units == spare.unused_capacity_units - 1);
+	assert(live.retained_bytes == expected_retained);
+	NetLifecycleSnapshot live_net = net.lifecycle_snapshot();
+	assert(live_net.unused_capacity_units + 1 == spare_net.unused_capacity_units);
 
 	assert(net.interfaces.claim(first));
 	StableSlotLifecycle{InterfacePort} claimed = net.interfaces.lifecycle();
-	assert(claimed.live == 1 && claimed.claimed == 1);
-	assert(claimed.retired == 0 && claimed.free == 0);
+	assert(claimed.live == 1 && claimed.claimed == 1
+		&& claimed.retired == 0 && claimed.free == 0);
 	assert(net.interfaces.release_claim(first));
 	StableSlotLifecycle{InterfacePort} released = net.interfaces.lifecycle();
 	assert(released.live == 1 && released.claimed == 0);
@@ -1354,25 +1373,27 @@ fn void stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages() @test
 	assert(net.interfaces.claim(first));
 	assert(net.interfaces.retire_claimed(first));
 	StableSlotLifecycle{InterfacePort} retired = net.interfaces.lifecycle();
-	assert(retired.live == 0 && retired.claimed == 0);
-	assert(retired.retired == 1 && retired.free == 0);
+	assert(retired.live == 0 && retired.claimed == 0
+		&& retired.retired == 1 && retired.free == 0);
 
 	assert(net.interfaces.erase(first));
 	StableSlotLifecycle{InterfacePort} reusable = net.interfaces.lifecycle();
-	assert(reusable.live == 0 && reusable.claimed == 0);
-	assert(reusable.retired == 0 && reusable.free == 1);
+	assert(reusable.live == 0 && reusable.claimed == 0
+		&& reusable.retired == 0 && reusable.free == 1);
+	assert(reusable.retained_bytes == expected_retained);
 
 	NetRef reused = net.interfaces.push({ });
 	StableSlotLifecycle{InterfacePort} reused_live = net.interfaces.lifecycle();
 	assert(reused.id == first.id && reused.generation != first.generation);
-	assert(reused_live.live == 1 && reused_live.claimed == 0);
-	assert(reused_live.retired == 0 && reused_live.free == 0);
-	assert(reused_live.allocated_pages == 2
-		&& reused_live.used_pages == 1 && reused_live.spare_pages == 1);
+	assert(reused_live.live == 1 && reused_live.claimed == 0
+		&& reused_live.retired == 0 && reused_live.free == 0);
+	assert(reused_live.unused_capacity_units == spare.unused_capacity_units - 1);
+	assert(reused_live.retained_bytes == expected_retained);
 	assert(net.interfaces.erase(reused));
 	StableSlotLifecycle{InterfacePort} final = net.interfaces.lifecycle();
 	assert(final.live == 0 && final.claimed == 0
 		&& final.retired == 0 && final.free == 1);
+	assert(final.retained_bytes == expected_retained);
 }
 
 fn void net_validator_accepts_a_fully_wired_fan_and_boundaries() @test

@@ -226,3 +226,20 @@ struct Net
  DeltaEraserWork* eraser_work;
  mitos_storage::StorageRuntime storage;
 }
+
+// Stable-boundary accounting view for GP-C01. Each arena snapshot is taken
+// under its own existing mutex; this API is coordinator-facing and must be
+// called at a quiescent boundary, so no mutation may occur between component
+// observations. `payload_bytes` is the separately tracked live node payload;
+// retained page bytes never masquerade as payload or RSS.
+struct NetLifecycleSnapshot
+{
+	StableSlotLifecycle{Port} ports;
+	StableSlotLifecycle{Wire} wires;
+	StableSlotLifecycle{Node} nodes;
+	StableSlotLifecycle{InterfacePort} interfaces;
+	usz node_payload_bytes;
+	bool node_payload_bytes_accounted;
+	usz unused_capacity_units;
+	usz retained_bytes;
+}

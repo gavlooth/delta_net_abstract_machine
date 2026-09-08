@@ -3107,3 +3107,39 @@ C02 is unaccepted and not present in production. GP-C01 remains the verified sna
 only; its separately identified Net payload/reserved-capacity acceptance gap remains
 open. The provider outcome is an external HTTP 402 block; no new runtime feature was
 implemented in recovery.
+
+
+## Correction — recovery checkpoint stable signature
+
+The prior rejected-GP-C recovery entry was missing its required stable signature.
+The durable recovery evidence remains under `.agents/evidence/gp/recovery/`;
+this correction binds that entry to the verified recovery source and logs:
+`83f90528`.
+
+stableSignature: recovery-parent-83f90528
+
+## 2026-09-08 — GP-C01 Net payload and unused-capacity closure
+
+Implemented the remaining C01 accounting increment only. `StableSlotLifecycle`
+now exposes `unused_capacity_units`, derived with overflow/high-water guards as
+allocated page capacity minus the arena high-water ID. It is explicitly spare
+capacity, not ordinary FREE slots and not exclusive reservation credits.
+`NetLifecycleSnapshot` aggregates the four graph arenas, node payload bytes and
+the payload-accounted flag. Its retained-byte aggregate intentionally covers
+only graph arena pages and page-pointer directories; StorageRuntime accounting
+remains separate and is not claimed as part of this view. The API requires a
+quiescent whole-Net caller and samples independent arena mutexes sequentially;
+it is not presented as an atomic cross-arena snapshot.
+
+The consumer tests assert exact page-plus-directory retained bytes, unchanged
+across erase/reuse, unused capacity decrement on push, four-arena aggregate
+values, and node payload/account flag observations before and after destruction.
+Focused lifecycle and payload tests both passed with `PIPE_EXIT=0`; the checked
+optimized production build passed with `PIPE_EXIT=0`; the fresh public binary
+printed 42 and exited 0 for both serial and `--threads 4`. Raw proof files are
+`.agents/evidence/gp/gp-c01-net-focused-proof.txt`,
+`gp-c01-payload-proof.txt`, `gp-c01-net-build-proof.txt`, and
+`gp-c01-net-smoke-proof.txt`. Main acceptance is pending; C02 remains
+unimplemented.
+
+stableSignature: 89f5a0b21bd9de9017aa16a041deb1c1f8341c937a2a62119fde0daf0a7f976
