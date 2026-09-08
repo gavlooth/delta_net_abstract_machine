@@ -2664,11 +2664,12 @@ items, language/runtime maturity, or DR-08. CMS-3 and CMS-4 remain verified
 positions: maintained typed-dispatch reflection and State/Cells matched on all
 five functional routes without adding reflection or mutation.
 
-CMS-6's bounded CPU eraser-drain experiment is now complete and rejected; the
-candidate remains isolated and unapplied. CMS-7 retains the current
-K8/RunStats implementation and earlier calibration evidence, but its final
-end-to-end benefit gate remains unaccepted and requires its separately
-authorized performance lease. This entry makes no accepted CPU/GPU scaling,
+CMS-6's bounded CPU eraser-drain experiment is complete and rejected; the
+candidate remains isolated and unapplied. CMS-7's final performance lease is
+also complete: the K8/RunStats implementation is retained as a measured Vulkan
+host-overhead improvement, but the CMS-7 end-to-end GPU benefit gate remains
+unaccepted.
+This entry makes no accepted end-to-end CPU/GPU scaling,
 unrestricted-capacity, unlimited-recursion, registry, network-loader, or
 bit-reproducible-build claim.
 
@@ -2755,5 +2756,52 @@ quota/cancellation cadence, and the existing leaf boundary.
 Raw commands, exact outputs, hashes, benchmark samples, boundary snapshots,
 P-core controls, diagnostic sources, and the decision are retained under
 `.agents/evidence/cms6/`, indexed by its `manifest.txt`.
+
+
+### CMS-7 Vulkan batching decision and failure-path proof
+
+The same user authorization recorded above covers this bounded performance
+lease. K1 and K8 public Vulkan CLIs were built from the same final correctness
+tree with the same shader; the isolated comparison changed only
+`MV_KERNELS_PER_QUEUE_SUBMIT` from 1 to 8. One warm-up per variant followed by
+four ABBA blocks produced median whole-process wall times of 2.61935 s and
+2.51333 s. All four block means favored K8, and the median improvement was
+4.05%, so K8 is retained as a Vulkan host-overhead optimization.
+
+CMS-7 nevertheless remains UNACCEPTED. The fastest honest same-job CPU median
+was 0.02541 s, making K8 about 98.9 times slower. The separately labeled cold
+runs were 185.54 s for K1 and 190.36 s for K8, with peak RSS of
+4,753,476/4,754,704 KiB, about 4.53 GiB each; one cold process per variant is
+negative startup visibility, not a repeated cold-performance claim.
+
+Matched diagnostic profiles preserved exact semantic, rule, and graph
+counters. K8 changed 475 queue submits/fence waits and 475 kernel dispatches
+to 104 submits/waits and 832 dispatches: 371 fewer waits were coupled to 357
+extra kernels while median wall improved by only about 0.106 s. This coupled
+change cannot prove that fences were non-dominant. Only 311 of 6,631 semantic
+steps were parallel and peak claims were 2. The valid empty eraser index rules
+out saturation only at the final snapshot; without a cumulative
+saturation/fallback counter it cannot rule out earlier saturation.
+[INFERENCE] The remaining wall time is likely dominated by cold pipeline
+compilation and warm one-workgroup frontier/scanning/practical serial work
+plus buffer lifecycle, but no retained stage timer partitions those costs.
+
+The bounded failure probe used owned sessions and replaced only each session's
+dispatch pointer. It includes `csource/mitos_vulkan_net.c` and links the
+production `csource/mitos_vulkan_bridge.c` with `-ldl`. Injecting
+`VK_ERROR_DEVICE_LOST` at `vkQueueSubmit` returned status 4 with
+`queue_submit_calls=1` and `fence_wait_calls=0`. Delegating one real submit and
+injecting `VK_TIMEOUT` at `vkWaitForFences` returned status 4 with
+`queue_submit_calls=1` and `fence_wait_calls=1`; cleanup delegated one real
+`vkDeviceWaitIdle` before transient resources were freed. Both failures left
+the caller graph byte-identical, poisoned the session, and made a retry reject
+with status 4 and zeroed RunStats. No performance sample was collected during
+this verification.
+
+The exact probe/export sources, build and run commands, source hashes, and raw
+results are retained under
+`.agents/evidence/cms7/run_stats_failures/`. Final measurements and the
+qualified decision are retained in
+`.agents/evidence/cms7/final_measurements.json`.
 
 Signature: openai-codex/gpt-6-astra

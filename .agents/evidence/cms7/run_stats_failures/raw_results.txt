@@ -1,0 +1,58 @@
+Mitos Vulkan RunStats attempted-failure proof — 2026-09-08
+=========================================================
+
+Scope: exact API-attempt accounting and failure cleanup only. No timing or
+performance sample was collected. Production source was not modified.
+
+Fixture export
+--------------
+$ /home/heefoo/.c3/c3c --path /tmp/mitos-cms7-errors --build-dir /tmp/mitos-cms7-errors/build4 --output-dir /tmp/mitos-cms7-errors/out4 build indexed-export
+Program linked to executable '/tmp/mitos-cms7-errors/out4/indexed-export'.
+(exit 0; the C compiler also emitted its existing MIR long-double ABI note)
+
+$ /tmp/mitos-cms7-errors/out4/indexed-export .agents/evidence/cms7/recursive_nat_closure.mitos /tmp/mitos-cms7-errors/indexed.bin
+indexed_words=240099
+(exit 0)
+
+Fault probe build
+-----------------
+$ cc -std=c11 -O0 -g -I. /tmp/mitos-cms7-errors/run_stats_failure_probe.c csource/mitos_vulkan_bridge.c -ldl -o /tmp/mitos-cms7-errors/run_stats_failure_probe
+(no output)
+(exit 0)
+
+The probe owns each session returned by mitos_vulkan_session_init and replaces
+only that session's dispatch pointer. It includes the production
+csource/mitos_vulkan_net.c validator/allocation implementation in its test
+translation unit and links the production csource/mitos_vulkan_bridge.c plus
+libdl. The caller's exported indexed graph is copied before each call.
+
+Executable proof
+----------------
+$ /tmp/mitos-cms7-errors/run_stats_failure_probe /tmp/mitos-cms5/delta_net.spv /tmp/mitos-cms7-errors/indexed.bin
+submit_failure status=4 checkpoints=1 queue_submit_calls=1 fence_wait_calls=0 wrapper_submits=1 graph_unchanged=1 poisoned=1
+wait_failure status=4 checkpoints=1 queue_submit_calls=1 fence_wait_calls=1 wrapper_submits=1 wrapper_waits=1 cleanup_device_wait_idle_calls=1 graph_unchanged=1 poisoned=1
+(exit 0)
+
+Submit failure replaces vkQueueSubmit with a function returning
+VK_ERROR_DEVICE_LOST. RunStats includes the one attempted submit and no fence
+wait. Wait failure delegates the one submit to the real driver and replaces
+vkWaitForFences with a function returning VK_TIMEOUT; RunStats includes both
+attempted API calls. Error cleanup then calls the real vkDeviceWaitIdle exactly
+once before destroying transient commands, fence, buffer, and memory. Both
+failures leave the caller graph byte-identical, poison the session, and a
+second reduction on that session rejects with status 4 and zeroed RunStats.
+Session deinit then consumes and nulls the owned pointer.
+
+SHA-256 identities
+------------------
+383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15  /tmp/mitos-cms5/delta_net.spv
+e5968faa2053a9582ab959075535d9426ef2c6861d3acea2f284158731f5f44d  /tmp/mitos-cms7-errors/indexed.bin
+881f6d271ca91bff240f5e1ec1434bc141debb684a9c576589b49d7bd837a222  run_stats_failure_probe.c
+ead6cd5bfe31e369b27e63f53a61d2add0a6b801dae186e5408fac793daa75e1  indexed_export.c3
+73b01e4222703fda9b19dd90cf3f8e889824cb151f371188edffab49e3e545b1  ../recursive_nat_closure.mitos
+ea192a7a3a3524ccf3b07c7835d7daae5cb5d3bb44ab779ccca2b97705e9859f  csource/mitos_vulkan_dispatch.inc
+b705d6ad63b0753ed6419e57ff67b8f2825f39696fb910f4f04d44e2e3527387  csource/mitos_vulkan_bridge.c
+
+The indexed.bin artifact was disposable; exact exporter, C fault probe, project,
+fixture, commands, hashes, and raw results are retained under
+.agents/evidence/cms7/.
