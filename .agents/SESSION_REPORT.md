@@ -3206,3 +3206,31 @@ no artificial max-token test hook was added. C03 private publication and C04
 failure cleanup remain unimplemented and C02 awaits Main acceptance.
 
 Signature: openai-codex/gpt-6-astra
+
+
+## Correction — GP-C02 reserved/free and metadata accounting closure
+
+Closed the remaining C02 review findings without changing the accepted C01
+contract. `StableSlotLifecycle` now exposes `reserved` separately from ordinary
+`free`, subtracts detached FREE backing from free, and asserts conservation
+`live + retired + free + reserved == next_id` (claimed is included in live). It
+also exposes exact opt-in ledger metadata bytes (ledger object plus dynamic
+entry array) with overflow checks and a caller metadata-budget admission charge;
+NetLifecycleSnapshot aggregates reserved units and ledger bytes across all four
+graph arenas.
+
+The global identity issuer now uses a saturating CAS loop and fails closed
+before wrap/reuse. `reserve` rejects a non-empty output handle without clobbering
+it. The consumer regression asserts zero-budget ledger admission fails, ledger
+bytes remain observable, reserved/free conservation holds through mixed push and
+spend, active-output rejection preserves ownership, and an old erased reference
+is rejected while its slot is detached for a later reservation. C02 focused and
+C01 regression tests passed with PIPE_EXIT=0; checked optimized build passed with
+BUILD_EXIT=0; fresh serial/CPU4 public smoke printed 42 and exited 0. Durable
+proofs: `.agents/evidence/gp/gp-c02-final-ledger-proof.txt`,
+`gp-c02-accounting-c01-proof.txt`, `gp-c02-accounting-build-proof.txt`, and
+`gp-c02-accounting-smoke-proof.txt`. Token wrap remains guarded fail-closed
+without an artificial test hook. C03/C04 remain unimplemented; C02 awaits Main
+acceptance.
+
+Signature: openai-codex/gpt-6-astra

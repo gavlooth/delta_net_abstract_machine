@@ -241,5 +241,7 @@ struct NetLifecycleSnapshot
 	usz node_payload_bytes;
 	bool node_payload_bytes_accounted;
 	usz unused_capacity_units;
+	usz reserved_units;
+	usz reservation_ledger_bytes;
 	usz retained_bytes;
 }

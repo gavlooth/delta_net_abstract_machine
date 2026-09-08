@@ -1,6 +1,20 @@
 module delta_net_abstract_machine::stable_slot_arena;
 import std::atomic::types;
 Atomic{ulong} stable_slot_arena_identity @private;
+
+fn ulong stable_slot_unique_identity() @private
+{
+	while (true)
+	{
+		ulong current = stable_slot_arena_identity.load();
+		if (current >= ulong::max - 1) return 0;
+		ulong expected = current;
+		if (stable_slot_arena_identity.compare_exchange(&expected, current + 1))
+		{
+			return current + 1;
+		}
+	}
+}
 alias SlotId = ulong;
 
 const SlotId INVALID_SLOT_ID = ulong::max;
@@ -64,6 +78,7 @@ struct StableSlotReservationLedger
 	ulong execution_identity;
 	ulong next_token;
 	bool exhausted;
+	usz metadata_bytes;
 	StableSlotReservationEntry[] entries;
 }
 
@@ -97,6 +112,8 @@ struct StableSlotLifecycle
 	usz claimed;
 	usz retired;
 	usz free;
+	usz reserved;
+	usz reservation_ledger_bytes;
 	usz allocated_pages;
 	usz used_pages;
 	usz spare_pages;
@@ -176,9 +193,8 @@ fn StableSlotPage* allocate_page_unlocked(StableSlotArena* self) @private
 
 fn StableSlotArena* StableSlotArena.init(&self, Allocator allocator = mem)
 {
-	ulong prior_identity = stable_slot_arena_identity.add(1);
-	if (prior_identity >= ulong::max - 1) { unreachable("stable slot arena identity exhausted"); }
-	ulong identity = prior_identity + 1;
+	ulong identity = stable_slot_unique_identity();
+	if (!identity) { unreachable("stable slot arena identity exhausted"); }
 	*self = {
 		.allocator = allocator,
 		.free_head = INVALID_SLOT_ID,
@@ -271,10 +287,17 @@ fn bool try_reserve_unlocked(StableSlotArena* self, usz pushes) @private
 
 // Enable a bounded reservation ledger for one execution identity. This is
 // opt-in heap state; ordinary arenas pay no fixed ledger overhead.
-fn bool StableSlotArena.reservation_ledger_init(&self, ulong execution_identity, usz capacity)
+fn bool StableSlotArena.reservation_ledger_init(
+	&self, ulong execution_identity, usz capacity, usz metadata_budget_bytes
+)
 {
 	assert(self.allocator != null, "stable slot arena is not initialized");
 	if (!execution_identity || !capacity || capacity > (usz)sz::max) return false;
+	if (capacity > (usz::max - (usz)StableSlotReservationLedger::size)
+		/ (usz)StableSlotReservationEntry::size) return false;
+	usz metadata_bytes = (usz)StableSlotReservationLedger::size
+		+ capacity * (usz)StableSlotReservationEntry::size;
+	if (metadata_bytes > metadata_budget_bytes) return false;
 	lock_arena(self);
 	defer unlock_arena(self);
 	if (self.reservation_ledger != null) return false;
@@ -288,8 +311,8 @@ fn bool StableSlotArena.reservation_ledger_init(&self, ulong execution_identity,
 		alloc::free_aligned(self.allocator, pending_ledger);
 		return false;
 	}
-	ulong prior_ledger_identity = stable_slot_arena_identity.add(1);
-	if (prior_ledger_identity >= ulong::max - 1)
+	ulong ledger_identity = stable_slot_unique_identity();
+	if (!ledger_identity)
 	{
 		alloc::free(self.allocator, pending_entries);
 		alloc::free_aligned(self.allocator, pending_ledger);
@@ -298,10 +321,11 @@ fn bool StableSlotArena.reservation_ledger_init(&self, ulong execution_identity,
 	StableSlotReservationLedger* ledger = pending_ledger;
 	ledger.allocator = self.allocator;
 	ledger.arena_identity = self.identity;
-	ledger.ledger_identity = prior_ledger_identity + 1;
+	ledger.ledger_identity = ledger_identity;
 	ledger.execution_identity = execution_identity;
 	ledger.next_token = 1;
 	ledger.exhausted = false;
+	ledger.metadata_bytes = metadata_bytes;
 	ledger.entries = pending_entries;
 	for (usz index = 0; index < (usz)ledger.entries.len; index++)
 	{
@@ -365,7 +389,6 @@ fn void append_reservation_stash_unlocked(
 	entry.stash_tail = id;
 	entry.remaining++;
 }
-
 fn void return_reservation_stash_unlocked(
 	StableSlotArena* arena, StableSlotReservationEntry* entry
 ) @private
@@ -391,6 +414,7 @@ fn bool StableSlotArena.reserve(
 {
 	assert(self.allocator != null, "stable slot arena is not initialized");
 	if (!out || !pushes) return false;
+	if (out.arena || out.ledger || out.token) return false;
 	*out = { };
 	lock_arena(self);
 	defer unlock_arena(self);
@@ -809,6 +833,24 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 			unreachable("stable slot arena lifecycle found an invalid slot state");
 		}
 	}
+	usz reserved = self.reserved_count;
+	assert(free >= reserved,
+		"stable slot arena reserved FREE count exceeds FREE states");
+	free -= reserved;
+	assert(high_water == live + retired + free + reserved,
+		"stable slot arena lifecycle state accounting is not conserved");
+	usz reservation_ledger_bytes = 0;
+	if (self.reservation_ledger)
+	{
+		usz entries = (usz)self.reservation_ledger.entries.len;
+		assert(entries <= (usz::max - (usz)StableSlotReservationLedger::size)
+			/ (usz)StableSlotReservationEntry::size,
+			"stable slot reservation metadata accounting overflow");
+		reservation_ledger_bytes = (usz)StableSlotReservationLedger::size
+			+ entries * (usz)StableSlotReservationEntry::size;
+		assert(reservation_ledger_bytes == self.reservation_ledger.metadata_bytes,
+			"stable slot reservation metadata accounting mismatch");
+	}
 
 	usz page_bytes = 0;
 	if (allocated_pages)
@@ -826,12 +868,13 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 	}
 	assert(page_bytes <= usz::max - directory_bytes,
 		"stable slot arena retained byte accounting overflow");
-
 	return {
 		.live = live,
 		.claimed = claimed,
 		.retired = retired,
 		.free = free,
+		.reserved = reserved,
+		.reservation_ledger_bytes = reservation_ledger_bytes,
 		.allocated_pages = allocated_pages,
 		.used_pages = used_pages,
 		.spare_pages = allocated_pages - used_pages,

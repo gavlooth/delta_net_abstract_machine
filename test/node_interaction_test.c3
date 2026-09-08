@@ -1441,12 +1441,21 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	defer second.free();
 
 	ulong execution = 0xA11CE;
-	assert(net.interfaces.reservation_ledger_init(execution, 4));
+	assert(!net.interfaces.reservation_ledger_init(execution, 4, 0));
+	assert(net.interfaces.reservation_ledger_init(execution, 4, usz::max));
 	assert(!net.interfaces.reserve(execution + 1, 1, null));
 
 	StableSlotReservation{InterfacePort} owner;
 	assert(net.interfaces.reserve(execution, 3, &owner));
+	StableSlotLifecycle{InterfacePort} reserved_state = net.interfaces.lifecycle();
+	usz ledger_bytes = reserved_state.reservation_ledger_bytes;
+	assert(reserved_state.reserved == 3 && reserved_state.free == 0);
+	assert(ledger_bytes > 0);
+	NetLifecycleSnapshot reserved_net = net.lifecycle_snapshot();
+	assert(reserved_net.reserved_units == 3);
+	assert(reserved_net.reservation_ledger_bytes == ledger_bytes);
 	StableSlotReservation{InterfacePort} copy = owner;
+	assert(!net.interfaces.reserve(execution, 1, &owner));
 	NetRef reserved_first;
 	NetRef reserved_second;
 	assert(net.interfaces.spend_reservation(&copy, { }, &reserved_first));
@@ -1455,12 +1464,18 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	// The remaining detached FREE backing is invisible to ordinary push.
 	NetRef ordinary = net.interfaces.push({ });
 	assert(ordinary.id == 3);
+	StableSlotLifecycle{InterfacePort} mixed_state = net.interfaces.lifecycle();
+	assert(mixed_state.reserved == 1 && mixed_state.free == 0);
+	assert(mixed_state.reservation_ledger_bytes == ledger_bytes);
 	NetRef reserved_third;
 	assert(net.interfaces.spend_reservation(&copy, { }, &reserved_third));
 	NetRef rejected_spend;
 	assert(!net.interfaces.spend_reservation(&owner, { }, &rejected_spend));
 	assert(net.interfaces.release_reservation(&owner));
 	assert(!net.interfaces.release_reservation(&copy));
+	StableSlotLifecycle{InterfacePort} released_state = net.interfaces.lifecycle();
+	assert(released_state.reserved == 0 && released_state.free == 0);
+	assert(released_state.reservation_ledger_bytes == ledger_bytes);
 	assert(net.interfaces.erase(reserved_first));
 	assert(net.interfaces.erase(reserved_second));
 	assert(net.interfaces.erase(reserved_third));
@@ -1473,9 +1488,11 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	NetRef reused;
 	assert(net.interfaces.spend_reservation(&reused_owner, { }, &reused));
 	assert(net.interfaces.erase(reused));
+	NetRef old_free = reused;
 	assert(net.interfaces.release_reservation(&reused_owner));
 	StableSlotReservation{InterfacePort} aborted;
 	assert(net.interfaces.reserve(execution, 2, &aborted));
+	assert(!net.interfaces.erase(old_free));
 	StableSlotReservation{InterfacePort} aborted_copy = aborted;
 	assert(net.interfaces.release_reservation(&aborted));
 	assert(!net.interfaces.release_reservation(&aborted_copy));
@@ -1485,7 +1502,7 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	// Owner and execution identity are independent gates.
 	StableSlotReservation{InterfacePort} cross_owner;
 	assert(net.interfaces.reserve(execution, 1, &cross_owner));
-	assert(second.interfaces.reservation_ledger_init(execution, 2));
+	assert(second.interfaces.reservation_ledger_init(execution, 2, usz::max));
 	assert(!second.interfaces.reserve(execution + 1, 1, null));
 	assert(!second.interfaces.release_reservation(&cross_owner));
 	assert(net.interfaces.release_reservation(&cross_owner));
@@ -1497,7 +1514,7 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	StableSlotReservation{InterfacePort} stale_copy = stale;
 	assert(net.interfaces.release_reservation(&stale));
 	assert(net.interfaces.reservation_ledger_free());
-	assert(net.interfaces.reservation_ledger_init(execution, 2));
+	assert(net.interfaces.reservation_ledger_init(execution, 2, usz::max));
 	NetRef rejected;
 	assert(!net.interfaces.spend_reservation(&stale_copy, { }, &rejected));
 	assert(net.interfaces.reservation_ledger_free());
