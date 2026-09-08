@@ -3077,3 +3077,33 @@ Focused proof: `.agents/evidence/gp/gp-c01-focused-test-proof.txt`; build proof:
 `.agents/evidence/gp/gp-c01-smoke-proof.txt`. Focused test and build both
 returned exit 0; fresh `build/mitos` printed 42 for serial and `--threads 4`,
 both exit 0. C02 exclusive ledger and all later GP-C work remain unimplemented.
+
+## 2026-09-08 — C02 provider-blocked recovery and C01 restoration
+
+The runtime implementation provider failed with external HTTP 402 after an unfinished
+C02 reservation/ledger draft had been placed in the working tree. Recovery verification
+held the exclusive build/verification lease. The exact unfinished files were preserved
+as unaccepted artifacts under `.agents/evidence/gp/candidate/`:
+`stable_slot_arena.c3.c02-unaccepted` (SHA-256
+`315bfda176c2e1f3e1510640599d28b1c46ff52a2b8ab41425905ae36db4faf0`) and
+`node_interaction_test.c3.c02-unaccepted` (SHA-256
+`3d36764e4b703bb0f68d39d829594d2ef8c47a020ce1d972b8fc10937e7184b7`).
+The draft was not accepted: an exact-tree build with
+`set -o pipefail; /home/heefoo/.c3/c3c build -O2 --safe=yes --single-module=yes
+2>&1 | tee /tmp/gp-recovery-build.log` returned `PIPE_EXIT=1`. Reported
+compile failures included invalid pointer-array initializer syntax, missing
+`try_reserve_unlocked`, and C3 single-statement if/else syntax errors.
+
+Only those two C02-modified production paths were restored from the accepted C01
+checkpoint `ef2c3916`; C01 and unrelated user work were preserved. The restored
+tree then built with the same pipefail command and returned `PIPE_EXIT=0`, linking
+`build/mitos`. Fresh public smoke commands returned exact `42`, exit 0:
+`build/mitos run examples/native_math.mitos` and
+`build/mitos run examples/native_math.mitos --threads 4`. The focused
+`stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages` test returned exit 0
+(1 passed, 171 skipped).
+
+C02 is unaccepted and not present in production. GP-C01 remains the verified snapshot
+only; its separately identified Net payload/reserved-capacity acceptance gap remains
+open. The provider outcome is an external HTTP 402 block; no new runtime feature was
+implemented in recovery.
