@@ -1,210 +1,385 @@
-# Taelin / HigherOrderCO primary-source research — HVM lineage, Interaction Calculus, Bend, scheduling, GPU, benchmarks
+# Taelin / HigherOrderCO primary-implementation research
 
-Read-only research. No build, profile, runtime edit, benchmark, or GPU execution was performed. Purpose: identify transferable mechanisms for Mitos Delta under its sharing/polarity/levels/origins/effects/affinity/bounded-resource contracts, without cloning whole programs, host-enumerating spread, or opaque CPU fallback.
+Owner: `taelin-implementation-research` (sole owner per Main; old shared writer
+`vulkan-next-evidence-design` acked stop, checkpoint `98a81bac`, no retained
+unpublished notes). The 228-line prior scout note overwritten into this path is
+preserved separately at `.agents/evidence/literature/taelin-research-prior-scout-note.md`
+(md5 `f8548278…`); useful facts from it are integrated below, not lost. No report or
+version-control operations were performed.
 
-Mitos context at time of writing: CPU claimed waves average ~10 tiny commits with coordinator practical preparation; GPU uses one 32-lane workgroup with lane-0 practical work; K8 host wait ≈1.715 s and session ≈0.727 s versus fastest CPU ≈0.025 s; no GPU elapsed time has been inferred.
+Date: 2026-09-08. Scope: Taelin-authored and HigherOrderCO-primary
+implementations/writings relevant to the Mitos CPU/GPU scaling failure. Formal calculus
+is the academic worker's lane (`academic-research.md`, independent); this file is
+implementations, author writings, mechanism evidence, Mitos mapping. Research-only: no
+code edits, builds, profiles, benchmarks, or GPU runs. Every citation was fetched live
+(raw/API/blob/atom) this session; access limits recorded. Nothing invented.
 
-## 1. What was actually read
+Mitos context (plan + Main's primary reads of CPU 535–675 / shader 87–126): CPU waves
+average ~10 tiny commits with coordinator-owned preparation; the measured profile is
+dominated by ~112 ms frontier work + ~68 ms probes, not the ~1 ms lane commits — so
+mechanisms below are judged by whether they address frontier/probe/discovery cost and
+lane-0-only practical work, not by micro-commit speed. GPU uses one 32-lane workgroup
+with lane-0 practical work; host wait ≈1.715 s, session ≈0.727 s vs fastest CPU
+≈0.025 s. Mitos EXPERIMENTED with a queued eligibility index (7.42% warm-drive gain in
+that experiment) but did NOT adopt it — mutation-notification and claim-scratch-lifetime
+proof are missing — so "add a redex queue" must NOT be sold as an untried trivial patch.
+Goal direction: workers own safe
+LOCAL PROGRESS including discovery/practical work, not only tiny splices; core-claim
+and effect-ordering proof obligations remain.
 
-Primary sources only. Raw GitHub content was read directly unless noted.
+## 1. Inspected commits (not verified HEADs)
 
-- HVM4 `README.md`, `AGENTS.md`, `docs/theory/interaction_calculus.md`, `docs/hvm/memory.md`
-  - `https://github.com/HigherOrderCO/HVM4/blob/main/README.md`
-  - `https://github.com/HigherOrderCO/HVM4/blob/main/AGENTS.md`
-  - `https://github.com/HigherOrderCO/HVM4/blob/main/docs/theory/interaction_calculus.md`
-  - `https://github.com/HigherOrderCO/HVM4/blob/main/docs/hvm/memory.md`
-- HVM4 `src/hvm.c` WNF rule region (APP/SUP/DUP implementations)
-  - `https://raw.githubusercontent.com/HigherOrderCO/HVM4/main/src/hvm.c` (`:3700-3950`)
-- Original Interaction Calculus README
-  - `https://github.com/VictorTaelin/Interaction-Calculus/blob/master/README.md` (`:1-319`)
-- HVM3 `IC.md`, `HVM.md`
-  - `https://github.com/HigherOrderCO/HVM3/blob/main/IC.md` (`:1-305`)
-  - `https://github.com/HigherOrderCO/HVM3/blob/main/HVM.md` (`:1-331`)
-- HVM3 `INTERS.md` could not be read: HTTP 404 at both `Inters.md` and `INTERS.md` spellings during this session.
-- HVM1 README
-  - `https://github.com/HigherOrderCO/HVM/blob/master/README.md` (`:1-300`, `:500-546`)
-- HVM2 README
-  - `https://github.com/HigherOrderCO/HVM2/blob/main/README.md`
-- HVM2 paper source
-  - `https://github.com/HigherOrderCO/HVM2/blob/main/paper/HVM2.typst` (`:1-300`, `:300-650`, `:650-950`, `:950-1090`)
-  - Binary PDF was not readable through the available reader; Typst source was used instead.
-- HVM2 CUDA runtime
-  - `https://github.com/HigherOrderCO/HVM2/blob/main/src/hvm.cu` (`:1-300`, `:300-520`)
-- HVM2 benchmark workflow
-  - `https://github.com/HigherOrderCO/HVM2/blob/main/.github/workflows/bench.yml`
-- Bend current README and older GUIDE
-  - `https://github.com/HigherOrderCO/Bend/blob/main/README.md`
-  - `https://github.com/HigherOrderCO/Bend/blob/main/GUIDE.md` (partial)
-  - `https://github.com/HigherOrderCO/Bend/blob/0ac443cd2f7df0b970d3bd98ea1b1d5aaf1347c1/GUIDE.md` (`:500-835`)
-- Bend pinned compiler sources at `814453670d0e0d6777c1313c972764dba0491b7f`
-  - `src/lib.rs:1-180`
-  - `src/fun/term_to_net.rs:1-160`
-  - `src/fun/transform/float_combinators.rs:1-140`
-  - `src/hvm/add_recursive_priority.rs` (full, short file)
-  - `src/hvm/check_net_size.rs` (full, short file)
-  - `docs/compilation-and-readback.md` (full)
-  - `docs/writing-fusing-functions.md` (full)
-- Bend cross-backend issue
-  - `https://github.com/HigherOrderCO/Bend/issues/341` (open; AMD user requests OpenCL/Vulkan/Metal; CUDA translation layer performance unsatisfactory)
-
-Web search was used only for discovery/orientation; substantive claims below come from the primary reads above. Scout subagents supplied additional pinned commit identifiers and file/line pointers, but quoted mechanism evidence below is limited to what this session directly read.
-
-## 2. Pinned timeline and inspected commits
+Fetching content at a SHA proves existence at that commit, not latest. Dates for
+HVM3/HVM4 are inspected last-commit dates, not first-release dates. HVM1 date is
+assignment-provided; primary commit link
+`https://github.com/HigherOrderCO/HVM1/commit/7365a56cca56a5853c979755891cb86aa343c42d`
+not separately fetched — cite as reported date until verified.
 
 | Generation | Repository | Inspected commit | Date basis | Status |
-| --- | --- | --- | --- | --- |
-| Minimal IC | `VictorTaelin/Interaction-Calculus` | `e9f0185682ba8b41205691efd4f58491dc405a53` | 2025-11-13, scout-inspected main | Active reference |
+|---|---|---|---|---|
+| Minimal IC (older snapshot) | `VictorTaelin/Interaction-Calculus` | `6a2ff10791ad35f3c111b12c3aa7a390b0971770` | metadata Mar 2025, scout-inspected | Superseded snapshot |
+| Minimal IC (current, verified this session) | `VictorTaelin/Interaction-Calculus` | `e9f0185682ba8b41205691efd4f58491dc405a53` | Nov 2025, raw README `:1-60` read | Active reference |
 | ICVM | `HigherOrderCO-archive/ICVM` | `dbd89e59c0c6da35d216593256a0f8a11133e3f4` | 2023-05-19, scout-inspected | Archived |
-| HVM1 | `HigherOrderCO/HVM` (note: `HVM`, not `HVM1`) | `7365a56cca56a5853c979755891cb86aa343c42d` | 2024-02-07, scout-inspected master | Prototype |
-| HVM2 | `HigherOrderCO/HVM2` | `654276018084b8f44a22b562dd68ab18583bfb5b`; paper source `c68effbc0a4d5f74b4c833c59197b65381b13349` | Aug 2024 history; paper commit scout-pinned | C/CUDA backend generation |
-| HVM3 | `HigherOrderCO/HVM3` | `fba2e9c82faf6e2f019c9ecea94c32f19a8b7820` | 2026-01-29, scout-inspected | Haskell+C, WIP |
-| HVM4 | `HigherOrderCO/HVM4` | `6defdfc7dae2a3cca5dd6e74ed0612385b5646a8` | 2026-05-30, scout-inspected main | C rewrite, pre-launch: README says “NOTE: you're here before launch. Use at your own risk.” |
-| Bend | `HigherOrderCO/Bend` | `814453670d0e0d6777c1313c972764dba0491b7f` | 2026-07-07 commit page, scout-pinned | Active language frontend |
+| HVM1 | `HigherOrderCO/HVM1` | `7365a56cca56a5853c979755891cb86aa343c42d` | 2024-02-07 reported date | Rust prototype, lazy |
+| HVM2 | `HigherOrderCO/HVM2` | `654276018084b8f44a22b562dd68ab18583bfb5b`; paper `c68effbc0a4d5f74b4c833c59197b65381b13349` | Aug 2024 history; pushed 2024-11-21 per org API | C/CUDA backend generation |
+| HVM3 | `HigherOrderCO/HVM3` | `fba2e9c82faf6e2f019c9ecea94c32f19a8b7820` | 2026-01-29 inspected last commit | Haskell+C, WIP |
+| HVM4 | `HigherOrderCO/HVM4` | `6defdfc7dae2a3cca5dd6e74ed0612385b5646a8` | 2026-05-30 inspected last commit | C rewrite, pre-launch ("Use at your own risk") |
+| Bend | `HigherOrderCO/Bend` | `814453670d0e0d6777c1313c972764dba0491b7f` | 2026-07-07 commit page | Active language frontend |
+| bench | `HigherOrderCO/bench` | `56a8e1615cd9539b22733f5c4b792556ec6fdce6` | 2026-03-18 via `commits/main.atom` (API rate-limited) | Harness only, no results |
 
-Caution: dates/SHAs in the table mix direct reads and scout-reported pins. The mechanism quotes below cite raw file paths and line ranges actually read; commit SHAs for HVM1–HVM4/Bend/IC should be re-verified before being cited as publication provenance.
+Current-vs-older IC README (both read): current keeps affine+global vars and
+first-class SUP/DUP, adds `ERA: "*"` to the grammar, points the HVM link at
+`HigherOrderCO/HVM3`, announces a plain-C reference implementation plus a single-file
+Haskell learning implementation. No rule-level diff established (only `:1-60` re-read).
 
-## 3. Core calculus: exact mechanisms
+Peer-review status: the HVM2 paper is an *inspected WIP draft; no peer-reviewed
+publication was identified* in this corpus. README/GUIDE/issues are author or reporter
+claims.
 
-### 3.1 Grammar and four rules
+Access limits: GitHub REST `contents`/`trees`/commit lookup rate-limited mid-session
+(HTTP 403/429); pins above combine assignment values, org API `pushed_at`, successful
+blob fetches at pin, and the bench atom feed.
 
-The original IC README gives the grammar as lambda, application, superposition `{term term}#N`, duplication `dup #N {p q} = term; term`, and globally scoped variables. The four primitive rules are (`Interaction-Calculus/README.md`):
+## 2. Author timeline
 
-- `((λx f) a)` → `x <- a; f` (lambda application).
-- `({u v}#i a)` → `dup #i x0 x1 = a; {(u x0) (v x1)}#i` (superposition application).
-- `dup #i p q = λx f` → `p <- λx0 r; q <- λx1 s; x <- {x0 x1}#i; dup #i r s = f` (lambda duplication).
-- `dup #i p q = {r s}#j` → equal labels substitute both branches; unequal labels duplicate each branch under `#i` and reassemble under `#j` (superposition duplication).
+- **2022 — HVM1 prototype (Rust).**
+  `https://github.com/HigherOrderCO/HVM1/blob/7365a56cca56a5853c979755891cb86aa343c42d/README.md`.
+  "Pure functional… lazy, non-garbage-collected and massively parallel… beta-optimal,"
+  but "The code here is a prototype… tons of optimizations and — most importantly —
+  correctness work." Lazy model (vs HVM2's later eager). Tree at pin: `runtime/` +
+  `api.rs`, `lib.rs`, `main.rs`.
+- **2024-08 — HVM2 (Rust/C/CUDA).**
+  `https://github.com/HigherOrderCO/HVM2/blob/654276018084b8f44a22b562dd68ab18583bfb5b/README.md`.
+  "Successor to HVM1… simpler, faster and, most importantly, more correct."
+  `run/run-c/run-cu`, `gen-c/gen-cu`; "CUDA versions have much higher peak performance
+  but are less stable. As a rule of thumb, `gen-c` should be used in production." CUDA
+  12.x, NVIDIA-only, Windows unsupported. Paper source at pin `…/paper/HVM2.typst`
+  (PDF pp. 1–25 read), header "work in progress".
+- **2024→2026-07 — Bend on HVM2.**
+  `https://github.com/HigherOrderCO/Bend/blob/814453670d0e0d6777c1313c972764dba0491b7f/README.md`.
+  "High-level, massively parallel… powered by the HVM2 runtime." Admissions: 10k+
+  threads design goal, **lower single-core performance**, NVIDIA-only, codegen "early…
+  not as mature as GCC/GHC".
+- **2025-03→2025-11 — IC model repo.** Older pin `6a2ff10…`, current `e9f0185…` (§1).
+  Explicit caveat: IC ≠ λ-calculus (`λx.(x x)` not representable; conversely call/cc,
+  O(1) queues, linear HOAS). Repo claim, not peer review.
+- **2026-01 — HVM3 (Haskell, WIP).** README at pin: successor combining HVM1+2, main
+  Bend compile target, WIP. Specs `IC.md`, `HVM.md`, `INTERS.md` (rules doc still WIP).
+  `hvm run file.hvml [-c]`; `-c` emits standalone C.
+- **2026-03 — bench harness (TS).** Runner at pin `…/bench/blob/main/bench.ts`:
+  defaults warmup=1, min/max runs=1, min_secs=0 (one warmup + one timed call); 64 MiB
+  cap; 20-min timeout; HVM runs pass `-S -T<N>`; modes cover bend-bun/node, Bend-via-HVM
+  interpreted/compiled with thread counts, native TS, HVM interpreted/compiled. No
+  results files found — methodology evidence only.
+- **2026-05 — HVM4 (single-file C, pre-launch).** README at pin: runtime for the IC,
+  "before launch. Use at your own risk." `clang -O2 -o src/hvm src/hvm.c`; flags `-s`
+  stats, `-D` step trace, `-C10` collapse/flatten limit. Docs `docs/theory/…`,
+  `docs/hvm/{core,memory}.md`, `docs/hvm/interactions/`.
 
-HVM3 `IC.md` repeats the same rules with pseudocode: `app_lam` inserts `sub[lam.nam] = app.arg`; `app_sup` creates fresh variables/applications plus a DUP; `dup_lam` clones the lambda shell and makes a SUP for the bound variable; `dup_sup` substitutes children on equal labels. HVM4 theory (`docs/theory/interaction_calculus.md`, “The Four Core Interactions”) states the same four-rule system and explicitly says every other HVM interaction is a practical extension for numbers/constructors/matching.
+## 3. HVM2 mechanisms (pinned source, line-anchored; blob URLs at `6542760…`)
 
-### 3.2 Labels: annihilation versus commutation
+### 3.1 Memory: 32-bit ports, 64-bit nodes, atomic buffers
 
-Equal `DUP`/`SUP` labels annihilate (direct projection). Different labels commute: the duplication is pushed through the superposition, duplicating each branch and reassembling correlated copies. HVM4 theory demonstrates both with `&A`/`&B` addition examples and states: “Labels let us control whether superpositions collapse together or stay independent.”
+- `src/hvm.c#L43-L77`: `typedef u8 Tag; typedef u32 Port; typedef u64 Pair;` tags
+  VAR/REF/ERA/NUM/CON/DUP/OPR/SWI, rules LINK..SWIT. `new_port` packs
+  `(val << 3) | tag` (`L148-L179`); a node is two ports in one u64, implicit principal
+  port omitted (paper §3.1/§7.1: "key to making parallel C and CUDA versions efficient").
+- `src/hvm.c#L89-L116`: `APair node_buf[1<<29]; APort vars_buf[1<<29];
+  APair rbag_buf[…]; a64 itrs; a32 idle` — fixed atomic arrays (paper §13.4 admits
+  29-bit/4 GB and 24-bit-numeral limits).
+- `src/hvm.c#L118-L132`: `struct TM { tid; nput/vput/sidx/nloc/vloc; Pair
+  hbag_buf[HLEN]; }` — local high-priority stack + partition of the global bag, not one
+  global queue. Rust (`src/hvm.rs#L1-L105`, `#L420-L510`, `#L859-L934`) mirrors
+  representation but its evaluator drains one local RBag; **parallel Rust orchestration
+  was not found** — the parallel CPU story is the C/pthreads runtime.
 
-Mitos mapping: labels are duplication identities/scope markers. Mitos already has semantic IDs, occurrence/source order, origins, levels, and affinity. A transferable idea is to treat sharing expansion as labeled lazy duplication rather than eager cloning, with label equality deciding projection versus propagation. This does not by itself solve Mitos wave granularity; it changes how shared structure is expanded.
+### 3.2 Atomic linker (the single synchronization primitive)
 
-### 3.3 Affinity, global scope, O(1) substitution
+- `src/hvm.c#L793-L849` (`peek/enter/link`): `vars_exchange(…, B)`; partner occurrence
+  already in the substitution map → build redex, else defer. Paper §5 pseudocode plus
+  three worked interleavings (§5.1–5.3). Relaxed atomics. No CAS redex-claim and no
+  lock: `atomic_exchange` take *is* the claim (`interact`, `L1071-L1120`; failure pushes
+  the redex back).
+- Paper §8: "just compute global redexes concurrently, until there is no more work to
+  do… every work that **can** be done in parallel **will** be done in parallel… strong
+  confluence… total work is independent of order." Order-independence of *work count*
+  (Lafont confluence), not a speedup guarantee.
 
-HVM3 `IC.md` states variables are affine (at most one occurrence) and global (may occur anywhere, including outside the binder). Because names are globally unique, `x <- t` is implemented as one global-map write; the README claims this makes every rewrite rule O(1). The pseudocode WHNF loops on `Var`, `App`, and `Dup`.
+### 3.3 Interactions (LINK non-local; CALL; VOID/ERAS; COMM/ANNI; OPERATE/SWITCH)
 
-Mitos mapping: Mitos cannot naively adopt global substitution because it has origins, levels, effects, affinity, bounded resources, and host/device ownership. The transferable part is narrower: keep substitution local and single-writer where possible, and avoid traversals for the common affine case. Any Mitos analogue must preserve polarity/level/origin checks rather than copying HVM's unchecked global map.
+- Paper §4: LINK (global substitution, only non-local rule); CALL (REF expand by copying
+  static Book def); VOID/ERAS (granular parallel GC); COMM (different-type clone);
+  ANNI (same-type → two redexes; β/pattern-match); OPERATE/SWITCH (native numbers).
+  Table §4.9 with author's own flag: **"CON-SWI being comm is problematic"**.
+- C `L912-L1007`: `node_exchange(…,0)`/`node_take` consume words; COMM reserves "4
+  nodes + 4 vars". Paper §7.3 five-step pattern (allocate → load → fresh vars → store →
+  atomically link): "other than the linking, all operations here are local… thread that
+  holds a redex implicitly owns both trees."
+- Extensions buy speed, not expressivity (paper §3.2): REF (fast globals, laziness in
+  strict setup, constant-space tail-calls), NUM/OPR/SWI (native integers; Church/Scott
+  emulation "very inefficient").
+- **CALL invariant correction (overrestrictive draft fixed):** Mitos forbids cloning the
+  ENTIRE program/net PER SPREAD alternative and host enumeration; ordinary
+  function-call/template instantiation is required and legal (finite Fan templates).
+  REF-style definition instantiation CAN transfer provided captured sharing, origin
+  markers, and effect contracts are preserved. Distinguish the concrete unsound case —
+  HVM2's single-DUP cloning of a higher-order cloner (Church `2^2`, paper §13.1) — from
+  legitimate materialization of a callee graph. No "only ALO" ban: ALO lazy-layer
+  expansion is one transferable shape, not the only legal one.
 
-### 3.4 Lazy duplication, floating DUPs
+### 3.4 CPU scheduler: local bags + stealing, WITH barriers and per-normalization spawn
 
-HVM3 `HVM.md` states there is no explicit DUP AST/body: DUP nodes “float” on the heap and are accessed only through `DP0`/`DP1`. Its DUP-SUP pseudocode returns one substitution immediately and stores the other at the DUP location on equal labels; on unequal labels it allocates cloned children, two SUPs, and one returned/stored substitution. HVM4 theory shows list duplication proceeding layer by layer, with tail duplication triggering only when both copies are accessed. HVM4 `wnf_dup_lam` clones the lambda shell, superposes the bound variable, and recursively duplicates the body (`src/hvm.c`, `wnf_dup_lam`, `wnf_dup_sup`, `wnf_app_sup` region).
+- `push_redex/pop_redex`, `L588-L630`: high-priority → local `hbag`; low →
+  `atomic_store` into the thread's own global-rbag slice; pop local-first, then own
+  slice via `atomic_exchange`.
+- `evaluator`, `L1126-L1175` (read this session): `atomic_store(idle, TPC-1)` +
+  `sync_threads()` init barrier; busy/idle atomic accounting; steal from previous
+  thread's slice via `atomic_exchange`; `sched_yield`; halt on all-idle with end
+  coordination; `normalizer` does `pthread_create/join` **per normalization** (with a
+  thread-caching TODO). **Do NOT claim no-barriers/no-sync/persistent threads.**
+  Paper §8.1: steal from the other end ("old redexes… more likely to produce long
+  independent workloads"); "full CPU occupancy in all cases tested" (author claim).
+- Mitos contrast: 15,202 tiny commits / 1,523 join waves / 29,401 coordinator
+  preparations is the anti-pattern of this design — but Mitos already tried a queued
+  eligibility index (7.42% warm-drive, proof-incomplete), so the takeaway is NOT "add a
+  queue." It is worker-owned LOCAL PROGRESS (discovery + practical work claimed and
+  executed worker-side under the DR-03 disjoint-footprint/generation protocol), with
+  core-claim and effect-ordering obligations unchanged.
 
-This is the strongest transferable mechanism: avoid whole-term cloning; expand sharing incrementally and only along demanded paths. Mitos relevance is direct because Mitos already distinguishes practical/shared structure from per-copy structure. But HVM's laziness is untyped with respect to Mitos effects/affinity: a Mitos version must decide which shared nodes may remain shared across device waves and which must be materialized per claim.
+### 3.5 CUDA: phased kernels, shared scratch, LEAK, `!` annotations — and host sync
 
-### 3.5 Optimality claim and explicit caveat
+- Geometry `src/hvm.cu#L1-L180`: TPB=128, BPG=128 (16,384 threads), local `LNet`
+  0x2000, global double A/B rbag buffers, SEED/GROW/WORK modes. Alloc `L760-L1000`
+  (`atomicExch`, zero-slot scans). Evaluator `L1550-L1758` (one thread per TM, shared
+  `LNet` + `__syncthreads`, 512-tick WORK). Host loop `L1770-L1835`: alternate
+  `evaluator<<<BPG,TPB,sizeof(LNet)>>>` with `inbetween<<<1,1>>>` until rlen/itrs = 0,
+  then host copies counters. **NOT host-free**: host launches + counter copies; most
+  cuda-sync calls commented out. Cross-block sync = repeated launches/global memory.
+- Paper §8.1–8.2: (1) block-wise warp-sync sharing + global transpose hit 74k MIPS on
+  tree-map but warp-diverged on irregular recursion → **`!` annotation on
+  branching-recursive functions, share only those** → bitonic 1,300 → 12,000 MIPS (9×,
+  author-claimed); (2) 96 KB shared-memory local buffers (8,192 nodes+vars; 64/thread)
+  + **LEAK** for local→global escape (`^A ~ (b1 b2)` → global view with two
+  future-variables) → 13k → 54k MIPS (author-claimed).
+- **Budget non-transferability: the 96 KB shared-memory budget does NOT fit Mitos's
+  current Arc 32 KB shared budget — no blanket port.** Any shared-scratch design must
+  be re-budgeted to actual device limits with proof.
+- GUIDE (Feb-2025 `0ac443c` era): depth-18 sort, 4 GB cap, memory-hungry, manual TPC
+  tuning 22k → 40k MIPS — layout/tuning-sensitive, not automatic.
 
-The IC README claims the calculus “matches perfectly Lamping's optimal reduction algorithm,” is fully linear/GC-free, inherently concurrent, and has a well-defined cost model. It simultaneously cautions that IC is **not equivalent** to lambda calculus: `λx (x x)` self-exponentiation is impossible in IC, while IC supports call/cc, O(1) queues, and fully linear HOAS unavailable in plain lambda calculus.
+### 3.6 Reclamation — corrected: no tracing GC, but real local reclamation
 
-Therefore “optimal” must not be read as “faster on every Mitos workload.” It is an asymptotic sharing claim within a different model, and the inspected primary sources contain no optimality proof or controlled quantitative optimality comparison. HVM3's interaction table is explicitly a WIP/incomplete document. Flag every downstream use accordingly.
+- HVM2 has **no tracing GC and no free-list** (`node_alloc*`, `L663-L754`: circular
+  cursor scans for zero slots; `FIXME` + `OOM` print). Reclamation is
+  interaction-driven: `node_take`/`vars_take` exchange cells to zero on consume
+  (`L663-L690`); ERAS/VOID clear out-of-scope subnets in parallel (paper §9: "fully
+  linear… no global GC pass"). Linearity + eager erasure reuses cells; exhaustion is
+  explicit OOM — a bounded-resource protocol with failure, not a drop-in allocator
+  (relevant to INV-RESOURCE; HVM4 by contrast is `mmap` monotonic `heap_alloc` +
+  process-end `runtime_free` only — separate allocation policy, verified include/CLI
+  analysis below).
 
-## 4. HVM2 architecture: compact nodes, atomic linking, task stealing
+## 4. HVM4/HVM3/IC deltas; HVM4 thread-support RESOLVED
 
-### 4.1 Agents and memory
+- IC core (model README + HVM4 theory, read in full): DUP (one value, two locations) +
+  SUP (two values, one location); APP-LAM, DUP-SUP, APP-SUP, DUP-LAM; labels decide
+  same-label annihilate vs different-label commute (`&A/&B` worked examples).
+- HVM4 memory doc (read in full): one 64-bit word `TAG(8)|EXT(24)|VAL(32)`, SUB flag,
+  SUB-cell binder resolution, linked-vs-quoted (collapse to de Bruijn), ALO static↔heap
+  bridge with lazy one-layer expansion.
+- **HVM4 thread support — resolved by call-graph, not README omission:** `src/hvm.c`
+  includes are only stdio/stdlib/stdint/string/ctype/time/assert/sys/mman
+  (`L9-L16`) — no pthread, no atomics, no CUDA; a full-file grep for
+  pthread/atomic/spawn/parallel/workers found only `term_clone` matches (unrelated
+  label-clone helper). CLI (`parse_opts`/`main`) accepts only
+  `-h/-v/-s/-S/-D/-d/-C/--collapse` — **no `-T` exists at this pin**. Bench `-S -T<N>`
+  support therefore proves nothing about HVM4. HVM4 at this pin is a sequential
+  observational tool (WNF explicit-stack normalizer, CNF SUP-lifter, `-C`
+  priority/INC-credit collapse printer), not a parallel backend. HVM2's single-DUP
+  restriction must NOT be imputed to HVM4's multi-label system — pin limits by
+  generation.
+- HVM3: floating-DUP/SUB-cell idea, older field split, Haskell + C Runtime, `-c`
+  compiled mode; INTERS.md WIP. HVM3→HVM4: 64-bit word, static/quoted/ALO, dynamic
+  labels (DSU/DDU), collapse scheduler.
 
-HVM2 has seven agent/node types: `ERA`, `REF`, `NUM`, `CON`, `DUP`, `OPE`/`OPR`, `SWI`, plus `VAR` wires (`paper/HVM2.typst`, syntax section). Each binary node is two 32-bit ports in one 64-bit word; implicit main ports make this packing possible. `REF` is a global-definition extension for fast function application, laziness in a strict setup, and constant-space tail calls. `NUM`/`OPE`/`SWI` are performance extensions so numeric work need not be Church/Scott encoded.
+## 5. Bend: ordinary source → parallel nets (pinned compiler source at `8144536…`)
 
-The paper's interaction table has 64 active pairs with exactly one rule per pair (`LINK`, `CALL`, `VOID`, `ERAS`, `ANNI`, `COMM`, `OPER`, `SWIT`), preserving strong confluence: redex order does not change the reduction count. This is why HVM2 can evaluate redexes in any order without complexity blowup. Mitos does not inherit this property automatically because its practical leaves, effects, affinity, bounded quotas, and host/device boundaries add non-local constraints.
+- Pipeline `src/lib.rs#L40-L117` (`compile_book` → desugar `desugar_bend/desugar_fold`/
+  linearization/sharing-dup → `book_to_hvm` + opt passes incl. recursive priority).
+  `src/fun/term_to_net.rs#L20-L64` (net + redex bag, `encode_term`), `#L128-L148`
+  (lambda/application → Con + port connects), `#L176-L188` (Fan → Dup/Tup),
+  `#L255-L291` (`link`/`new_ctr`). `src/net/mod.rs#L1-L85` (Rot/Era/Ctr/Tup/Dup/Ref/
+  Num/Opr/Swi), `src/hvm/mod.rs#L1-L34`, `src/main.rs#L20-L75, #L260-L315`
+  (RunRs/RunC/RunCu/GenC/GenCu). Mechanism: independent recursive calls become separate
+  coexisting redexes; the backend, not annotations, decides parallelism.
+- **`add_recursive_priority` exact semantics (read full file this session,
+  `src/hvm/add_recursive_priority.rs`):** builds def dependency graph, finds recursive
+  cycles, and — **if the count of matching recursive-REF redexes is > 1 — flags ALL of
+  them** (`*pri = true`, iterating `rev()`). The stale `// …add a priority to one of
+  those redexes` comment is wrong about "one". **Compiler hint, not a user parallel
+  requirement**: no source annotation needed; it only aligns already-recursive work for
+  GPU sharing (warp-equivalence), it does not discover parallelism.
+- Examples: midpoint `Sum`, `examples/parallel_sum.bend#L1-L35` (depth-16 fork tree +
+  fold), `examples/bitonic_sort.bend#L1-L60`, GUIDE `bend/fork` generator; FEATURES
+  affine/linear vars + compiler-inserted sharing. "Fusion" (`writing-fusing-functions.md`)
+  = source-level sharing discipline (lift shared binders, sink duplicating binders,
+  avoid unused duplication — which could hang eager HVM2), not a backend loop-fusion IR.
+  Other passes: `float_combinators` (closed combinators, size heuristics,
+  `MAX_NET_SIZE_CUDA`, skips `main`), `inline_hvm_book` (nullary nets only, cycle
+  checks), `check_net_sizes` (4095 C / 64 CUDA nodes per def), `expand_main`,
+  serialization/subprocess host execution (no host spread enumeration found).
+- Timing claims all author-claimed/unreproduced: README bitonic run-rs 12.15 s (M3 Max,
+  sequential interpreter) / run-c 0.96 s (parallel compiled) / run-cu 0.21 s (RTX 4090)
+  — **confounded across interpreter/compiled AND hardware; cannot isolate CPU worker
+  scaling**. GUIDE fork-tree 147 s @65 MIPS / 8.49 s @1137 / gen-c 5.81 s @1661.91 /
+  CUDA 0.82 s @11803.24; GUIDE bitonic 12.33 s / 0.96 s / 0.24 s ("mutable arrays
+  preferable for sorting" admitted). Only same-binary/same-hardware `-T` sweeps
+  (bench.ts supports) could isolate scaling; none reproduced here.
 
-### 4.2 Link/call/void/erase semantics
+## 6. Limitations / negative evidence (author + external, status-labeled)
 
-- `LINK`: global substitution; the only non-local rule.
-- `CALL`: expands a `REF` by copying its static net into memory; preferred over incremental `COMM` cloning for large networks.
-- `VOID`/`ERAS`: granular parallel reclamation; consumed out-of-scope subnets are cleared. The paper's GC section says no global GC pass is required and memory should be left holding only the final result.
-- Numeric `REF`/`NUM` erasure behaves as copy; `DUP-REF` copies the port rather than expanding when the definition is `safe` (no DUPs).
+Inspected WIP draft + READMEs/GUIDE (author claims, not peer review); issues
+(external reporters, README-cited):
 
-Mitos mapping: `CALL` is the closest analogue to expanding a trusted device template once per wave rather than incrementally duplicating shared structure per lane. Mitos already expands trusted shader/modules through bounded sessions; the transferable question is whether a Mitos “safe template” predicate can identify subgraphs safe to copy by port rather than expand by traversal.
+1. Single DUP → unsound higher-order clone (HVM2-only): Church `2^2` not soundly
+   reducible; invariant "a higher-order lambda that clones its variable can not be
+   cloned"; fixes (more duplicators/EAL, Lamping bookkeeping ~10×) deferred.
+2. Ultra-eager only (vs lazy HVM1): whole structures allocated, infinite structures
+   hang; recursion split across REF defs so dead branches erase; full laziness (uplinks
+   + reachability scheduler) reserved future — Mitos's demand/reachability-erasure gate
+   is the analog control that any expose-more-redexes change must respect.
+3. Single-core ~5× slower than GHC, up to 100× loops/mutable arrays; λ-encoded ADTs
+   2–5× memory; no vectors/strings/textures; tail-call optimization "soon". HVM1 FAQ:
+   50%-faster-to-3×-slower, worse with ST/arrays/inlining/loops; "NOT claiming faster
+   today."
+4. 32-bit addressing (~500M nodes/4 GB vs 256 GB GPUs), 24-bit numerals; 128-bit needs
+   nonexistent 128-bit GPU atomics.
+5. Issue #60 (external 2022, README-cited, Victor engaged):
+   `https://github.com/HigherOrderCO/HVM2/issues/60` — shared lazy list expected linear,
+   measured quadratic: n=8000 → 5.039 s/1.6 GB vs GHC 15 ms/5 MB; n=16000 → 31.018 s/
+   5.9 GB vs 20 ms/5.6 MB. Standing sharing-pathology counterexample.
+6. Issue #167 (external, unanswered): `…/issues/167` — automatic deforestation/fusion;
+   **no evidence HVM fuses automatically**.
+7. HVM1 README: Bubble Sort no-scaling (inherently sequential); Radix 8-thread 2.5× GHC
+   but single-thread inferior; full-λ needs bookkeeping (~10×); unsupported terms
+   deterministic-under-IC but differ from LC; work-stealing + dup-lock/atomics;
+   prototype, bugs expected.
+8. Bend: lower single-core, WSL2, NVIDIA-only (issue #341 open, AMD translation-layer
+   unsatisfactory — no Vulkan/OpenCL/Metal backend found), immature codegen.
+9. IC non-equivalence (§2/§4); HVM4 pre-launch; HVM3 WIP; bench harness-only.
 
-### 4.3 CPU scheduling
+## 7. Mechanism → Mitos mapping (predictive, not promised speedups)
 
-The paper describes a simple task-stealing queue: each thread has a local redex bag; starving threads steal from the opposite end with a single 64-bit `atomic_exchange`. It reports full CPU occupancy in tested cases with minimal overhead and low impact on non-parallel programs. The runtime scout adds that HVM2 uses bounded partitioned pools, per-thread high/low redex bags, round-robin stealing, periodic global-idle checks, linear per-thread bump allocation, and pthread create/join per normalize with a thread-caching TODO.
+No Mitos speedup is claimed — every item is a falsifiable prediction with the
+obligation that would prove or kill it. Default: no further instrumentation unless new
+information is needed (frontier/probe costs already dominate lane commits).
 
-Mitos contrast: this is an architecture gap for Mitos CPU waves, not merely a constant factor. Mitos waves average ~10 tiny commits with coordinator preparation; HVM2's design assumes abundant independent redexes plus cheap stealing. Copying the stealing primitive without increasing independent wave width would not address Mitos's granularity bottleneck.
+**M1. Worker-owned local progress incl. discovery + practical work (highest leverage
+on the 112 ms frontier + 68 ms probes).** HVM2's transferable lesson is not the queue
+(Mitos tried one: +7.42%, proof-incomplete) but *stewardship*: the thread holding a
+redex owns its footprint's discovery, classification, and practical execution, with the
+coordinator doing quiescence-epochs only. Prediction: moving one practical-rule family
+plus its discovery scan worker-side under DR-03 disjoint-footprint/generation claims
+reduces preparations/waves at equal step counts; if preparations don't fall, the
+bottleneck is work exposure (M4), not ownership. Obligations: claim-validate-publish,
+pair-locking insufficiency (DR-03), effect/error ordering, no retained unstable
+pointers.
+**M2. Expose coexisting independent redexes (Bend mechanism).** Midpoint-Sum/bitonic
+parallelize because lowering leaves independent calls as simultaneous redexes.
+Fixture-scoped observations (do NOT conflate): the GPU 6,631-step closure fixture
+showed peak claimed width 2 with lane-0 practical work; the separate CPU 73,996-step
+64×depth-16 witness showed waves up to 64 wide (37 waves ≥ 32). Neither fixture's
+observed eligible/claimed width equals intrinsic available parallelism — the
+scheduler's eligibility/preparation may serialize available work. Hypothesis (needs
+graph proof, not stated as fact): audit whether demand/continuation discipline or
+coordinator preparation serializes the depth-16 traversal. Prediction: any change
+raising simultaneously-runnable practical redexes ≥ workers at equal semantics
+precedes any worker-count win. Gate: leftmost-outermost/
+demand order (§6.2 analog) — never commute sharing structures early to fake width.
 
-### 4.4 GPU mapping and its limits
+**M3. Interaction-driven local erasure/reuse (no new claim).** ERAS/VOID fire as ordinary
+parallel work with cells zeroed on take and exhaustion explicit; Mitos keeps its bounded
+quotas and proof obligations. Prediction: firing already-correct erasure worker-side
+shifts coordinator mass only where the resource proof already allows — no new reclamation
+guarantee is asserted here.
+**M4. Callee-graph materialization (CALL done right).** Finite callee Fan-template
+instantiation already exists in Mitos — this is the existing mechanism, not a new
+feature. The open question is only whether a more efficient implementation (instantiate
+trusted callee templates with captured sharing/origins/effects preserved, instead of
+incremental per-lane duplication of shared structure) reduces duplicated-vs-shared work
+on the sharing witness; no fewer-rewrites outcome is guaranteed. Boundary: never
+whole-program/whole-net per-spread-alternative clones, never host enumeration. The
+"safe template" predicate (cf. HVM2 `safe` REF: no DUPs → copy port) must be
+re-derived under polarity/levels/origins/affinity — open question, not a patch.
 
-CUDA is the only implemented GPU target found. No OpenCL/Vulkan/Metal backend was found. Bend issue `#341` remains open and explicitly reports unsatisfactory CUDA-translation-layer performance on AMD hardware.
+**M5. GPU: phased multi-block + re-budgeted scratch + branch-priority sharing (design
+spike on paper only).** Source establishes one 32-lane workgroup with lane-0 practical
+work plus 1.715 s host wait; that profile does NOT by itself diagnose warp divergence,
+global-allocation, or sync cost as the bottleneck. HVM2's documented failure modes
+(global sync cost, warp divergence, per-interaction global allocation) make phased
+dispatch/scratch/priority CANDIDATE mechanisms, not a diagnosis.
+`!`-style priority (ALL matching recursive redexes when >1 exist — compiler hint) is
+the warp-equivalence mechanism; LEAK is the local/global visibility mechanism; both
+need ownership/memory-model proofs Mitos doesn't have (`coherent` removal was reverted
+unproved). Constraint: 96 KB HVM2 budget ≠ 32 KB Arc budget. No further single-WG
+tuning is predicted to pass DR-08 end-to-end.
 
-HVM2 CUDA (`src/hvm.cu`): 128 threads/block, 128 blocks, 16,384 threads total; per-thread 256-entry high/low redex bags; ~536M node/variable buffers; evaluator plus `inbetween<<<1,1>>>` host normalization loop; per-block shared memory with per-thread local net; SEED/GROW/WORK phases and spawn/steal behavior. Cross-block synchronization happens through repeated kernel launches/global memory, not one persistent global barrier.
+**Known non-transferables / uncertainties:** relaxed-atomics exchange-take can't carry
+ordered effects/errors, branch correlation (shared `[2,4]` vs Cartesian), affine/native
+lifetimes, generations; 24-bit numerals ≠ I64/String/array semantics; HVM labels ≠
+Delta levels/deltas (equality = level+arity+ordered deltas); same-binary/same-hardware
+one-worker controls mandatory; every MIPS/seconds figure unreproduced across
+incomparable hardware/paths.
 
-Paper-reported peaks: 400 MIPS single-thread M3 Max; 5,200 MIPS 16-thread M3 Max; 74,000 MIPS RTX 4090 with 32,768 threads. The abstract presents these as near-ideal scaling “within a single device.” But the paper body calls itself work in progress, its Benchmarks section says “TODO: include some benchmarks,” and the 74,000 MIPS figure is qualified as a shader-like/tree-map peak. The paper separately warns that more involved communication performs worse.
+## 8. Annotated primary bibliography (fetch-verified)
 
-Two GPU mechanisms matter for Mitos:
+Paper/draft: HVM2 Typst source at `c68effb…` (inspected WIP draft; Benchmarks TODO).
+Theory: HVM4 `docs/theory/interaction_calculus.md`, `docs/hvm/memory.md`,
+`docs/hvm/core.md`, `docs/hvm/interactions/{app_lam,app_sup,dup_lam,dup_sup}.md`
+(all `6defdfc…`, read in full). Specs: HVM3 `IC.md`/`HVM.md` (`fba2e9c…`),
+`INTERS.md` WIP/404. Model: IC README `6a2ff10…` (scout) + `e9f0185…:1-60` (this
+session). Code: HVM2 `src/hvm.c`/`hvm.cu`/`hvm.rs`/`hvm.h`/`hvm.cuh`/`run.c`/`run.cu`
+(`6542760…`, line refs §3); HVM4 `src/hvm.c` (`6defdfc…`: tags L23–70, `heap_alloc`
+L317, WNF/CNF/collapse, CLI L6311+); Bend `src/lib.rs`, `src/fun/term_to_net.rs`,
+`src/hvm/{mod,add_recursive_priority}.rs` (full file read), `src/net/mod.rs`,
+`src/main.rs`, `examples/{parallel_sum,bitonic_sort}.bend` (`8144536…`); bench
+`bench.ts` (`56a8e16…`). Writings: HVM1/HVM2/Bend/HVM3/HVM4 READMEs, Bend
+GUIDE/FEATURES, VictorTaelin gists `659e047c…`/`d565bee7…` (demos, no metadata).
+Issues: HVM2 `#60` (quadratic), `#167` (fusion, unanswered), Bend `#341` (AMD/Vulkan).
+Full scout transcripts: `history://taelin-implementation-research.{HVM2DeepSource,
+HVM34Source,BendBenchSource,TaelinWritings}` (+ IRC summaries in-session).
 
-1. Block-local shared-memory execution with 64 nodes/vars per thread at 128 threads/block, plus a GPU-only `LEAK` sub-interaction that publishes a global view of a local node without interrupting local reduction. The paper reports ~13,000→54,000 MIPS on a stress test from this change alone.
-2. Recursive-call priority annotation: redexes for branching recursive calls are flagged (`!`) so GPU threads share “equivalent” redexes and avoid warp divergence. On functional bitonic sort this reportedly raised throughput from ~1,300 to ~12,000 MIPS (9x).
+## 9. Status of review corrections
 
-Both are narrowly scoped. The priority mark is not general parallelism discovery; it only aligns already-recursive work. `LEAK` solves local/global visibility for HVM's substitution graph, not Mitos device/host authority, effects, or bounded buffers. Mitos's current GPU shape is one workgroup and lane-0 practical work; these mechanisms do not by themselves create multi-workgroup correctness or practical-leaf parallelism.
-
-## 5. Bend compiler: what fusion really is
-
-At pinned Bend `814453670…`, compilation is `desugar_book` → `book_to_hvm` → eta/cycle/inline/prune/size-check/recursive-priority (`src/lib.rs`, `compile_book`, `desugar_book`). Term-to-net lowering maps lambda and application to `CON` nodes with different port roles/polarities; duplication and superposition both become `DUP` nodes distinguished by context/polarity; pairs/elimination, erasure, numbers, switches, operators, and top-level refs have explicit node mappings (`docs/compilation-and-readback.md`; `src/fun/term_to_net.rs`).
-
-“Fusion” in Bend docs is not a backend loop-fusion IR. `writing-fusing-functions.md` teaches lifting shared lambdas and pushing duplicating lambdas down so self-composition does not grow terms. Example: rewriting `not` from `λboolean (boolean false true)` to `λboolean λt λf (boolean f t)` prevents `(not (not x))` from growing. It also warns that unused duplicated values are suboptimal and, as of the cited commit, could hang eager HVM2 on recursive definitions.
-
-Other relevant passes:
-
-- `desugar_bend`/`desugar_fold` extract generated recursive `__bend`/`__fold` functions with captured free variables.
-- `float_combinators` extracts closed combinators using safety/size heuristics (`MAX_NET_SIZE_CUDA` downstream), skipping `main` to avoid unexpected laziness.
-- `inline_hvm_book` inlines only nullary nets (`rbag` empty and root childless), with cycle detection.
-- `check_net_sizes` enforces 4095 nodes for C and only 64 nodes for CUDA per definition.
-- `add_recursive_priority` marks binary recursive-cycle redexes for GPU distribution.
-- `expand_main` ensures `main` contains computation rather than only lazy refs/data.
-- Host execution is serialization/subprocess launch/stdout parsing; no host enumeration of spread alternatives was found.
-
-Mitos mapping: the actionable analogue is source-level sharing discipline—lift shareable binders, sink duplicating binders, avoid unused duplication, float closed combinators under size bounds—rather than a new backend optimizer. But Bend's fusion guidance assumes HVM's DUP/SUP semantics; Mitos must re-derive it under polarity/levels/origins/effects/affinity.
-
-## 6. Benchmarks and negative evidence
-
-Do not cite HVM/Bend headline numbers as independently validated results.
-
-- Bend current README bitonic sorter: `run-rs` M3 Max 12.15 s; `run-c` M3 Max 0.96 s; `run-cu` RTX 4090 0.21 s. No warmup, repetition count, compiler flags, input-size statement, or timing protocol in the benchmark table. Cross-hardware and cross-interpreter comparison.
-- Older Bend GUIDE concrete bitonic program: 12.33 s / 102 MIPS one thread; 0.96 s / 1315 MIPS 16 threads; 0.24 s / 5334 MIPS RTX 4090 16k threads; “51x speedup.” Baseline is Bend's own interpreters, not GCC/GHC, native CUDA mutable-array sort, or equal hardware.
-- GUIDE explicitly says the immutable-tree sorter is “very memory-hungry,” “not a great way to sort lists,” and Bend has a 4GB/32-bit memory limit after which performance degrades considerably.
-- Shader demo: 65,536 pixels fill an RTX 4090; low-allocation shader fits shared memory; 22,000 MIPS stock and 40,000+ MIPS after manually doubling TPC/threads-per-block. Hand-tuned low-allocation demo, not general proof.
-- HVM2 paper abstract peaks are not accompanied by a reproducible benchmark table/protocol in the read source. PR benchmark workflow uses a self-hosted CUDA runner and 20-second timeout with no documented warmup/repetition count.
-- HVM1 README negative evidence: single-thread HVM is 50% faster to 3x slower, worse with ST/mutable arrays/inlining/loops; bubble sort is inherently sequential; bitonic's higher raw cost can erase gains. HVM2 README: CUDA has higher peak but is less stable; production rule of thumb is `gen-c`.
-- HVM2 paper architectural limits: ~500M nodes/~4GB from 29-bit addressing, cannot use up-to-256GB modern GPU memory; only 24-bit machine ints/floats; 128-bit extension deferred for lack of 128-bit GPU atomics; lambda-encoded ADTs carry 2–5x memory overhead; single-thread HVM2 can be ~5x slower than GHC and up to ~100x on loops/mutable arrays.
-- HVM3/HVM4 runtimes inspected by the scout are sequential monotonic/\mmap heaps with no parallel scheduler or reclamation pass; HVM2 scaling must not be projected onto them.
-
-## 7. Architecture gap versus constant factor
-
-Architecture gaps for Mitos:
-
-- Independent-work exposure: HVM parallelizes only work the program already exposes; Bend docs distinguish parallelizable `H(f(x), g(y))` from sequential `f(g(x))`. Mitos's ordinary closure workload has limited practical/parallel width (311 parallel of 6631 steps, peak claims 2), so scheduler tuning alone cannot manufacture HVM-style scaling.
-- Sharing model: HVM uses labeled lazy duplication with global/affine substitution; Mitos uses origins/levels/polarity/effects/affinity/bounded quotas plus device/host authority. These are not drop-in substitutes.
-- GPU execution model: HVM2 uses thousands of threads, block-local shared memory, repeated kernel turns, and recursive-priority alignment. Mitos uses one workgroup and lane-0 practical execution. Closing that gap needs a new correctness/memory-model proof, not merely larger launches.
-- Resource model: HVM2's 32-bit/4GB limits, 24-bit numerics, constructor overhead, and GC-free-via-linearity claims do not satisfy Mitos bounded-resource contracts without separate proof.
-
-Plausible constant-factor areas (still requiring proof under Mitos contracts):
-
-- Closed-combinator floating under size bounds.
-- Nullary REF inlining with cycle checks.
-- Avoiding unused duplication by pushing duplicating binders down.
-- Template/call-style expansion for “safe” subgraphs rather than incremental per-lane duplication.
-- Larger claimed-wave batching if semantic independence can actually be established.
-
-## 8. Claims not independently validated
-
-- IC/HVM “optimal,” “never duplicates work,” GC-free, and cost-model claims.
-- HVM2 400 / 5,200 / 74,000 MIPS peaks and “near-ideal” scaling language.
-- Bend 12x/51x/181x speedups across different interpreters/hardware without full methodology.
-- Shared-memory and recursive-priority MIPS deltas as general improvements rather than workload-specific effects.
-- Any projection of HVM2 parallelism onto HVM3/HVM4 or onto Mitos without re-proof.
-
-## 9. Unresolved questions
-
-1. What exact commit/date should be cited for each HVM generation in durable provenance? Scout pins need direct verification.
-2. Can Mitos define a “safe template” predicate analogous to HVM2 `safe` REF/DUP-REF under polarity/levels/origins/effects/affinity?
-3. Which shared Mitos structures may remain shared across device waves versus materialized per claim?
-4. What is the smallest Mitos workload with enough independent practical width to test sharing/scheduling changes without changing semantics?
-5. Does Mitos need an analogue of recursive-priority marking, or does its frontier already expose equivalent redex classes?
-6. What bounded-resource proof would allow block-local/shared-memory-style device execution without violating Mitos authority/teardown rules?
-7. What would a reproducible Mitos benchmark methodology require before any HVM-style MIPS/speedup language is used?
-8. Is there any primary-source Vulkan HVM backend? None was found; CUDA/NVIDIA-only remains the documented GPU target.
-
-## 10. Bottom line for the director
-
-The answer is partly in Taelin's work, but not as a ready-made speedup. Transferable mechanisms are labeled lazy duplication, template/call expansion for safe subgraphs, closed-combinator floating under size bounds, unused-duplication elimination, recursive-work alignment, and block-local execution with explicit leak handling. All require re-proof under Mitos contracts. The headline MIPS/speedup figures are demo/headline evidence with incomplete methodology and explicit memory/architecture limits, plus direct negative evidence on sequential workloads, single-core performance, stability, hardware support, and memory footprint. No HVM claim by itself resolves Mitos's tiny-wave CPU bottleneck or wait-dominant GPU profile.
+- Inspected-commits (not HEADs) labeling, IC current-vs-snapshot diff, HVM1 reported-date
+  qualification, WIP-draft peer-review wording: done (§1).
+- CALL/no-clone overrestriction removed; callee materialization vs spread-clone
+  boundary drawn: done (§3.3).
+- HVM2 barriers + per-normalization pthread create/join (no "sync-free" claim): done (§3.4).
+- `add_recursive_priority` exact ALL-if->1 + stale-comment note + compiler-hint status: done (§5).
+- 96 KB vs 32 KB Arc budget non-port: done (§3.5).
+- Eligibility-index prior art acked; worker-local-progress goal; proof obligations kept: done (header, §3.4, §7-M1).
+- HVM4 no-`-T`/no-threads call-graph resolution: done (§4).
+- No-GC vs local-reclaim distinction; HVM4 monotonic policy separated: done (§3.6).
+- Predictive (not promissory) implications; no default instrumentation: done (§7).
+- Frontier/probe-first framing (112 ms + 68 ms vs 1 ms commits): done (header, §7-M1).
