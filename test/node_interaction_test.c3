@@ -1431,6 +1431,79 @@ fn void stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages() @test
 	assert(final.retained_bytes == expected_retained);
 }
 
+fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	Net second;
+	second.init();
+	defer second.free();
+
+	ulong execution = 0xA11CE;
+	assert(net.interfaces.reservation_ledger_init(execution, 4));
+	assert(!net.interfaces.reserve(execution + 1, 1, null));
+
+	StableSlotReservation{InterfacePort} owner;
+	assert(net.interfaces.reserve(execution, 3, &owner));
+	StableSlotReservation{InterfacePort} copy = owner;
+	NetRef reserved_first;
+	NetRef reserved_second;
+	assert(net.interfaces.spend_reservation(&copy, { }, &reserved_first));
+	assert(net.interfaces.spend_reservation(&owner, { }, &reserved_second));
+
+	// The remaining detached FREE backing is invisible to ordinary push.
+	NetRef ordinary = net.interfaces.push({ });
+	assert(ordinary.id == 3);
+	NetRef reserved_third;
+	assert(net.interfaces.spend_reservation(&copy, { }, &reserved_third));
+	NetRef rejected_spend;
+	assert(!net.interfaces.spend_reservation(&owner, { }, &rejected_spend));
+	assert(net.interfaces.release_reservation(&owner));
+	assert(!net.interfaces.release_reservation(&copy));
+	assert(net.interfaces.erase(reserved_first));
+	assert(net.interfaces.erase(reserved_second));
+	assert(net.interfaces.erase(reserved_third));
+	assert(net.interfaces.erase(ordinary));
+
+	// Reuse an ordinary FREE slot through a reservation, then abort: the
+	// detached backing returns and the next ordinary push can consume it.
+	StableSlotReservation{InterfacePort} reused_owner;
+	assert(net.interfaces.reserve(execution, 1, &reused_owner));
+	NetRef reused;
+	assert(net.interfaces.spend_reservation(&reused_owner, { }, &reused));
+	assert(net.interfaces.erase(reused));
+	assert(net.interfaces.release_reservation(&reused_owner));
+	StableSlotReservation{InterfacePort} aborted;
+	assert(net.interfaces.reserve(execution, 2, &aborted));
+	StableSlotReservation{InterfacePort} aborted_copy = aborted;
+	assert(net.interfaces.release_reservation(&aborted));
+	assert(!net.interfaces.release_reservation(&aborted_copy));
+	NetRef after_abort = net.interfaces.push({ });
+	assert(net.interfaces.erase(after_abort));
+
+	// Owner and execution identity are independent gates.
+	StableSlotReservation{InterfacePort} cross_owner;
+	assert(net.interfaces.reserve(execution, 1, &cross_owner));
+	assert(second.interfaces.reservation_ledger_init(execution, 2));
+	assert(!second.interfaces.reserve(execution + 1, 1, null));
+	assert(!second.interfaces.release_reservation(&cross_owner));
+	assert(net.interfaces.release_reservation(&cross_owner));
+
+	// Reinitializing the opt-in ledger revokes old lifetime tokens, even when
+	// the allocator reuses the same ledger address.
+	StableSlotReservation{InterfacePort} stale;
+	assert(net.interfaces.reserve(execution, 1, &stale));
+	StableSlotReservation{InterfacePort} stale_copy = stale;
+	assert(net.interfaces.release_reservation(&stale));
+	assert(net.interfaces.reservation_ledger_free());
+	assert(net.interfaces.reservation_ledger_init(execution, 2));
+	NetRef rejected;
+	assert(!net.interfaces.spend_reservation(&stale_copy, { }, &rejected));
+	assert(net.interfaces.reservation_ledger_free());
+	assert(second.interfaces.reservation_ledger_free());
+}
+
 fn void net_validator_accepts_a_fully_wired_fan_and_boundaries() @test
 {
 	Net net;

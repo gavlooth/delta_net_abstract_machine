@@ -3175,3 +3175,34 @@ fresh binary prints 42 for serial and CPU4. C01 is ready for Main acceptance;
 C02 remains unimplemented.
 
 stableSignature: openai-codex/gpt-6-astra
+
+
+## 2026-09-08 — GP-C02 opt-in reservation ledger increment
+
+C01 was accepted by Main, including the graph-arena-only Net aggregate and
+explicit StorageRuntime exclusion. Added one coherent C02 runtime increment in
+`src/stable_slot_arena.c3`: reservation state is heap-backed and opt-in, so
+arenas that never reserve pay no fixed entry-array overhead. A caller-bounded
+dynamic ledger owns shared mutable entries; each reservation detaches concrete
+FREE backing slots from the ordinary free list, and fresh slots are materialized
+as FREE before spend. Ordinary `push` therefore cannot steal reserved backing.
+Spending transitions one detached FREE slot to LIVE with a generation bump;
+release returns remaining detached FREE slots and revokes the shared entry, so
+copied handles cannot double-release or diverge in `used` state. Arena identity,
+ledger lifetime identity, execution identity, entry token, and overflow-fail-closed
+checks reject cross-arena, wrong-execution, stale-reset, and exhausted-token
+handles before slot access.
+
+The real consumer regression exercises fresh backing, mixed ordinary push, copied
+handles, reused FREE backing, abort/release, cross-owner and wrong-execution
+rejection, bounded entries, and same-arena ledger reset with stale-handle
+rejection. C02 focused and C01 regression tests passed with PIPE_EXIT=0; the
+checked optimized production build passed with BUILD_EXIT=0; fresh serial and
+CPU4 public smoke both printed 42 and exited 0. Durable raw proof files are
+`.agents/evidence/gp/gp-c02-final-ledger-proof.txt`,
+`gp-c02-final-c01-proof.txt`, `gp-c02-final-build-proof.txt`, and
+`gp-c02-final-smoke-proof.txt`. Token-wrap guard is implemented fail-closed but
+no artificial max-token test hook was added. C03 private publication and C04
+failure cleanup remain unimplemented and C02 awaits Main acceptance.
+
+Signature: openai-codex/gpt-6-astra
