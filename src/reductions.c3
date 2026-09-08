@@ -320,6 +320,8 @@ fn bool replicator_current_arena_bytes(
  sz pages_size,
  sz pages_capacity,
  usz page_size,
+ usz inline_bytes,
+ usz ledger_bytes,
  usz* bytes
 ) @private
 {
@@ -330,8 +332,10 @@ fn bool replicator_current_arena_bytes(
   (usz)pages_size, page_size, &page_bytes
  ) || !replicator_footprint_multiply(
   (usz)pages_capacity, (usz)void*::size, &pointer_bytes
- )) return false;
- return replicator_footprint_add(page_bytes, pointer_bytes, bytes);
+ ) || !replicator_footprint_add(page_bytes, pointer_bytes, bytes)
+  || !replicator_footprint_add(*bytes, inline_bytes, bytes)
+  || !replicator_footprint_add(*bytes, ledger_bytes, bytes)) return false;
+ return true;
 }
 
 fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
@@ -342,6 +346,8 @@ fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
    net.nodes.pages.size,
    net.nodes.pages.capacity,
    (usz)stable_slot_arena::StableSlotPage{Node}::size,
+   stable_slot_arena::STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Node},
+   net.nodes.reservation_ledger ? net.nodes.reservation_ledger.metadata_bytes : 0,
    &component
   )
   || !replicator_footprint_add(*bytes, component, bytes)
@@ -349,6 +355,8 @@ fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
    net.ports.pages.size,
    net.ports.pages.capacity,
    (usz)stable_slot_arena::StableSlotPage{Port}::size,
+   stable_slot_arena::STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Port},
+   net.ports.reservation_ledger ? net.ports.reservation_ledger.metadata_bytes : 0,
    &component
   )
   || !replicator_footprint_add(*bytes, component, bytes)
@@ -356,6 +364,8 @@ fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
    net.wires.pages.size,
    net.wires.pages.capacity,
    (usz)stable_slot_arena::StableSlotPage{Wire}::size,
+   stable_slot_arena::STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Wire},
+   net.wires.reservation_ledger ? net.wires.reservation_ledger.metadata_bytes : 0,
    &component
   )
   || !replicator_footprint_add(*bytes, component, bytes)
@@ -363,6 +373,8 @@ fn bool replicator_net_owned_bytes(Net* net, usz* bytes) @private
    net.interfaces.pages.size,
    net.interfaces.pages.capacity,
    (usz)stable_slot_arena::StableSlotPage{InterfacePort}::size,
+   stable_slot_arena::STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{InterfacePort},
+   net.interfaces.reservation_ledger ? net.interfaces.reservation_ledger.metadata_bytes : 0,
    &component
   )
   || !replicator_footprint_add(*bytes, component, bytes)) return false;

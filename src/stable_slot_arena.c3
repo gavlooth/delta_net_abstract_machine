@@ -2,18 +2,32 @@ module delta_net_abstract_machine::stable_slot_arena;
 import std::atomic::types;
 Atomic{ulong} stable_slot_arena_identity @private;
 
-fn ulong stable_slot_unique_identity() @private
+fn ulong stable_slot_unique_identity_from(Atomic{ulong}* issuer) @private
 {
 	while (true)
 	{
-		ulong current = stable_slot_arena_identity.load();
+		ulong current = issuer.load();
 		if (current >= ulong::max - 1) return 0;
 		ulong expected = current;
-		if (stable_slot_arena_identity.compare_exchange(&expected, current + 1))
+		if (issuer.compare_exchange(&expected, current + 1))
 		{
 			return current + 1;
 		}
 	}
+}
+
+fn ulong stable_slot_unique_identity() @private
+{
+	return stable_slot_unique_identity_from(&stable_slot_arena_identity);
+}
+
+// Isolated seam for the identity terminal boundary. The local issuer is
+// deliberately independent from the process-wide arena identity counter.
+fn bool stable_slot_identity_test_rejects_max_seed()
+{
+	Atomic{ulong} isolated_issuer;
+	isolated_issuer.store(ulong::max - 1);
+	return stable_slot_unique_identity_from(&isolated_issuer) == 0;
 }
 alias SlotId = ulong;
 
@@ -34,6 +48,11 @@ module delta_net_abstract_machine::stable_slot_arena <Type>;
 import std::collections::list;
 import std::thread;
 
+// Fixed inline fields added by the reservation ledger contract. The baseline
+// arena/page budget remains unchanged; this explicit delta is charged once by
+// each owning Net arena boundary.
+const usz STABLE_SLOT_ARENA_INLINE_METADATA_BYTES =
+	(usz)usz::size + (usz)ulong::size + (usz)void*::size;
 const usz STABLE_SLOT_PAGE_CAPACITY = 256;
 
 enum SlotState : char
@@ -109,6 +128,7 @@ struct StableSlotArena
 struct StableSlotLifecycle
 {
 	usz live;
+	usz arena_inline_bytes;
 	usz claimed;
 	usz retired;
 	usz free;
@@ -209,6 +229,21 @@ fn StableSlotArena* StableSlotArena.init(&self, Allocator allocator = mem)
 	}
 	return self;
 }
+// Isolated seam for proving the bounded token terminal state. It only mutates
+// this freshly initialized ledger and never touches the process-wide identity
+// issuer; production callers cannot select arbitrary token values.
+fn bool StableSlotArena.reservation_ledger_test_seed_max_token(&self)
+{
+	assert(self.allocator != null, "stable slot arena is not initialized");
+	lock_arena(self);
+	defer unlock_arena(self);
+	StableSlotReservationLedger* ledger = self.reservation_ledger;
+	if (!ledger || ledger.exhausted || self.reserved_count != 0) return false;
+	foreach (entry : ledger.entries) if (entry.active) return false;
+	ledger.next_token = ulong::max - 1;
+	return true;
+}
+
 
 // free() requires all users of the arena to have quiesced. Opt-in reservation
 // state must be explicitly released first; teardown never strands detached
@@ -870,6 +905,7 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 		"stable slot arena retained byte accounting overflow");
 	return {
 		.live = live,
+		.arena_inline_bytes = STABLE_SLOT_ARENA_INLINE_METADATA_BYTES,
 		.claimed = claimed,
 		.retired = retired,
 		.free = free,

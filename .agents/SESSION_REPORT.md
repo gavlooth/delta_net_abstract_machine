@@ -3234,3 +3234,37 @@ without an artificial test hook. C03/C04 remain unimplemented; C02 awaits Main
 acceptance.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-08 — GP-C02 accounting and concurrency proof closure
+
+Closed the requested C02 proof gaps without charging the baseline arena/page
+budget twice. The audit found no existing `StableSlotArena::size` or `Net::size`
+charge in the reducer ownership helper; StorageState control ownership remains
+charged by StorageRuntime. The reducer boundary now charges only the three
+C02-added inline arena fields through the shared generic
+`STABLE_SLOT_ARENA_INLINE_METADATA_BYTES` source, plus each opt-in ledger's
+dynamic metadata exactly once. Lifecycle and Net aggregate snapshots expose
+the same inline-byte source separately from retained page bytes and ledger
+bytes, with regression assertions.
+
+Added isolated terminal-boundary seams: a local Atomic issuer proves identity
+maximum rejection without mutating the process-wide counter, and a fresh
+ledger seam proves max-token exhaustion/release. Added a real two-native-thread
+test where both workers reserve detached backing while ordinary pushes,
+spends, erases, and releases interleave through the arena mutex; it asserts
+post-join conservation and no worker failures without timing assumptions.
+
+Focused identity/token and concurrency tests passed. The final checked
+optimized `scripts/run-assurance.sh` proof passed the build, all 174 C3 tests,
+the differential campaign, and mandatory stateful coverage
+`arithmetic, effect_abort, effect_multi, effect_parallel, storage_string,
+storage_record`, with `ASSURANCE_PIPE_EXIT=0`. Fresh public serial and
+`--threads 4` smoke both printed `42`, with `SERIAL_EXIT=0`, `CPU4_EXIT=0`,
+and `PIPE_EXIT=0`. Durable raw proofs:
+`.agents/evidence/gp/gp-c02-final-assurance.txt`,
+`.agents/evidence/gp/gp-c02-final-smoke.txt`,
+`.agents/evidence/gp/gp-c02-token-proof.txt`, and
+`.agents/evidence/gp/gp-c02-concurrency-proof.txt`. C03 remains blocked
+pending Main's C02 acceptance.
+
+Signature: openai-codex/gpt-6-astra
