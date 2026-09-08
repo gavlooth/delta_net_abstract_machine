@@ -166,3 +166,68 @@ fn void bounded_template_abort_does_not_publish_staged_eraser() @test
 		== eraser_rebuild_before);
 	assert(delta_net_abstract_machine::validate_net(&execution.net));
 }
+
+fn void bounded_reserved_constructor_partial_failures_are_atomic() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	defer execution.deinit();
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_before));
+	usz payload_before = execution.net.node_payload_bytes;
+	usz metadata_before = execution.reservation_metadata_committed;
+
+	delta_net_abstract_machine::DeltaNetStageReservation context;
+	assert(execution.prepare_stage_reservation(1, 0, 0, 0, &context));
+	assert(delta_net_abstract_machine::delta_net_stage_new_eraser(
+		&execution.runtime, CHILD, &context)
+		== delta_net_abstract_machine::INVALID_NET_REF);
+	assert(delta_net_abstract_machine::delta_net_stage_reservation_release(
+		&execution.runtime, &context));
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
+
+	assert(execution.prepare_stage_reservation(1, 1, 0, 0, &context));
+	assert(delta_net_abstract_machine::delta_net_stage_new_fan(
+		&execution.runtime, PARENT, &context)
+		== delta_net_abstract_machine::INVALID_NET_REF);
+	assert(delta_net_abstract_machine::delta_net_stage_reservation_release(
+		&execution.runtime, &context));
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
+
+	assert(execution.prepare_stage_reservation(1, 1, 0, 0, &context));
+	assert(delta_net_abstract_machine::delta_net_stage_new_agent(
+		&execution.runtime, TYPE_VALUE_AGENT, 1, 0, 0, 0, &context)
+		== delta_net_abstract_machine::INVALID_NET_REF);
+	assert(delta_net_abstract_machine::delta_net_stage_reservation_release(
+		&execution.runtime, &context));
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
+
+	assert(execution.prepare_stage_reservation(1, 1, 0, 0, &context));
+	assert(delta_net_abstract_machine::delta_net_stage_new_replicator(
+		&execution.runtime, 1, CHILD, 0, false, 0, &context)
+		== delta_net_abstract_machine::INVALID_NET_REF);
+	assert(delta_net_abstract_machine::delta_net_stage_reservation_release(
+		&execution.runtime, &context));
+	usz graph_after;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_after));
+	assert(graph_after == graph_before);
+	assert(execution.net.node_payload_bytes == payload_before);
+	assert(execution.reservation_metadata_committed == metadata_before);
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+}

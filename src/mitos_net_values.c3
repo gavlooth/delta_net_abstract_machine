@@ -220,25 +220,71 @@ fn void DeltaNetStage.deinit(&self)
 {
 	if (!self.committed)
 	{
-		for (usz i = self.used; i > 0; i--) { destroy_node(self.runtime.net, self.nodes[i - 1]); }
+		for (usz i = self.used; i > 0; i--)
+		{
+			NetRef reference = self.nodes[i - 1];
+			if (!self.runtime.net.nodes.contains_ref(reference))
+			{
+				self.cleanup_ok = false;
+				continue;
+			}
+			destroy_node(self.runtime.net, reference);
+			if (self.runtime.net.nodes.contains_ref(reference)) self.cleanup_ok = false;
+		}
 	}
 	else if (self.reservation)
 	{
 		for (usz i = 0; i < self.used; i++)
 		{
-			if (self.runtime.net.nodes.get_ref(self.nodes[i]).type == ERASER)
-			{ net_publish_eraser(self.runtime.net, self.nodes[i]); }
+			NetRef reference = self.nodes[i];
+			if (!self.runtime.net.nodes.contains_ref(reference)) continue;
+			if (self.runtime.net.nodes.get_ref(reference).type == ERASER)
+			{ net_publish_eraser(self.runtime.net, reference); }
 		}
- 
 	}
 	if (self.reservation)
 	{
-		self.cleanup_ok = delta_net_stage_reservation_release(
+		bool reservations_ok = delta_net_stage_reservation_release(
 			self.runtime, self.reservation
 		);
-		if (!self.cleanup_ok) { delta_net_fail(self.runtime, "Could not release staged graph reservation"); }
+		self.cleanup_ok = self.cleanup_ok && reservations_ok;
 	}
+	if (!self.cleanup_ok) { delta_net_fail(self.runtime, "Could not clean up staged graph"); }
 	alloc::free(self.runtime.allocator, self.nodes);
+}
+fn void delta_net_stage_erase_partial_port(Net* net, NetRef reference)
+{
+	if (reference != INVALID_NET_REF && net.ports.contains_ref(reference))
+	{ net.ports.erase(reference); }
+}
+
+fn void delta_net_stage_discard_partial_node(
+	Net* net, Allocator allocator, NetRef node, NetRef[] auxiliaries
+)
+{
+	if (net.nodes.contains_ref(node))
+	{
+		Node* value = net.nodes.get_ref(node);
+		switch (value.type)
+		{
+		case FAN:
+			delta_net_stage_erase_partial_port(net, value.agent.fan.principal);
+			delta_net_stage_erase_partial_port(net, value.agent.fan.left);
+			delta_net_stage_erase_partial_port(net, value.agent.fan.right);
+		case ERASER:
+			delta_net_stage_erase_partial_port(net, value.agent.eraser.principal);
+		case REPLICATOR:
+			delta_net_stage_erase_partial_port(net, value.agent.replicator.principal);
+			foreach (reference : value.agent.replicator.auxiliaries)
+			{ delta_net_stage_erase_partial_port(net, reference); }
+		default:
+			delta_net_stage_erase_partial_port(net, value.agent.practical.principal);
+			foreach (reference : value.agent.practical.auxiliaries)
+			{ delta_net_stage_erase_partial_port(net, reference); }
+		}
+	}
+	if (auxiliaries.len) { alloc::free(allocator, auxiliaries); }
+	if (net.nodes.contains_ref(node)) { net.nodes.erase(node); }
 }
 
 fn bool delta_net_stage_spend_node(
@@ -279,39 +325,44 @@ fn NetRef delta_net_stage_new_agent(
 	NetRef[]? allocation = alloc::new_array_try(mem, NetRef, (sz)arity);
 	if (catch allocation) { delta_net_fail(runtime, "Could not allocate Delta value ports"); return INVALID_NET_REF; }
 	NetRef[] auxiliaries = allocation;
-	foreach (&aux : auxiliaries) { *aux = {}; }
+	foreach (&aux : auxiliaries) { *aux = INVALID_NET_REF; }
 	Node value = { .type = type, .agent = { .practical = {
-		.auxiliaries = auxiliaries, .type_id = type_id, .payload = payload,
-		.descriptor = descriptor, .storage = mitos_storage::INVALID_STORAGE_HANDLE,
+		.principal = INVALID_NET_REF, .auxiliaries = auxiliaries,
+		.type_id = type_id, .payload = payload, .descriptor = descriptor,
+		.storage = mitos_storage::INVALID_STORAGE_HANDLE,
 	} } };
-	NetRef result;
+	NetRef result = {};
 	if (!delta_net_stage_spend_node(runtime, reservation, value, &result))
 	{
-		mem::free(auxiliaries);
+		delta_net_stage_discard_partial_node(net, mem, result, auxiliaries);
 		delta_net_fail(runtime, "Could not spend reserved Delta value node");
 		return INVALID_NET_REF;
 	}
 	PracticalAgent* p = &net.nodes.get_ref(result).agent.practical;
 	Polarity polarity = type == NET_DEMAND_AGENT ? CHILD : PARENT;
-	Port principal = {
-		.node_id = result, .wire_id = INVALID_NET_REF,
-		.slot = { .type = PRINCIPAL }, .polarity = polarity
-	};
+	Port principal = { .node_id = result, .wire_id = INVALID_NET_REF,
+		.slot = { .type = PRINCIPAL }, .polarity = polarity };
 	NetRef principal_ref = {};
 	if (!delta_net_stage_spend_port(runtime, reservation, principal, &principal_ref))
-	{ destroy_node(net, result); delta_net_fail(runtime, "Could not spend reserved Delta principal port"); return INVALID_NET_REF; }
+	{
+		delta_net_stage_discard_partial_node(net, mem, result, auxiliaries);
+		delta_net_fail(runtime, "Could not spend reserved Delta principal port");
+		return INVALID_NET_REF;
+	}
 	p.principal = principal_ref;
 	foreach (i, &aux : auxiliaries)
 	{
-		Port value_port = {
-			.node_id = result, .wire_id = INVALID_NET_REF,
+		Port value_port = { .node_id = result, .wire_id = INVALID_NET_REF,
 			.slot = { .type = AUXILIARY, .properties = { .has_value = true,
 				.value = { .position = (usz)i } } },
-			.polarity = opposite_polarity(polarity)
-		};
-		NetRef port;
+			.polarity = opposite_polarity(polarity) };
+		NetRef port = {};
 		if (!delta_net_stage_spend_port(runtime, reservation, value_port, &port))
-		{ destroy_node(net, result); delta_net_fail(runtime, "Could not spend reserved Delta auxiliary port"); return INVALID_NET_REF; }
+		{
+			delta_net_stage_discard_partial_node(net, mem, result, auxiliaries);
+			delta_net_fail(runtime, "Could not spend reserved Delta auxiliary port");
+			return INVALID_NET_REF;
+		}
 		*aux = port;
 	}
 	net_account_node_references_allocate(net, net.nodes.get_ref(result), arity);
@@ -324,15 +375,22 @@ fn NetRef delta_net_stage_new_eraser(
 )
 {
 	Net* net = runtime.net;
-	Node value = { .type = ERASER, .agent = { .eraser = { .principal = INVALID_NET_REF } } };
-	NetRef result;
+	NetRef[] empty = {};
+	Node value = { .type = ERASER, .agent = { .eraser = {
+		.principal = INVALID_NET_REF
+	} } };
+	NetRef result = {};
 	if (!delta_net_stage_spend_node(runtime, reservation, value, &result))
 	{ delta_net_fail(runtime, "Could not spend reserved Delta eraser node"); return INVALID_NET_REF; }
 	Port principal = { .node_id = result, .wire_id = INVALID_NET_REF,
 		.slot = { .type = PRINCIPAL }, .polarity = polarity };
 	NetRef principal_ref = {};
 	if (!delta_net_stage_spend_port(runtime, reservation, principal, &principal_ref))
-	{ destroy_node(net, result); delta_net_fail(runtime, "Could not spend reserved Delta eraser port"); return INVALID_NET_REF; }
+	{
+		delta_net_stage_discard_partial_node(net, mem, result, empty);
+		delta_net_fail(runtime, "Could not spend reserved Delta eraser port");
+		return INVALID_NET_REF;
+	}
 	net.nodes.get_ref(result).agent.eraser.principal = principal_ref;
 	return result;
 }
@@ -343,26 +401,44 @@ fn NetRef delta_net_stage_new_fan(
 )
 {
 	Net* net = runtime.net;
+	NetRef[] empty = {};
 	Node value = { .type = FAN, .agent = { .fan = {
 		.principal = INVALID_NET_REF, .left = INVALID_NET_REF, .right = INVALID_NET_REF
 	} } };
-	NetRef result;
+	NetRef result = {};
 	if (!delta_net_stage_spend_node(runtime, reservation, value, &result))
 	{ delta_net_fail(runtime, "Could not spend reserved Delta fan node"); return INVALID_NET_REF; }
-	Port[3] ports = {
-		{ .node_id = result, .wire_id = INVALID_NET_REF, .slot = { .type = PRINCIPAL }, .polarity = polarity },
-		{ .node_id = result, .wire_id = INVALID_NET_REF, .slot = { .type = LEFT }, .polarity = opposite_polarity(polarity) },
-		{ .node_id = result, .wire_id = INVALID_NET_REF, .slot = { .type = RIGHT }, .polarity = polarity },
-	};
 	Fan* fan = &net.nodes.get_ref(result).agent.fan;
-	NetRef[3] refs = { {}, {}, {} };
-	if (!delta_net_stage_spend_port(runtime, reservation, ports[0], &refs[0])
-		|| !delta_net_stage_spend_port(runtime, reservation, ports[1], &refs[1])
-		|| !delta_net_stage_spend_port(runtime, reservation, ports[2], &refs[2]))
-	{ net.ports.erase(refs[0]); net.ports.erase(refs[1]); net.ports.erase(refs[2]); net.nodes.erase(result); delta_net_fail(runtime, "Could not spend reserved Delta fan ports"); return INVALID_NET_REF; }
-	fan.principal = refs[0];
-	fan.left = refs[1];
-	fan.right = refs[2];
+	Port principal = { .node_id = result, .wire_id = INVALID_NET_REF,
+		.slot = { .type = PRINCIPAL }, .polarity = polarity };
+	NetRef acquired = {};
+	if (!delta_net_stage_spend_port(runtime, reservation, principal, &acquired))
+	{
+		delta_net_stage_discard_partial_node(net, mem, result, empty);
+		delta_net_fail(runtime, "Could not spend reserved Delta fan principal");
+		return INVALID_NET_REF;
+	}
+	fan.principal = acquired;
+	Port left = { .node_id = result, .wire_id = INVALID_NET_REF,
+		.slot = { .type = LEFT }, .polarity = opposite_polarity(polarity) };
+	acquired = {};
+	if (!delta_net_stage_spend_port(runtime, reservation, left, &acquired))
+	{
+		delta_net_stage_discard_partial_node(net, mem, result, empty);
+		delta_net_fail(runtime, "Could not spend reserved Delta fan left port");
+		return INVALID_NET_REF;
+	}
+	fan.left = acquired;
+	Port right = { .node_id = result, .wire_id = INVALID_NET_REF,
+		.slot = { .type = RIGHT }, .polarity = polarity };
+	acquired = {};
+	if (!delta_net_stage_spend_port(runtime, reservation, right, &acquired))
+	{
+		delta_net_stage_discard_partial_node(net, mem, result, empty);
+		delta_net_fail(runtime, "Could not spend reserved Delta fan right port");
+		return INVALID_NET_REF;
+	}
+	fan.right = acquired;
 	return result;
 }
 
@@ -378,35 +454,48 @@ fn NetRef delta_net_stage_new_replicator(
 	NetRef[]? allocation = alloc::new_array_try(mem, NetRef, (sz)arity);
 	if (catch allocation) { delta_net_fail(runtime, "Could not allocate Delta replicator ports"); return INVALID_NET_REF; }
 	NetRef[] auxiliaries = allocation;
-	foreach (&aux : auxiliaries) { *aux = {}; }
+	foreach (&aux : auxiliaries) { *aux = INVALID_NET_REF; }
 	Node value = { .type = REPLICATOR, .agent = { .replicator = {
-		.auxiliaries = auxiliaries, .delta_level = level, .status = UNPAIRED,
+		.principal = INVALID_NET_REF, .auxiliaries = auxiliaries,
+		.delta_level = level, .status = UNPAIRED,
 		.observable = observable, .origin = origin,
 	} } };
-	NetRef result;
+	NetRef result = {};
 	if (!delta_net_stage_spend_node(runtime, reservation, value, &result))
-	{ mem::free(auxiliaries); delta_net_fail(runtime, "Could not spend reserved Delta replicator node"); return INVALID_NET_REF; }
+	{
+		delta_net_stage_discard_partial_node(net, mem, result, auxiliaries);
+		delta_net_fail(runtime, "Could not spend reserved Delta replicator node");
+		return INVALID_NET_REF;
+	}
 	Replicator* rep = &net.nodes.get_ref(result).agent.replicator;
 	Port principal = { .node_id = result, .wire_id = INVALID_NET_REF,
 		.slot = { .type = PRINCIPAL }, .polarity = polarity };
 	NetRef principal_ref = {};
 	if (!delta_net_stage_spend_port(runtime, reservation, principal, &principal_ref))
-	{ destroy_node(net, result); delta_net_fail(runtime, "Could not spend reserved Delta replicator principal"); return INVALID_NET_REF; }
+	{
+		delta_net_stage_discard_partial_node(net, mem, result, auxiliaries);
+		delta_net_fail(runtime, "Could not spend reserved Delta replicator principal");
+		return INVALID_NET_REF;
+	}
 	rep.principal = principal_ref;
 	foreach (i, &aux : auxiliaries)
 	{
 		Port value_port = { .node_id = result, .wire_id = INVALID_NET_REF,
 			.slot = { .type = AUXILIARY, .properties = { .has_value = true,
-			.value = { .position = (usz)i } }, }, .polarity = opposite_polarity(polarity) };
-		NetRef port;
+				.value = { .position = (usz)i } } },
+			.polarity = opposite_polarity(polarity) };
+		NetRef port = {};
 		if (!delta_net_stage_spend_port(runtime, reservation, value_port, &port))
-		{ destroy_node(net, result); delta_net_fail(runtime, "Could not spend reserved Delta replicator auxiliary"); return INVALID_NET_REF; }
+		{
+			delta_net_stage_discard_partial_node(net, mem, result, auxiliaries);
+			delta_net_fail(runtime, "Could not spend reserved Delta replicator auxiliary");
+			return INVALID_NET_REF;
+		}
 		*aux = port;
 	}
 	net_account_node_references_allocate(net, net.nodes.get_ref(result), arity);
 	return result;
 }
-
 fn NetRef delta_net_stage_connect(
 	DeltaNetRuntime* runtime, Net* net, NetRef port_a, NetRef port_b,
 	DeltaNetStageReservation* reservation
@@ -418,7 +507,7 @@ fn NetRef delta_net_stage_connect(
 	if (!a || !b || a.polarity == b.polarity || net.wires.contains_ref(a.wire_id)
 		|| net.wires.contains_ref(b.wire_id)) return INVALID_NET_REF;
 	Wire value = { .a = port_a, .b = port_b };
-	NetRef wire;
+	NetRef wire = {};
 	if (!reservation.wire_active || !runtime.execution
 		|| !runtime.execution.wire_reservations
 		|| !runtime.execution.wire_reservations.spend(
@@ -432,12 +521,11 @@ fn NetRef delta_net_stage_connect(
 
 struct DeltaNetFinish
 {
- DeltaNetStage stage;
- NetRef operation;
- NetRef call;
- NetRef[] erasers;
+	DeltaNetStage stage;
+	NetRef operation;
+	NetRef call;
+	NetRef[] erasers;
 }
-
 fn bool delta_net_prepare_finish(DeltaNetRuntime* runtime, NetRef operation, DeltaNetFinish* finish)
 {
  *finish = { .operation = operation, .call = INVALID_NET_REF };
