@@ -58,6 +58,26 @@ struct StableSlotArena
 	usz free_count;
 }
 
+// Point-in-time lifecycle accounting for GP-C01. Counts are derived from the
+// existing slot states while the arena mutex is held: `live` is LIVE plus
+// CLAIMED, `claimed` is its CLAIMED subset, and `retired`/`free` are distinct
+// non-live states among the allocated high-water slots. Pages allocated ahead
+// of `next_id` are reported as spare and remain retained until arena teardown.
+// `retained_bytes` includes both slot pages and the page-pointer directory;
+// no ledger, reservation, or new allocator state is introduced here.
+struct StableSlotLifecycle
+{
+	usz live;
+	usz claimed;
+	usz retired;
+	usz free;
+	usz allocated_pages;
+	usz used_pages;
+	usz spare_pages;
+	usz page_pointer_capacity;
+	usz retained_bytes;
+}
+
 // The owning thread keeps the actual mutex locked for an exclusive coordinator
 // phase. Other threads still take the ordinary mutex path; no shared bypass
 // flag can accidentally grant them unsynchronized slot access.
@@ -443,4 +463,86 @@ macro void StableSlotArena.each_snapshot(&self, callback)
 		SlotRef reference = { .id = id, .generation = slot.generation };
 		callback(reference, &slot.value);
 	}
+}
+
+fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
+{
+	assert(self.allocator != null, "stable slot arena is not initialized");
+	lock_arena(self);
+	defer unlock_arena(self);
+
+	assert(self.pages.size >= 0 && self.pages.capacity >= self.pages.size,
+		"stable slot arena page directory metadata is invalid");
+	usz allocated_pages = (usz)self.pages.size;
+	usz page_pointer_capacity = (usz)self.pages.capacity;
+	assert(self.next_id <= (SlotId)usz::max,
+		"stable slot arena ID high-water mark exceeds lifecycle counter width");
+	usz high_water = (usz)self.next_id;
+	usz used_pages = high_water / STABLE_SLOT_PAGE_CAPACITY;
+	if (high_water % STABLE_SLOT_PAGE_CAPACITY) used_pages++;
+	assert(used_pages <= allocated_pages,
+		"stable slot arena high-water mark exceeds allocated pages");
+
+	usz live = 0;
+	usz claimed = 0;
+	usz retired = 0;
+	usz free = 0;
+	for (SlotId id = 0; id < self.next_id; id++)
+	{
+		StableSlot* slot = slot_unlocked(self, id);
+		assert(slot != null, "stable slot arena lifecycle found a missing slot");
+		switch (slot.state)
+		{
+		case SLOT_STATE_LIVE:
+			assert(live < usz::max, "stable slot arena live count overflow");
+			live++;
+			break;
+		case SLOT_STATE_CLAIMED:
+			assert(live < usz::max && claimed < usz::max,
+				"stable slot arena claimed count overflow");
+			live++;
+			claimed++;
+			break;
+		case SLOT_STATE_RETIRED:
+			assert(retired < usz::max,
+				"stable slot arena retired count overflow");
+			retired++;
+			break;
+		case SLOT_STATE_FREE:
+			assert(free < usz::max, "stable slot arena free count overflow");
+			free++;
+			break;
+		default:
+			unreachable("stable slot arena lifecycle found an invalid slot state");
+		}
+	}
+
+	usz page_bytes = 0;
+	if (allocated_pages)
+	{
+		assert(allocated_pages <= usz::max / (usz)StableSlotPage::size,
+			"stable slot arena page byte accounting overflow");
+		page_bytes = allocated_pages * (usz)StableSlotPage::size;
+	}
+	usz directory_bytes = 0;
+	if (page_pointer_capacity)
+	{
+		assert(page_pointer_capacity <= usz::max / (usz)StableSlotPage*::size,
+			"stable slot arena page directory byte accounting overflow");
+		directory_bytes = page_pointer_capacity * (usz)StableSlotPage*::size;
+	}
+	assert(page_bytes <= usz::max - directory_bytes,
+		"stable slot arena retained byte accounting overflow");
+
+	return {
+		.live = live,
+		.claimed = claimed,
+		.retired = retired,
+		.free = free,
+		.allocated_pages = allocated_pages,
+		.used_pages = used_pages,
+		.spare_pages = allocated_pages - used_pages,
+		.page_pointer_capacity = page_pointer_capacity,
+		.retained_bytes = page_bytes + directory_bytes,
+	};
 }

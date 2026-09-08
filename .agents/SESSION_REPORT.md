@@ -3053,3 +3053,27 @@ the count of detached reserved FREE backing slots, not an abstract credit count
 plus backing. The corrected contract is
 `.agents/evidence/gp/contracts/GP-B-corrected.md`. GP-A/B are not accepted; no
 GP-C production behavior, worker routing, or performance claim is made.
+
+
+## 2026-09-08 — GP-C01 lifecycle snapshot verified
+
+Main accepted GP-A as baseline inventory and GP-B as a specification gate; this
+entry records only the first GP-C increment. Added `StableSlotLifecycle` and
+`StableSlotArena.lifecycle()` in `src/stable_slot_arena.c3`. The snapshot derives
+counts from existing slot states under the arena mutex: `live` = LIVE + CLAIMED,
+`claimed` is its subset, and RETIRED/FREE are separate non-live states. It
+reports allocated, high-water used, and spare pages; page-pointer directory
+capacity; and retained page/directory bytes with overflow assertions. It adds no
+ledger, allocator, GC, or push/erase-path state. Allocator-internal overhead and
+`StableSlotArena`/mutex object overhead are intentionally outside
+`retained_bytes` and are not presented as total RSS.
+
+Added `stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages` in
+`test/node_interaction_test.c3`. The public test exercises fresh state,
+capacity-only `try_reserve(257)` growth, ordinary push, claim/release,
+retire, erase, generation-changing reuse, and final consumer observations.
+Focused proof: `.agents/evidence/gp/gp-c01-focused-test-proof.txt`; build proof:
+`.agents/evidence/gp/gp-c01-build-proof.txt`; public serial/CPU4 proof:
+`.agents/evidence/gp/gp-c01-smoke-proof.txt`. Focused test and build both
+returned exit 0; fresh `build/mitos` printed 42 for serial and `--threads 4`,
+both exit 0. C02 exclusive ledger and all later GP-C work remain unimplemented.
