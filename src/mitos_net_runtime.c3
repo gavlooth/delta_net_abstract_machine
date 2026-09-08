@@ -1419,10 +1419,13 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
 // quiesce drive/host workers before invoking reservation helpers.
 fn bool DeltaNetExecution.reserve_reservation_budget(&self, usz bytes)
 {
+	usz host_bytes = self.host.retained_bytes();
+	if (host_bytes > self.config.max_metadata_bytes) return false;
+	usz available = self.config.max_metadata_bytes - host_bytes;
 	usz graph_storage_bytes;
 	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)) return false;
-	if (graph_storage_bytes > self.config.max_metadata_bytes) return false;
-	usz available = self.config.max_metadata_bytes - graph_storage_bytes;
+	if (graph_storage_bytes > available) return false;
+	available -= graph_storage_bytes;
 	if (self.reservation_metadata_committed > available
 		|| bytes > available - self.reservation_metadata_committed) return false;
 	self.reservation_metadata_committed += bytes;

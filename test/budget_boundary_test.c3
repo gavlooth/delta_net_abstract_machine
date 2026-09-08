@@ -63,3 +63,30 @@ fn void stable_slot_execution_budget_is_shared_across_lazy_services() @test
 	execution.wire_reservations = null;
 	execution.release_reservation_budget(table_bytes);
 }
+
+fn void stable_slot_execution_budget_includes_host_retained_bytes() @test
+{
+	DeltaNetExecution execution;
+	execution.allocator = mem;
+	execution.net.init();
+	defer execution.net.free();
+	if (catch execution.host.mutex.init()) { assert(false); }
+	execution.host.owner = &execution.host;
+	execution.host.initialized = true;
+	defer execution.host.mutex.destroy();
+	usz host_bytes = execution.host.retained_bytes();
+	assert(host_bytes > 0);
+	usz graph_storage_bytes;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_storage_bytes));
+	usz table_bytes = (usz)StableSlotReservationService{Port}::size
+		+ 4 * (usz)StableSlotReservationRecord{Port}::size;
+	usz entry_bytes = (usz)StableSlotReservationEntry{Port}::size;
+	execution.config.max_metadata_bytes = graph_storage_bytes + table_bytes + entry_bytes;
+	StableSlotReservationBinding{Port} binding;
+	assert(!execution.bind_port_reservation(&execution.net.ports, 1, &binding));
+	assert(binding.service == null && execution.port_reservations == null);
+	assert(execution.reservation_metadata_committed == 0);
+	usz graph_storage_after;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_storage_after));
+	assert(graph_storage_after == graph_storage_bytes);
+}
