@@ -1589,7 +1589,6 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	StableSlotReservation{InterfacePort} stale;
 	assert(net.interfaces.reserve(execution, 1, &stale));
 	StableSlotReservation{InterfacePort} stale_copy = stale;
-	assert(stable_slot_arena::stable_slot_identity_test_rejects_max_seed());
 	assert(net.interfaces.release_reservation(&stale));
 	assert(net.interfaces.reservation_ledger_free());
 	assert(net.interfaces.reservation_ledger_init(execution, 2, usz::max));
@@ -1597,20 +1596,6 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	assert(!net.interfaces.spend_reservation(&stale_copy, { }, &rejected));
 	assert(net.interfaces.reservation_ledger_free());
 	assert(second.interfaces.reservation_ledger_free());
-	// A fresh ledger uses an isolated seam to exercise its terminal token
-	// boundary without mutating the process-wide identity issuer.
-	Net bounded;
-	bounded.init();
-	defer bounded.free();
-	ulong bounded_execution = 0xB0DED;
-	assert(bounded.interfaces.reservation_ledger_init(bounded_execution, 1, usz::max));
-	assert(bounded.interfaces.reservation_ledger_test_seed_max_token());
-	StableSlotReservation{InterfacePort} terminal;
-	assert(bounded.interfaces.reserve(bounded_execution, 1, &terminal));
-	StableSlotReservation{InterfacePort} exhausted;
-	assert(!bounded.interfaces.reserve(bounded_execution, 1, &exhausted));
-	assert(bounded.interfaces.release_reservation(&terminal));
-	assert(bounded.interfaces.reservation_ledger_free());
 
 }
 

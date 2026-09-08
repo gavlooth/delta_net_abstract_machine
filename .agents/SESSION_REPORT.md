@@ -3268,3 +3268,27 @@ and `PIPE_EXIT=0`. Durable raw proofs:
 pending Main's C02 acceptance.
 
 Signature: openai-codex/gpt-6-astra
+
+## Correction — GP-C02 test-hook removal and layout probe
+
+Removed the identity and max-token test seams from production
+`stable_slot_arena.c3` and removed their calls from the permanent reservation
+test; no test-only exported symbols remain in `src` or `test`. The terminal
+proof is preserved in a throwaway compile of the current arena source using a
+local Atomic issuer/token instrument, while the actual arena layout probe
+reported `arena_size=160`, `inline_added=24`, `baseline=136`, and exited 0.
+The measured 24-byte delta exactly matches the three appended fields
+(`usz + ulong + pointer`) on the target platform; the budget source remains
+that same generic constant.
+
+After cleanup, the affected reservation and concurrent mutex tests each passed
+with `TEST_EXIT=0`, and fresh serial/CPU4 public smoke printed `42` with both
+command exits 0 and `PIPE_EXIT=0`. Full 174-test assurance remains recorded
+from the pre-cleanup coherent source; this cleanup only removed test hooks and
+their permanent callers. Proofs:
+`.agents/evidence/gp/gp-c02-layout-probe.txt`,
+`.agents/evidence/gp/gp-c02-token-proof-final.txt`,
+`.agents/evidence/gp/gp-c02-concurrency-proof-final.txt`, and
+`.agents/evidence/gp/gp-c02-hook-removal-smoke.txt`.
+
+Signature: openai-codex/gpt-6-astra

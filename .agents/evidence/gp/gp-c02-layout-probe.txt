@@ -1,0 +1,4 @@
+arena_size=160 inline_added=24 baseline=136
+Program linked to executable './gp_c02_layout_probe'.
+Launching ./gp_c02_layout_probe
+Program completed with exit code 0.

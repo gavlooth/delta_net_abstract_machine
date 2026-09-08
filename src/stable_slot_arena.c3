@@ -21,14 +21,6 @@ fn ulong stable_slot_unique_identity() @private
 	return stable_slot_unique_identity_from(&stable_slot_arena_identity);
 }
 
-// Isolated seam for the identity terminal boundary. The local issuer is
-// deliberately independent from the process-wide arena identity counter.
-fn bool stable_slot_identity_test_rejects_max_seed()
-{
-	Atomic{ulong} isolated_issuer;
-	isolated_issuer.store(ulong::max - 1);
-	return stable_slot_unique_identity_from(&isolated_issuer) == 0;
-}
 alias SlotId = ulong;
 
 const SlotId INVALID_SLOT_ID = ulong::max;
@@ -228,20 +220,6 @@ fn StableSlotArena* StableSlotArena.init(&self, Allocator allocator = mem)
 		unreachable("failed to initialize stable slot arena mutex");
 	}
 	return self;
-}
-// Isolated seam for proving the bounded token terminal state. It only mutates
-// this freshly initialized ledger and never touches the process-wide identity
-// issuer; production callers cannot select arbitrary token values.
-fn bool StableSlotArena.reservation_ledger_test_seed_max_token(&self)
-{
-	assert(self.allocator != null, "stable slot arena is not initialized");
-	lock_arena(self);
-	defer unlock_arena(self);
-	StableSlotReservationLedger* ledger = self.reservation_ledger;
-	if (!ledger || ledger.exhausted || self.reserved_count != 0) return false;
-	foreach (entry : ledger.entries) if (entry.active) return false;
-	ledger.next_token = ulong::max - 1;
-	return true;
 }
 
 
