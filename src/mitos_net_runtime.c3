@@ -1415,6 +1415,8 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
  return delta_net_instantiate(&self.runtime, &image.entry, image.root,
   self.net.interfaces.get_ref(self.root).port);
 }
+// Coordinator-owned accounting: callers must hold DeltaNetExecution ownership and
+// quiesce drive/host workers before invoking reservation helpers.
 fn bool DeltaNetExecution.reserve_reservation_budget(&self, usz bytes)
 {
 	usz graph_storage_bytes;
@@ -1434,10 +1436,11 @@ fn void DeltaNetExecution.release_reservation_budget(&self, usz bytes)
 	self.reservation_metadata_committed -= bytes;
 }
 
-fn bool DeltaNetExecution.ensure_port_reservations(&self) @private
+fn bool DeltaNetExecution.ensure_port_reservations(&self)
 {
 	if (self.port_reservations) return true;
-	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Port}::size;
+	usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Port}::size
+		+ 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Port}::size;
 	if (!self.reserve_reservation_budget(table_bytes)) return false;
 	stable_slot_arena::StableSlotReservationService{Port}[]? allocation =
 		alloc::new_array_try(self.allocator,
@@ -1460,10 +1463,11 @@ fn bool DeltaNetExecution.ensure_port_reservations(&self) @private
 	return true;
 }
 
-fn bool DeltaNetExecution.ensure_wire_reservations(&self) @private
+fn bool DeltaNetExecution.ensure_wire_reservations(&self)
 {
 	if (self.wire_reservations) return true;
-	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Wire}::size;
+	usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Wire}::size
+		+ 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Wire}::size;
 	if (!self.reserve_reservation_budget(table_bytes)) return false;
 	stable_slot_arena::StableSlotReservationService{Wire}[]? allocation =
 		alloc::new_array_try(self.allocator,
@@ -1486,10 +1490,11 @@ fn bool DeltaNetExecution.ensure_wire_reservations(&self) @private
 	return true;
 }
 
-fn bool DeltaNetExecution.ensure_node_reservations(&self) @private
+fn bool DeltaNetExecution.ensure_node_reservations(&self)
 {
 	if (self.node_reservations) return true;
-	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Node}::size;
+	usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Node}::size
+		+ 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Node}::size;
 	if (!self.reserve_reservation_budget(table_bytes)) return false;
 	stable_slot_arena::StableSlotReservationService{Node}[]? allocation =
 		alloc::new_array_try(self.allocator,
@@ -1512,10 +1517,11 @@ fn bool DeltaNetExecution.ensure_node_reservations(&self) @private
 	return true;
 }
 
-fn bool DeltaNetExecution.ensure_interface_reservations(&self) @private
+fn bool DeltaNetExecution.ensure_interface_reservations(&self)
 {
 	if (self.interface_reservations) return true;
-	usz table_bytes = 4 * (usz)stable_slot_arena::StableSlotReservationRecord{InterfacePort}::size;
+	usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{InterfacePort}::size
+		+ 4 * (usz)stable_slot_arena::StableSlotReservationRecord{InterfacePort}::size;
 	if (!self.reserve_reservation_budget(table_bytes)) return false;
 	stable_slot_arena::StableSlotReservationService{InterfacePort}[]? allocation =
 		alloc::new_array_try(self.allocator,
@@ -1535,6 +1541,123 @@ fn bool DeltaNetExecution.ensure_interface_reservations(&self) @private
 	}
 	service.metadata_budget_bytes = self.config.max_metadata_bytes;
 	self.interface_reservations = service;
+	return true;
+}
+
+
+fn bool DeltaNetExecution.bind_port_reservation(
+	&self, stable_slot_arena::StableSlotArena{Port}* arena,
+	usz capacity, stable_slot_arena::StableSlotReservationBinding{Port}* binding
+)
+{
+	if (!arena || !binding || !self.ensure_port_reservations()) return false;
+	if (capacity > (usz)sz::max
+		/ (usz)stable_slot_arena::StableSlotReservationEntry{Port}::size) return false;
+	usz bytes = capacity * (usz)stable_slot_arena::StableSlotReservationEntry{Port}::size;
+	if (!self.reserve_reservation_budget(bytes)) return false;
+	if (!self.port_reservations.bind_arena(
+		arena, capacity, bytes, binding))
+	{
+		self.release_reservation_budget(bytes);
+		return false;
+	}
+	return true;
+}
+
+fn bool DeltaNetExecution.bind_wire_reservation(
+	&self, stable_slot_arena::StableSlotArena{Wire}* arena,
+	usz capacity, stable_slot_arena::StableSlotReservationBinding{Wire}* binding
+)
+{
+	if (!arena || !binding || !self.ensure_wire_reservations()) return false;
+	if (capacity > (usz)sz::max
+		/ (usz)stable_slot_arena::StableSlotReservationEntry{Wire}::size) return false;
+	usz bytes = capacity * (usz)stable_slot_arena::StableSlotReservationEntry{Wire}::size;
+	if (!self.reserve_reservation_budget(bytes)) return false;
+	if (!self.wire_reservations.bind_arena(arena, capacity, bytes, binding))
+	{
+		self.release_reservation_budget(bytes);
+		return false;
+	}
+	return true;
+}
+
+fn bool DeltaNetExecution.bind_node_reservation(
+	&self, stable_slot_arena::StableSlotArena{Node}* arena,
+	usz capacity, stable_slot_arena::StableSlotReservationBinding{Node}* binding
+)
+{
+	if (!arena || !binding || !self.ensure_node_reservations()) return false;
+	if (capacity > (usz)sz::max
+		/ (usz)stable_slot_arena::StableSlotReservationEntry{Node}::size) return false;
+	usz bytes = capacity * (usz)stable_slot_arena::StableSlotReservationEntry{Node}::size;
+	if (!self.reserve_reservation_budget(bytes)) return false;
+	if (!self.node_reservations.bind_arena(arena, capacity, bytes, binding))
+	{
+		self.release_reservation_budget(bytes);
+		return false;
+	}
+	return true;
+}
+
+fn bool DeltaNetExecution.bind_interface_reservation(
+	&self, stable_slot_arena::StableSlotArena{InterfacePort}* arena,
+	usz capacity, stable_slot_arena::StableSlotReservationBinding{InterfacePort}* binding
+)
+{
+	if (!arena || !binding || !self.ensure_interface_reservations()) return false;
+	if (capacity > (usz)sz::max
+		/ (usz)stable_slot_arena::StableSlotReservationEntry{InterfacePort}::size) return false;
+	usz bytes = capacity * (usz)stable_slot_arena::StableSlotReservationEntry{InterfacePort}::size;
+	if (!self.reserve_reservation_budget(bytes)) return false;
+	if (!self.interface_reservations.bind_arena(arena, capacity, bytes, binding))
+	{
+		self.release_reservation_budget(bytes);
+		return false;
+	}
+	return true;
+}
+fn bool DeltaNetExecution.unbind_port_reservation(
+	&self, stable_slot_arena::StableSlotReservationBinding{Port}* binding
+)
+{
+	if (!self.port_reservations || !binding) return false;
+	usz before = self.port_reservations.metadata_bytes;
+	if (!self.port_reservations.unbind_arena(binding)) return false;
+	self.release_reservation_budget(before - self.port_reservations.metadata_bytes);
+	return true;
+}
+
+fn bool DeltaNetExecution.unbind_wire_reservation(
+	&self, stable_slot_arena::StableSlotReservationBinding{Wire}* binding
+)
+{
+	if (!self.wire_reservations || !binding) return false;
+	usz before = self.wire_reservations.metadata_bytes;
+	if (!self.wire_reservations.unbind_arena(binding)) return false;
+	self.release_reservation_budget(before - self.wire_reservations.metadata_bytes);
+	return true;
+}
+
+fn bool DeltaNetExecution.unbind_node_reservation(
+	&self, stable_slot_arena::StableSlotReservationBinding{Node}* binding
+)
+{
+	if (!self.node_reservations || !binding) return false;
+	usz before = self.node_reservations.metadata_bytes;
+	if (!self.node_reservations.unbind_arena(binding)) return false;
+	self.release_reservation_budget(before - self.node_reservations.metadata_bytes);
+	return true;
+}
+
+fn bool DeltaNetExecution.unbind_interface_reservation(
+	&self, stable_slot_arena::StableSlotReservationBinding{InterfacePort}* binding
+)
+{
+	if (!self.interface_reservations || !binding) return false;
+	usz before = self.interface_reservations.metadata_bytes;
+	if (!self.interface_reservations.unbind_arena(binding)) return false;
+	self.release_reservation_budget(before - self.interface_reservations.metadata_bytes);
 	return true;
 }
 
@@ -1604,8 +1727,10 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
  { return DELTA_REDUCTION_RULE_ERROR; }
  if (self.vulkan_session.owner && self.vulkan_session.owner != &self.vulkan_session)
  { return DELTA_REDUCTION_RULE_ERROR; }
- self.started = true;
- if (self.host.retained_bytes() >= self.config.max_metadata_bytes)
+ usz host_bytes = self.host.retained_bytes();
+ if (host_bytes >= self.config.max_metadata_bytes
+  || self.reservation_metadata_committed > self.config.max_metadata_bytes - host_bytes
+  || host_bytes + self.reservation_metadata_committed >= self.config.max_metadata_bytes)
  { return DELTA_REDUCTION_METADATA_LIMIT; }
  if (!self.host.start())
  { delta_net_fail(&self.runtime, "Could not start bounded native host workers"); return DELTA_REDUCTION_RULE_ERROR; }
@@ -1618,9 +1743,12 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
   if (self.reduction.allocator) { self.reduction.deinit(); }
   DeltaReductionConfig config = self.config;
   config.max_steps = self.steps < config.max_steps ? config.max_steps - self.steps : 0;
-  usz host_bytes = self.host.retained_bytes();
-  if (host_bytes >= config.max_metadata_bytes) { return DELTA_REDUCTION_METADATA_LIMIT; }
-  config.max_metadata_bytes -= host_bytes;
+  host_bytes = self.host.retained_bytes();
+  if (host_bytes >= config.max_metadata_bytes
+   || self.reservation_metadata_committed > config.max_metadata_bytes - host_bytes
+   || host_bytes + self.reservation_metadata_committed >= config.max_metadata_bytes)
+  { return DELTA_REDUCTION_METADATA_LIMIT; }
+  config.max_metadata_bytes -= host_bytes + self.reservation_metadata_committed;
   if (self.vulkan_session.owner)
   {
    DeltaVulkanCounters batch;
@@ -1689,22 +1817,34 @@ fn bool DeltaNetExecution.deinit(&self)
   delta_net_effects_deinit(&self.runtime);
   if (self.interface_reservations)
   {
+   usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{InterfacePort}::size
+    + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{InterfacePort}::size;
    self.interface_reservations.free();
+   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.interface_reservations);
   }
   if (self.node_reservations)
   {
+   usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Node}::size
+    + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Node}::size;
    self.node_reservations.free();
+   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.node_reservations);
   }
   if (self.wire_reservations)
   {
+   usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Wire}::size
+    + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Wire}::size;
    self.wire_reservations.free();
+   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.wire_reservations);
   }
   if (self.port_reservations)
   {
+   usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Port}::size
+    + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Port}::size;
    self.port_reservations.free();
+   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.port_reservations);
   }
   if (self.net.nodes.allocator) { self.net.free(); }

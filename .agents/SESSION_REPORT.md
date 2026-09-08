@@ -3439,3 +3439,38 @@ all exits 0, `PIPE_EXIT=0`). Evidence:
 `.agents/evidence/gp/gp-c02-final-shared-budget-smoke.txt`.
 
 Signature: openai-codex/gpt-6-astra
+
+## Correction — GP-C02 shared global accounting and runtime admission
+
+Closed the remaining Decision A budget holes without changing the baseline
+`StableSlotArena` / `StorageState` layouts. `DeltaNetExecution` now owns one
+shared committed-byte authority covering graph/storage bytes plus every lazy
+typed reservation service object, bounded record table, and bound entry array.
+Each ensure/bind path precharges that authority before allocation and releases
+on failure; deinit releases service/table charges, while unbind releases only
+entry charges. No runtime path cumulatively mutates `config.max_metadata_bytes`.
+The coordinator-only ownership/quiescence precondition is documented above the
+reservation helper block; reservation helpers must not race `drive` or host
+workers.
+
+Drive admission subtracts host-retained bytes plus committed sidecar bytes
+once, leaving graph/storage subtraction to the reducer's existing
+`replicator_net_owned_bytes` accounting. The device-boundary helper was restored
+to its validated operation/operand/ready checks after the accounting edit.
+The permanent cross-service boundary test now proves A and B each fit
+individually but B fails atomically when combined credits are exhausted,
+including unchanged graph bytes and committed credits, followed by reuse after
+unbind.
+
+Final assurance passed 176 tests, differential fuzzing, and all mandatory
+stateful families (`arithmetic`, `effect_abort`, `effect_multi`,
+`effect_parallel`, `storage_string`, `storage_record`) with
+`ASSURANCE_PIPE_EXIT=0`. Focused shared-budget test passed with 175 skipped.
+Fresh serial and CPU4 smoke both printed `42`, exited 0, and recorded
+`PIPE_EXIT=0`. Evidence:
+`.agents/evidence/gp/gp-c02-final-shared-authority-assurance.txt`,
+`.agents/evidence/gp/gp-c02-final-shared-authority-smoke.txt`.
+
+C03 remains blocked pending Main's C02 acceptance.
+
+Signature: openai-codex/gpt-6-astra

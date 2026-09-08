@@ -32,16 +32,34 @@ fn void stable_slot_execution_budget_is_shared_across_lazy_services() @test
 	defer execution.net.free();
 	usz graph_storage_bytes;
 	assert(replicator_net_owned_bytes(&execution.net, &graph_storage_bytes));
-	usz table_bytes = 4 * (usz)StableSlotReservationRecord{Port}::size;
-	execution.config.max_metadata_bytes = graph_storage_bytes + table_bytes;
-	assert(execution.ensure_port_reservations());
-	assert(execution.reservation_metadata_committed == table_bytes);
+	usz table_bytes = (usz)StableSlotReservationService{Port}::size
+		+ 4 * (usz)StableSlotReservationRecord{Port}::size;
+	usz entry_bytes = (usz)StableSlotReservationEntry{Port}::size;
+	execution.config.max_metadata_bytes = graph_storage_bytes + table_bytes + entry_bytes;
+	StableSlotReservationBinding{Port} port_binding;
+	assert(execution.bind_port_reservation(&execution.net.ports, 1, &port_binding));
+	assert(execution.reservation_metadata_committed == table_bytes + entry_bytes);
+	usz committed_before_wire = execution.reservation_metadata_committed;
+	assert(execution.wire_reservations == null);
+	assert(execution.reservation_metadata_committed == committed_before_wire);
 	assert(!execution.ensure_wire_reservations());
+	assert(execution.wire_reservations == null);
 	usz graph_storage_after;
 	assert(replicator_net_owned_bytes(&execution.net, &graph_storage_after));
 	assert(graph_storage_after == graph_storage_bytes);
+	assert(execution.reservation_metadata_committed == committed_before_wire);
+	assert(execution.unbind_port_reservation(&port_binding));
 	assert(execution.reservation_metadata_committed == table_bytes);
+	StableSlotReservationBinding{Port} reused;
+	assert(execution.bind_port_reservation(&execution.net.ports, 1, &reused));
+	assert(execution.unbind_port_reservation(&reused));
 	execution.port_reservations.free();
 	alloc::free(mem, execution.port_reservations);
 	execution.port_reservations = null;
+	execution.release_reservation_budget(table_bytes);
+	assert(execution.ensure_wire_reservations());
+	execution.wire_reservations.free();
+	alloc::free(mem, execution.wire_reservations);
+	execution.wire_reservations = null;
+	execution.release_reservation_budget(table_bytes);
 }
