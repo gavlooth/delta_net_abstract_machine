@@ -1434,8 +1434,8 @@ fn void stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages() @test
 }
 struct StableSlotReservationConcurrencyContext
 {
-	StableSlotArena{InterfacePort}* arena;
-	ulong execution_identity;
+	StableSlotReservationService{InterfacePort}* service;
+	StableSlotReservationBinding{InterfacePort}* binding;
 	Atomic{uint} failures;
 }
 
@@ -1446,17 +1446,17 @@ fn int stable_slot_reservation_concurrency_worker(void* argument)
 	for (usz iteration = 0; iteration < 32; iteration++)
 	{
 		StableSlotReservation{InterfacePort} reservation;
-		if (!context.arena.reserve(context.execution_identity, 2, &reservation))
+		if (!context.service.reserve(context.binding, 2, &reservation))
 		{
 			context.failures.add(1);
 			continue;
 		}
-		NetRef ordinary = context.arena.push({ });
+		NetRef ordinary = context.binding.arena.push({ });
 		NetRef reserved;
-		bool spent = context.arena.spend_reservation(&reservation, { }, &reserved);
-		bool ordinary_erased = context.arena.erase(ordinary);
-		bool reserved_erased = !spent || context.arena.erase(reserved);
-		bool released = context.arena.release_reservation(&reservation);
+		bool spent = context.service.spend(context.binding, &reservation, { }, &reserved);
+		bool ordinary_erased = context.binding.arena.erase(ordinary);
+		bool reserved_erased = !spent || context.binding.arena.erase(reserved);
+		bool released = context.service.release(context.binding, &reservation);
 		if (!spent || !ordinary_erased || !reserved_erased || !released)
 		{
 			context.failures.add(1);
@@ -1470,15 +1470,19 @@ fn void stable_slot_reservations_are_mutex_safe_under_concurrent_pushes() @test
 	Net net;
 	net.init();
 	defer net.free();
-	ulong execution = 0xC011AB1E;
-	assert(net.interfaces.reservation_ledger_init(execution, 8, usz::max));
+	StableSlotReservationService{InterfacePort} service;
+	assert(service.init(mem, 2, 2 * (usz)StableSlotReservationRecord{InterfacePort}::size
+		+ 8 * (usz)StableSlotReservationEntry{InterfacePort}::size));
+	StableSlotReservationBinding{InterfacePort} binding;
+	assert(service.bind_arena(&net.interfaces, 8,
+		8 * (usz)StableSlotReservationEntry{InterfacePort}::size, &binding));
 	StableSlotReservationConcurrencyContext first_context = {
-		.arena = &net.interfaces,
-		.execution_identity = execution,
+		.service = &service,
+		.binding = &binding,
 	};
 	StableSlotReservationConcurrencyContext second_context = {
-		.arena = &net.interfaces,
-		.execution_identity = execution,
+		.service = &service,
+		.binding = &binding,
 	};
 	Thread first;
 	Thread second;
@@ -1496,8 +1500,13 @@ fn void stable_slot_reservations_are_mutex_safe_under_concurrent_pushes() @test
 	assert(second_context.failures.load() == 0);
 	StableSlotLifecycle{InterfacePort} state = net.interfaces.lifecycle();
 	assert(state.live == 0 && state.claimed == 0
-		&& state.retired == 0 && state.reserved == 0 && state.free > 0);
-	assert(net.interfaces.reservation_ledger_free());
+		&& state.retired == 0 && state.free > 0);
+	usz reserved;
+	usz ledger_bytes;
+	assert(service.lifecycle(&binding, &reserved, &ledger_bytes));
+	assert(reserved == 0 && ledger_bytes > 0);
+	assert(service.unbind_arena(&binding));
+	service.free();
 }
 
 
@@ -1510,109 +1519,109 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	second.init();
 	defer second.free();
 
-	ulong execution = 0xA11CE;
-	usz expected_inline_bytes =
-		STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Port}
-		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Wire}
-		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Node}
-		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{InterfacePort};
-	usz expected_ledger_bytes = (usz)StableSlotReservationLedger{InterfacePort}::size
-		+ 4 * (usz)StableSlotReservationEntry{InterfacePort}::size;
-	assert(expected_ledger_bytes > 0);
-	NetLifecycleSnapshot before_ledger = net.lifecycle_snapshot();
-	assert(before_ledger.arena_inline_bytes == expected_inline_bytes);
-	assert(before_ledger.reservation_ledger_bytes == 0);
-	assert(!net.interfaces.reservation_ledger_init(
-		execution, 4, expected_ledger_bytes - 1));
-	NetLifecycleSnapshot rejected_ledger = net.lifecycle_snapshot();
-	assert(rejected_ledger.arena_inline_bytes == expected_inline_bytes);
-	assert(rejected_ledger.reservation_ledger_bytes == 0);
-	assert(rejected_ledger.reserved_units == 0);
-	assert(net.interfaces.reservation_ledger_init(
-		execution, 4, expected_ledger_bytes));
-	assert(!net.interfaces.reserve(execution + 1, 1, null));
+	usz record_table_bytes = 4 * (usz)StableSlotReservationRecord{InterfacePort}::size;
+	usz entry_bytes = (usz)StableSlotReservationEntry{InterfacePort}::size;
+	usz ledger_bytes = 4 * entry_bytes;
+	StableSlotReservationService{InterfacePort} service;
+	assert(service.init(mem, 4, record_table_bytes + ledger_bytes));
+	StableSlotReservationBinding{InterfacePort} oversized;
+	assert(!service.bind_arena(&net.interfaces, 1024, usz::max, &oversized));
+	assert(oversized.service == null && service.metadata_bytes == record_table_bytes);
+	StableSlotReservationBinding{InterfacePort} binding;
+	assert(!service.bind_arena(&net.interfaces, 4, ledger_bytes - 1, &binding));
+	assert(binding.service == null && service.metadata_bytes == record_table_bytes);
+	assert(service.bind_arena(&net.interfaces, 4, ledger_bytes, &binding));
+	usz reserved;
+	usz reported_ledger_bytes;
+	assert(service.lifecycle(&binding, &reserved, &reported_ledger_bytes));
+	assert(reserved == 0 && reported_ledger_bytes == ledger_bytes);
 
 	StableSlotReservation{InterfacePort} owner;
-	assert(net.interfaces.reserve(execution, 3, &owner));
-	StableSlotLifecycle{InterfacePort} reserved_state = net.interfaces.lifecycle();
-	usz ledger_bytes = reserved_state.reservation_ledger_bytes;
-	assert(reserved_state.reserved == 3 && reserved_state.free == 0);
-	assert(reserved_state.arena_inline_bytes
-		== STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{InterfacePort});
-	assert(ledger_bytes == expected_ledger_bytes);
-	NetLifecycleSnapshot reserved_net = net.lifecycle_snapshot();
-	assert(reserved_net.arena_inline_bytes
-		== STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Port}
-		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Wire}
-		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Node}
-		+ STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{InterfacePort});
-	assert(reserved_net.reservation_ledger_bytes == ledger_bytes);
+	assert(!service.reserve(&binding, 0, &owner));
+	assert(service.reserve(&binding, 3, &owner));
 	StableSlotReservation{InterfacePort} copy = owner;
-	assert(!net.interfaces.reserve(execution, 1, &owner));
+	assert(!service.reserve(&binding, 1, &owner));
 	NetRef reserved_first;
 	NetRef reserved_second;
-	assert(net.interfaces.spend_reservation(&copy, { }, &reserved_first));
-	assert(net.interfaces.spend_reservation(&owner, { }, &reserved_second));
+	assert(service.spend(&binding, &copy, { }, &reserved_first));
+	assert(service.spend(&binding, &owner, { }, &reserved_second));
 
-	// The remaining detached FREE backing is invisible to ordinary push.
+	// Detached FREE backing is invisible to ordinary push.
 	NetRef ordinary = net.interfaces.push({ });
-	assert(ordinary.id == 3);
-	StableSlotLifecycle{InterfacePort} mixed_state = net.interfaces.lifecycle();
-	assert(mixed_state.reserved == 1 && mixed_state.free == 0);
-	assert(mixed_state.reservation_ledger_bytes == ledger_bytes);
 	NetRef reserved_third;
-	assert(net.interfaces.spend_reservation(&copy, { }, &reserved_third));
-	NetRef rejected_spend;
-	assert(!net.interfaces.spend_reservation(&owner, { }, &rejected_spend));
-	assert(net.interfaces.release_reservation(&owner));
-	assert(!net.interfaces.release_reservation(&copy));
-	StableSlotLifecycle{InterfacePort} released_state = net.interfaces.lifecycle();
-	assert(released_state.reserved == 0 && released_state.free == 0);
-	assert(released_state.reservation_ledger_bytes == ledger_bytes);
+	assert(service.spend(&binding, &copy, { }, &reserved_third));
+	assert(!service.spend(&binding, &owner, { }, &ordinary));
+	assert(service.release(&binding, &owner));
+	assert(!service.release(&binding, &copy));
+	assert(service.lifecycle(&binding, &reserved, &reported_ledger_bytes));
+	assert(reserved == 0 && reported_ledger_bytes == ledger_bytes);
 	assert(net.interfaces.erase(reserved_first));
 	assert(net.interfaces.erase(reserved_second));
 	assert(net.interfaces.erase(reserved_third));
 	assert(net.interfaces.erase(ordinary));
 
-	// Reuse an ordinary FREE slot through a reservation, then abort: the
-	// detached backing returns and the next ordinary push can consume it.
+	// Reuse ordinary FREE backing through the sidecar, then abort.
 	StableSlotReservation{InterfacePort} reused_owner;
-	assert(net.interfaces.reserve(execution, 1, &reused_owner));
+	assert(service.reserve(&binding, 1, &reused_owner));
 	NetRef reused;
-	assert(net.interfaces.spend_reservation(&reused_owner, { }, &reused));
+	assert(service.spend(&binding, &reused_owner, { }, &reused));
 	assert(net.interfaces.erase(reused));
 	NetRef old_free = reused;
-	assert(net.interfaces.release_reservation(&reused_owner));
+	assert(service.release(&binding, &reused_owner));
 	StableSlotReservation{InterfacePort} aborted;
-	assert(net.interfaces.reserve(execution, 2, &aborted));
+	assert(service.reserve(&binding, 2, &aborted));
 	assert(!net.interfaces.erase(old_free));
 	StableSlotReservation{InterfacePort} aborted_copy = aborted;
-	assert(net.interfaces.release_reservation(&aborted));
-	assert(!net.interfaces.release_reservation(&aborted_copy));
+	assert(service.release(&binding, &aborted));
+	assert(!service.release(&binding, &aborted_copy));
 	NetRef after_abort = net.interfaces.push({ });
 	assert(net.interfaces.erase(after_abort));
 
-	// Owner and execution identity are independent gates.
+	// Service ownership is an authority gate; another service cannot consume
+	// or release a handle from this binding.
+	StableSlotReservationService{InterfacePort} second_service;
+	usz second_table_bytes = 2 * (usz)StableSlotReservationRecord{InterfacePort}::size;
+	usz second_ledger_bytes = 2 * entry_bytes;
+	assert(second_service.init(mem, 2, second_table_bytes + second_ledger_bytes));
+	StableSlotReservationBinding{InterfacePort} second_binding;
+	assert(second_service.bind_arena(&second.interfaces, 2, second_ledger_bytes,
+		&second_binding));
+	StableSlotReservationBinding{InterfacePort} wrong_binding = binding;
+	StableSlotReservation{InterfacePort} wrong_handle;
+	usz wrong_reserved;
+	usz wrong_ledger_bytes;
+	assert(!second_service.unbind_arena(&wrong_binding));
+	assert(!second_service.reserve(&wrong_binding, 1, &wrong_handle));
+	assert(!second_service.lifecycle(&wrong_binding,
+		&wrong_reserved, &wrong_ledger_bytes));
 	StableSlotReservation{InterfacePort} cross_owner;
-	assert(net.interfaces.reserve(execution, 1, &cross_owner));
-	assert(second.interfaces.reservation_ledger_init(execution, 2, usz::max));
-	assert(!second.interfaces.reserve(execution + 1, 1, null));
-	assert(!second.interfaces.release_reservation(&cross_owner));
-	assert(net.interfaces.release_reservation(&cross_owner));
+	assert(service.reserve(&binding, 1, &cross_owner));
+	NetRef wrong_ref;
+	assert(!second_service.spend(&second_binding, &cross_owner, { }, &wrong_ref));
+	assert(!second_service.release(&second_binding, &cross_owner));
+	assert(service.release(&binding, &cross_owner));
 
-	// Reinitializing the opt-in ledger revokes old lifetime tokens, even when
-	// the allocator reuses the same ledger address.
+	// Rebinding reuses a bounded record with a new generation.
 	StableSlotReservation{InterfacePort} stale;
-	assert(net.interfaces.reserve(execution, 1, &stale));
+	assert(service.reserve(&binding, 1, &stale));
 	StableSlotReservation{InterfacePort} stale_copy = stale;
-	assert(net.interfaces.release_reservation(&stale));
-	assert(net.interfaces.reservation_ledger_free());
-	assert(net.interfaces.reservation_ledger_init(execution, 2, usz::max));
+	assert(service.release(&binding, &stale));
+	assert(service.unbind_arena(&binding));
+	assert(service.bind_arena(&net.interfaces, 2, 2 * entry_bytes, &binding));
 	NetRef rejected;
-	assert(!net.interfaces.spend_reservation(&stale_copy, { }, &rejected));
-	assert(net.interfaces.reservation_ledger_free());
-	assert(second.interfaces.reservation_ledger_free());
-
+	assert(!service.spend(&binding, &stale_copy, { }, &rejected));
+	for (usz cycle = 0; cycle < 8; cycle++)
+	{
+		assert(service.unbind_arena(&binding));
+		assert(service.metadata_bytes == record_table_bytes);
+		assert(service.bind_arena(&net.interfaces, 2, 2 * entry_bytes, &binding));
+		assert(service.metadata_bytes == record_table_bytes + 2 * entry_bytes);
+	}
+	assert(service.unbind_arena(&binding));
+	assert(second_service.unbind_arena(&second_binding));
+	service.free();
+	second_service.free();
+	assert(!service.spend(&binding, &stale_copy, { }, &rejected));
 }
 
 fn void net_validator_accepts_a_fully_wired_fan_and_boundaries() @test

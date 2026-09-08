@@ -1,6 +1,6 @@
 module delta_net_abstract_machine::stable_slot_arena;
 import std::atomic::types;
-Atomic{ulong} stable_slot_arena_identity @private;
+Atomic{ulong} stable_slot_service_identity @private;
 
 fn ulong stable_slot_unique_identity_from(Atomic{ulong}* issuer) @private
 {
@@ -18,7 +18,7 @@ fn ulong stable_slot_unique_identity_from(Atomic{ulong}* issuer) @private
 
 fn ulong stable_slot_unique_identity() @private
 {
-	return stable_slot_unique_identity_from(&stable_slot_arena_identity);
+	return stable_slot_unique_identity_from(&stable_slot_service_identity);
 }
 
 alias SlotId = ulong;
@@ -40,11 +40,6 @@ module delta_net_abstract_machine::stable_slot_arena <Type>;
 import std::collections::list;
 import std::thread;
 
-// Fixed inline fields added by the reservation ledger contract. The baseline
-// arena/page budget remains unchanged; this explicit delta is charged once by
-// each owning Net arena boundary.
-const usz STABLE_SLOT_ARENA_INLINE_METADATA_BYTES =
-	(usz)usz::size + (usz)ulong::size + (usz)void*::size;
 const usz STABLE_SLOT_PAGE_CAPACITY = 256;
 
 enum SlotState : char
@@ -79,18 +74,27 @@ struct StableSlotReservationEntry
 	usz remaining;
 }
 
-// Opt-in, heap-backed ledger. Arenas that never enable reservations pay no
-// fixed per-arena entry-array cost; capacity is selected by the owner.
-struct StableSlotReservationLedger
+struct StableSlotReservationRecord
 {
-	Allocator allocator;
+	bool active;
+	ulong generation;
+	StableSlotArena* arena;
 	ulong arena_identity;
-	ulong ledger_identity;
-	ulong execution_identity;
 	ulong next_token;
 	bool exhausted;
 	usz metadata_bytes;
 	StableSlotReservationEntry[] entries;
+}
+
+struct StableSlotReservationService
+{
+	Allocator allocator;
+	ulong execution_identity;
+	ulong service_identity;
+	usz metadata_budget_bytes;
+	usz metadata_bytes;
+	bool live;
+	StableSlotReservationRecord[] records;
 }
 
 // Pages are individually allocated and are never relocated or released before
@@ -105,9 +109,6 @@ struct StableSlotArena
 	SlotId free_head;
 	usz live_count;
 	usz free_count;
-	usz reserved_count;
-	ulong identity;
-	StableSlotReservationLedger* reservation_ledger;
 }
 
 // Point-in-time lifecycle accounting for GP-C01. Counts are derived from the
@@ -120,28 +121,33 @@ struct StableSlotArena
 struct StableSlotLifecycle
 {
 	usz live;
-	usz arena_inline_bytes;
 	usz claimed;
 	usz retired;
 	usz free;
-	usz reserved;
-	usz reservation_ledger_bytes;
 	usz allocated_pages;
 	usz used_pages;
 	usz spare_pages;
-	// Capacity guaranteed by allocated pages but not exclusive ownership.
 	usz unused_capacity_units;
 	usz page_pointer_capacity;
 	usz retained_bytes;
 }
 
+struct StableSlotReservationBinding
+{
+	StableSlotReservationService* service;
+	StableSlotArena* arena;
+	usz record;
+	ulong generation;
+	ulong arena_identity;
+}
+
 struct StableSlotReservation
 {
+	StableSlotReservationService* service;
 	StableSlotArena* arena;
-	StableSlotReservationLedger* ledger;
+	usz record;
+	ulong generation;
 	ulong arena_identity;
-	ulong ledger_identity;
-	ulong execution_identity;
 	usz entry;
 	ulong token;
 }
@@ -205,12 +211,9 @@ fn StableSlotPage* allocate_page_unlocked(StableSlotArena* self) @private
 
 fn StableSlotArena* StableSlotArena.init(&self, Allocator allocator = mem)
 {
-	ulong identity = stable_slot_unique_identity();
-	if (!identity) { unreachable("stable slot arena identity exhausted"); }
 	*self = {
 		.allocator = allocator,
 		.free_head = INVALID_SLOT_ID,
-		.identity = identity,
 	};
 	self.pages.init(allocator, 0);
 	if (catch self.mutex.init())
@@ -223,17 +226,14 @@ fn StableSlotArena* StableSlotArena.init(&self, Allocator allocator = mem)
 }
 
 
-// free() requires all users of the arena to have quiesced. Opt-in reservation
-// state must be explicitly released first; teardown never strands detached
-// FREE backing or revives stale handles.
+// free() requires all users of the arena to have quiesced. The owning
+// reservation service must unbind before calling free().
 fn void StableSlotArena.free(&self)
 {
 	if (!self.allocator) return;
 
 	lock_arena(self);
 	Allocator allocator = self.allocator;
-	assert(self.reservation_ledger == null,
-		"stable slot arena freed with an active reservation ledger");
 	foreach (page : self.pages)
 	{
 		alloc::free_aligned(allocator, page);
@@ -241,7 +241,6 @@ fn void StableSlotArena.free(&self)
 	self.pages.free();
 	self.next_id = 0;
 	self.free_count = 0;
-	self.reserved_count = 0;
 	self.live_count = 0;
 	unlock_arena(self);
 	self.mutex.destroy();
@@ -298,51 +297,100 @@ fn bool try_reserve_unlocked(StableSlotArena* self, usz pushes) @private
 	return true;
 }
 
-// Enable a bounded reservation ledger for one execution identity. This is
-// opt-in heap state; ordinary arenas pay no fixed ledger overhead.
-fn bool StableSlotArena.reservation_ledger_init(
-	&self, ulong execution_identity, usz capacity, usz metadata_budget_bytes
+fn bool StableSlotReservationService.init(
+	&self, Allocator allocator = mem, usz record_capacity = 4,
+	usz metadata_budget_bytes = usz::max
 )
 {
-	assert(self.allocator != null, "stable slot arena is not initialized");
-	if (!execution_identity || !capacity || capacity > (usz)sz::max) return false;
-	if (capacity > (usz::max - (usz)StableSlotReservationLedger::size)
-		/ (usz)StableSlotReservationEntry::size) return false;
-	usz metadata_bytes = (usz)StableSlotReservationLedger::size
-		+ capacity * (usz)StableSlotReservationEntry::size;
-	if (metadata_bytes > metadata_budget_bytes) return false;
-	lock_arena(self);
-	defer unlock_arena(self);
-	if (self.reservation_ledger != null) return false;
-	StableSlotReservationLedger*? pending_ledger =
-		alloc::new_aligned(self.allocator, StableSlotReservationLedger);
-	if (catch pending_ledger) return false;
-	StableSlotReservationEntry[]? pending_entries =
+	if (self.live) return false;
+	if (record_capacity > (usz)sz::max / (usz)StableSlotReservationRecord::size)
+	{
+		return false;
+	}
+	usz table_bytes = record_capacity * (usz)StableSlotReservationRecord::size;
+	if (table_bytes > metadata_budget_bytes) return false;
+	StableSlotReservationRecord[]? pending =
+		alloc::new_array_try(allocator, StableSlotReservationRecord, (sz)record_capacity);
+	if (catch pending) return false;
+	ulong service_identity = stable_slot_unique_identity();
+	if (!service_identity)
+	{
+		alloc::free(allocator, pending);
+		return false;
+	}
+	StableSlotReservationRecord[] records = pending;
+	for (usz index = 0; index < (usz)records.len; index++)
+	{
+		records[index] = { .generation = 1 };
+	}
+	*self = {
+		.allocator = allocator,
+		.execution_identity = service_identity,
+		.service_identity = service_identity,
+		.metadata_budget_bytes = metadata_budget_bytes,
+		.metadata_bytes = table_bytes,
+		.live = true,
+		.records = records,
+	};
+	return true;
+}
+
+fn void StableSlotReservationService.free(&self)
+{
+	if (!self.live) return;
+	foreach (record : self.records)
+	{
+		assert(!record.active, "reservation service freed with active binding");
+		assert(record.entries.len == 0,
+			"reservation service freed with live sidecar metadata");
+	}
+	alloc::free(self.allocator, self.records);
+	*self = { };
+}
+
+fn bool StableSlotReservationService.bind_arena(
+	&self, StableSlotArena* arena, usz capacity,
+	usz metadata_budget_bytes, StableSlotReservationBinding* out
+)
+{
+	if (!self.live || !arena || !arena.allocator || !capacity || !out) return false;
+	if (out.service || out.arena) return false;
+	if (capacity > (usz)sz::max / (usz)StableSlotReservationEntry::size) return false;
+	usz ledger_bytes = capacity * (usz)StableSlotReservationEntry::size;
+	if (ledger_bytes > metadata_budget_bytes
+		|| ledger_bytes > self.metadata_budget_bytes
+		|| self.metadata_bytes > self.metadata_budget_bytes - ledger_bytes) return false;
+	usz record_index = usz::max;
+	foreach (index, record : self.records)
+	{
+		if (!record.active)
+		{
+			if (record.generation == ulong::max) continue;
+			record_index = (usz)index;
+			break;
+		}
+	}
+	if (record_index == usz::max) return false;
+	StableSlotReservationEntry[]? pending =
 		alloc::new_array_try(self.allocator, StableSlotReservationEntry, (sz)capacity);
-	if (catch pending_entries)
+	if (catch pending) return false;
+	ulong arena_identity = stable_slot_unique_identity();
+	if (!arena_identity)
 	{
-		alloc::free_aligned(self.allocator, pending_ledger);
+		alloc::free(self.allocator, pending);
 		return false;
 	}
-	ulong ledger_identity = stable_slot_unique_identity();
-	if (!ledger_identity)
+	StableSlotReservationRecord* record = &self.records[(sz)record_index];
+	record.active = true;
+	record.arena = arena;
+	record.arena_identity = arena_identity;
+	record.next_token = 1;
+	record.exhausted = false;
+	record.metadata_bytes = ledger_bytes;
+	record.entries = pending;
+	for (usz index = 0; index < (usz)record.entries.len; index++)
 	{
-		alloc::free(self.allocator, pending_entries);
-		alloc::free_aligned(self.allocator, pending_ledger);
-		return false;
-	}
-	StableSlotReservationLedger* ledger = pending_ledger;
-	ledger.allocator = self.allocator;
-	ledger.arena_identity = self.identity;
-	ledger.ledger_identity = ledger_identity;
-	ledger.execution_identity = execution_identity;
-	ledger.next_token = 1;
-	ledger.exhausted = false;
-	ledger.metadata_bytes = metadata_bytes;
-	ledger.entries = pending_entries;
-	for (usz index = 0; index < (usz)ledger.entries.len; index++)
-	{
-		ledger.entries[index] = {
+		record.entries[index] = {
 			.active = false,
 			.revoked = true,
 			.token = 0,
@@ -351,42 +399,87 @@ fn bool StableSlotArena.reservation_ledger_init(
 			.remaining = 0,
 		};
 	}
-	self.reservation_ledger = ledger;
+	self.metadata_bytes += ledger_bytes;
+	*out = {
+		.service = self,
+		.arena = arena,
+		.record = record_index,
+		.generation = record.generation,
+		.arena_identity = arena_identity,
+	};
 	return true;
 }
 
-fn bool StableSlotArena.reservation_ledger_free(&self)
+fn bool reservation_binding_valid(
+	StableSlotReservationService* authority,
+	StableSlotReservationBinding* binding,
+	StableSlotReservationRecord** out_record
+) @private
 {
-	assert(self.allocator != null, "stable slot arena is not initialized");
-	lock_arena(self);
-	defer unlock_arena(self);
-	StableSlotReservationLedger* ledger = self.reservation_ledger;
-	if (!ledger) return true;
-	if (ledger.exhausted) { /* revoked entries may still be released */ }
-	foreach (entry : ledger.entries) if (entry.active) return false;
-	assert(self.reserved_count == 0,
-		"stable slot reservation ledger has detached FREE backing");
-	alloc::free(self.allocator, ledger.entries);
-	alloc::free_aligned(self.allocator, ledger);
-	self.reservation_ledger = null;
+	if (!authority || !authority.live || !binding
+		|| binding.service != authority || !binding.arena) return false;
+	if (binding.record >= (usz)authority.records.len) return false;
+	StableSlotReservationRecord* record = &authority.records[(sz)binding.record];
+	if (!record.active || record.generation != binding.generation
+		|| record.arena != binding.arena
+		|| record.arena_identity != binding.arena_identity) return false;
+	if (out_record) *out_record = record;
+	return true;
+}
+
+// Unbind is an execution-owner teardown operation under the existing
+// all-users-quiesced precondition; reservation operations cannot run during it.
+fn bool StableSlotReservationService.unbind_arena(
+	&self, StableSlotReservationBinding* binding
+)
+{
+	StableSlotReservationRecord* record;
+	if (!reservation_binding_valid(self, binding, &record)) return false;
+	foreach (entry : record.entries)
+	{
+		if (entry.active || entry.remaining) return false;
+	}
+	alloc::free(self.allocator, record.entries);
+	record.entries = {};
+	record.active = false;
+	record.arena = null;
+	record.arena_identity = 0;
+	record.next_token = 0;
+	record.exhausted = true;
+	assert(self.metadata_bytes >= record.metadata_bytes,
+		"reservation service metadata accounting underflow");
+	self.metadata_bytes -= record.metadata_bytes;
+	record.metadata_bytes = 0;
+	assert(record.generation < ulong::max,
+		"reservation service binding generation exhausted");
+	record.generation++;
+	*binding = { };
 	return true;
 }
 
 fn bool reservation_handle_valid(
-	StableSlotArena* arena, StableSlotReservation* reservation
+	StableSlotReservationService* authority,
+	StableSlotReservationBinding* binding,
+	StableSlotReservation* reservation,
+	StableSlotReservationRecord** out_record
 ) @private
 {
-	if (!arena || !reservation || !reservation.arena || !reservation.ledger) return false;
-	if (reservation.arena != arena || reservation.arena_identity != arena.identity) return false;
-	StableSlotReservationLedger* ledger = arena.reservation_ledger;
-	if (!ledger || reservation.ledger != ledger
-		|| ledger.arena_identity != arena.identity
-		|| reservation.ledger_identity != ledger.ledger_identity
-		|| reservation.execution_identity != ledger.execution_identity) return false;
-	if (reservation.entry >= (usz)ledger.entries.len) return false;
-	StableSlotReservationEntry* entry = &ledger.entries[reservation.entry];
-	return entry.active && !entry.revoked
-		&& entry.token != 0 && entry.token == reservation.token;
+	if (!authority || !authority.live || !binding
+		|| binding.service != authority
+		|| !reservation || !reservation.service || !reservation.arena) return false;
+	if (reservation.service != authority
+		|| reservation.arena != binding.arena
+		|| reservation.record != binding.record
+		|| reservation.generation != binding.generation
+		|| reservation.arena_identity != binding.arena_identity) return false;
+	StableSlotReservationRecord* record;
+	if (!reservation_binding_valid(authority, binding, &record)) return false;
+	if (reservation.entry >= (usz)record.entries.len) return false;
+	StableSlotReservationEntry* entry = &record.entries[(sz)reservation.entry];
+	if (!entry.active || entry.revoked || !entry.token
+		|| entry.token != reservation.token) return false;
+	if (out_record) *out_record = record;
+	return true;
 }
 
 fn void append_reservation_stash_unlocked(
@@ -402,6 +495,7 @@ fn void append_reservation_stash_unlocked(
 	entry.stash_tail = id;
 	entry.remaining++;
 }
+
 fn void return_reservation_stash_unlocked(
 	StableSlotArena* arena, StableSlotReservationEntry* entry
 ) @private
@@ -413,129 +507,150 @@ fn void return_reservation_stash_unlocked(
 	tail.next_free = arena.free_head;
 	arena.free_head = entry.stash_head;
 	arena.free_count += entry.remaining;
-	assert(arena.reserved_count >= entry.remaining,
-		"stable slot reservation count underflow");
-	arena.reserved_count -= entry.remaining;
 	entry.stash_head = INVALID_SLOT_ID;
 	entry.stash_tail = INVALID_SLOT_ID;
 	entry.remaining = 0;
 }
 
-fn bool StableSlotArena.reserve(
-	&self, ulong execution_identity, usz pushes, StableSlotReservation* out
+fn bool StableSlotReservationService.reserve(
+	&self, StableSlotReservationBinding* binding, usz pushes,
+	StableSlotReservation* out
 )
 {
-	assert(self.allocator != null, "stable slot arena is not initialized");
-	if (!out || !pushes) return false;
-	if (out.arena || out.ledger || out.token) return false;
+	if (!self.live || !out || !pushes) return false;
+	if (out.service || out.arena || out.token) return false;
+	StableSlotReservationRecord* record;
+	if (!reservation_binding_valid(self, binding, &record)) return false;
 	*out = { };
-	lock_arena(self);
-	defer unlock_arena(self);
-	StableSlotReservationLedger* ledger = self.reservation_ledger;
-	if (!ledger || !execution_identity
-		|| ledger.execution_identity != execution_identity
-		|| ledger.exhausted) return false;
+	StableSlotArena* arena = binding.arena;
+	lock_arena(arena);
+	defer unlock_arena(arena);
+	if (record.exhausted) return false;
 	usz entry_index = usz::max;
-	foreach (index, entry : ledger.entries)
+	foreach (index, entry : record.entries)
 	{
 		if (!entry.active) { entry_index = (usz)index; break; }
 	}
 	if (entry_index == usz::max) return false;
-	ulong token = ledger.next_token;
-	if (!token || token == ulong::max) { ledger.exhausted = true; return false; }
-	if (!try_reserve_unlocked(self, pushes)) return false;
-	StableSlotReservationEntry* entry = &ledger.entries[(sz)entry_index];
-	usz reuse = pushes < self.free_count ? pushes : self.free_count;
+	ulong token = record.next_token;
+	if (!token || token == ulong::max)
+	{
+		record.exhausted = true;
+		return false;
+	}
+	if (!try_reserve_unlocked(arena, pushes)) return false;
+	StableSlotReservationEntry* entry = &record.entries[(sz)entry_index];
+	usz reuse = pushes < arena.free_count ? pushes : arena.free_count;
 	for (usz index = 0; index < reuse; index++)
 	{
-		SlotId id = self.free_head;
-		StableSlot* slot = slot_unlocked(self, id);
+		SlotId id = arena.free_head;
+		StableSlot* slot = slot_unlocked(arena, id);
 		assert(slot != null && slot.state == SLOT_STATE_FREE
 			&& slot.generation < ulong::max,
 			"stable slot free list is corrupt");
-		self.free_head = slot.next_free;
-		self.free_count--;
-		append_reservation_stash_unlocked(self, entry, id);
+		arena.free_head = slot.next_free;
+		arena.free_count--;
+		append_reservation_stash_unlocked(arena, entry, id);
 	}
 	for (usz index = reuse; index < pushes; index++)
 	{
-		assert(self.next_id < INVALID_SLOT_ID, "stable slot ID space exhausted");
-		SlotId id = self.next_id;
+		assert(arena.next_id < INVALID_SLOT_ID, "stable slot ID space exhausted");
+		SlotId id = arena.next_id;
 		usz page_index = (usz)id / STABLE_SLOT_PAGE_CAPACITY;
-		StableSlot* slot = slot_unlocked(self, id);
+		StableSlot* slot = slot_unlocked(arena, id);
 		if (!slot)
 		{
 			usz slot_index = (usz)id % STABLE_SLOT_PAGE_CAPACITY;
-			slot = &self.pages[(sz)page_index].slots[slot_index];
+			slot = &arena.pages[(sz)page_index].slots[slot_index];
 		}
-		self.next_id++;
+		arena.next_id++;
 		slot.value = { };
 		slot.generation = 0;
 		slot.state = SLOT_STATE_FREE;
-		append_reservation_stash_unlocked(self, entry, id);
+		append_reservation_stash_unlocked(arena, entry, id);
 	}
 	entry.active = true;
 	entry.revoked = false;
 	entry.token = token;
-	ledger.next_token++;
-	if (ledger.next_token == 0) ledger.exhausted = true;
-	assert(self.reserved_count <= usz::max - pushes,
-		"stable slot reservation count overflow");
-	self.reserved_count += pushes;
+	record.next_token++;
+	if (record.next_token == 0) record.exhausted = true;
 	*out = {
-		.arena = self,
-		.ledger = ledger,
-		.arena_identity = self.identity,
-		.ledger_identity = ledger.ledger_identity,
-		.execution_identity = execution_identity,
+		.service = self,
+		.arena = arena,
+		.record = binding.record,
+		.generation = binding.generation,
+		.arena_identity = binding.arena_identity,
 		.entry = entry_index,
 		.token = token,
 	};
 	return true;
 }
-fn bool StableSlotArena.spend_reservation(
-	&self, StableSlotReservation* reservation, Type value, SlotRef* out
+
+fn bool StableSlotReservationService.spend(
+	&self, StableSlotReservationBinding* binding,
+	StableSlotReservation* reservation, Type value, SlotRef* out
 )
 {
-	assert(self.allocator != null, "stable slot arena is not initialized");
-	if (!out) return false;
+	if (!self.live || !out || out.id || out.generation) return false;
+	StableSlotReservationRecord* record;
+	StableSlotArena* arena = binding ? binding.arena : null;
+	if (!reservation_handle_valid(self, binding, reservation, &record)) return false;
 	*out = { };
-	lock_arena(self);
-	defer unlock_arena(self);
-	if (!reservation_handle_valid(self, reservation)) return false;
-	StableSlotReservationEntry* entry =
-		&self.reservation_ledger.entries[(sz)reservation.entry];
+	lock_arena(arena);
+	defer unlock_arena(arena);
+	StableSlotReservationEntry* entry = &record.entries[(sz)reservation.entry];
 	if (!entry.remaining || entry.stash_head == INVALID_SLOT_ID) return false;
 	SlotId id = entry.stash_head;
-	StableSlot* slot = slot_unlocked(self, id);
+	StableSlot* slot = slot_unlocked(arena, id);
 	if (!slot || slot.state != SLOT_STATE_FREE || slot.generation == ulong::max) return false;
 	entry.stash_head = slot.next_free;
 	if (entry.stash_head == INVALID_SLOT_ID) entry.stash_tail = INVALID_SLOT_ID;
 	entry.remaining--;
-	assert(self.reserved_count > 0, "stable slot reservation count underflow");
-	self.reserved_count--;
 	slot.generation++;
 	slot.value = value;
 	slot.next_free = INVALID_SLOT_ID;
 	slot.state = SLOT_STATE_LIVE;
-	self.live_count++;
+	arena.live_count++;
 	*out = { .id = id, .generation = slot.generation };
 	return true;
 }
 
-fn bool StableSlotArena.release_reservation(&self, StableSlotReservation* reservation)
+fn bool StableSlotReservationService.release(
+	&self, StableSlotReservationBinding* binding,
+	StableSlotReservation* reservation
+)
 {
-	assert(self.allocator != null, "stable slot arena is not initialized");
-	lock_arena(self);
-	defer unlock_arena(self);
-	if (!reservation_handle_valid(self, reservation)) return false;
-	StableSlotReservationEntry* entry =
-		&self.reservation_ledger.entries[(sz)reservation.entry];
-	return_reservation_stash_unlocked(self, entry);
+	if (!self.live) return false;
+	StableSlotReservationRecord* record;
+	if (!reservation_handle_valid(self, binding, reservation, &record)) return false;
+	lock_arena(binding.arena);
+	defer unlock_arena(binding.arena);
+	StableSlotReservationEntry* entry = &record.entries[(sz)reservation.entry];
+	return_reservation_stash_unlocked(binding.arena, entry);
 	entry.active = false;
 	entry.revoked = true;
 	entry.token = 0;
 	*reservation = { };
+	return true;
+}
+
+fn bool StableSlotReservationService.lifecycle(
+	&self, StableSlotReservationBinding* binding,
+	usz* reserved, usz* ledger_bytes
+)
+{
+	StableSlotReservationRecord* record;
+	if (!reservation_binding_valid(self, binding, &record)
+		|| !reserved || !ledger_bytes) return false;
+	lock_arena(binding.arena);
+	defer unlock_arena(binding.arena);
+	*reserved = 0;
+	foreach (entry : record.entries)
+	{
+		if (entry.remaining > usz::max - *reserved) return false;
+		*reserved += entry.remaining;
+	}
+	*ledger_bytes = record.metadata_bytes;
 	return true;
 }
 
@@ -846,24 +961,8 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 			unreachable("stable slot arena lifecycle found an invalid slot state");
 		}
 	}
-	usz reserved = self.reserved_count;
-	assert(free >= reserved,
-		"stable slot arena reserved FREE count exceeds FREE states");
-	free -= reserved;
-	assert(high_water == live + retired + free + reserved,
+	assert(high_water == live + retired + free,
 		"stable slot arena lifecycle state accounting is not conserved");
-	usz reservation_ledger_bytes = 0;
-	if (self.reservation_ledger)
-	{
-		usz entries = (usz)self.reservation_ledger.entries.len;
-		assert(entries <= (usz::max - (usz)StableSlotReservationLedger::size)
-			/ (usz)StableSlotReservationEntry::size,
-			"stable slot reservation metadata accounting overflow");
-		reservation_ledger_bytes = (usz)StableSlotReservationLedger::size
-			+ entries * (usz)StableSlotReservationEntry::size;
-		assert(reservation_ledger_bytes == self.reservation_ledger.metadata_bytes,
-			"stable slot reservation metadata accounting mismatch");
-	}
 
 	usz page_bytes = 0;
 	if (allocated_pages)
@@ -883,12 +982,9 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 		"stable slot arena retained byte accounting overflow");
 	return {
 		.live = live,
-		.arena_inline_bytes = STABLE_SLOT_ARENA_INLINE_METADATA_BYTES,
 		.claimed = claimed,
 		.retired = retired,
 		.free = free,
-		.reserved = reserved,
-		.reservation_ledger_bytes = reservation_ledger_bytes,
 		.allocated_pages = allocated_pages,
 		.used_pages = used_pages,
 		.spare_pages = allocated_pages - used_pages,

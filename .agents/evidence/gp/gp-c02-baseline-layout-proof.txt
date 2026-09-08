@@ -1,0 +1,28 @@
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::mitos_storage::gp_c02_baseline_layout_measurement ........................................................... plain_arena_size=136 storage_state_size=712
+[PASS] (6.40us)
+
+1 tests run.
+
+Test Result: PASSED: 1 passed, 0 failed, 175 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun --test-filter gp_c02_baseline_layout_measurement --test-show-output
+Program completed with exit code 0.

@@ -3362,3 +3362,47 @@ public serial/CPU4 smoke both printed `42` and exited 0 with
 `.agents/evidence/gp/gp-c02-source-copy-terminal-probe.txt`.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-08 — GP-C02 Decision A bounded sidecar handoff
+
+The preceding GP-B05 inline-overhead amendment is explicitly retracted as an
+unadopted internal proposal; its budget artifacts remain historical candidate
+evidence and are not the current contract. Decision A is now implemented:
+`StableSlotArena` and `StorageState` restore measured baseline layouts
+(`plain_arena_size=136`, `storage_state_size=712`), with no reservation fields
+and no ordinary-push registry lookup. `StableSlotReservationService` is
+execution-owned outside Net/StorageState, has a bounded generational record
+table, explicit capacity/metadata budget, O(1) binding gateway, detached FREE
+stash, service-issued lifetime/token identities, and receiver-authority
+validation before record/arena access. Revoked records are reused after
+unbind; no unbounded history is retained. `DeltaNetExecution` owns one
+service per arena type, partitions its metadata budget across the four
+services, and frees them before Net teardown.
+
+The C02 contract tests now cover minimal-budget bind failure atomicity,
+oversized-budget rejection, bounded eight-cycle bind/unbind/rebind churn,
+full service reset, cross-service unbind/reserve/spend/release/lifecycle
+rejection, stale generation rejection before arena access, true concurrent
+reserve/ordinary-push interleaving, detached-stash theft prevention, and
+ordinary C01 lifecycle behavior. Current-source isolated probe calls the real
+private CAS issuer and real sidecar `reserve` transition, then proves stale
+release rejection; it prints
+`actual_private_identity_and_sidecar_token_boundaries=1
+stale_release_rejected=1` with `PROBE_EXIT=0`.
+
+Final authority-fixed assurance passed 175 tests, differential fuzzing, and
+all mandatory stateful families with `ASSURANCE_PIPE_EXIT=0`. Post-fix public
+serial and CPU4 smoke both printed `42`, with command exits 0 and
+`PIPE_EXIT=0`. Final proofs:
+`.agents/evidence/gp/gp-c02-sidecar-authority-assurance.txt`,
+`.agents/evidence/gp/gp-c02-sidecar-authority-smoke.txt`,
+`.agents/evidence/gp/gp-c02-baseline-layout-proof.txt`,
+`.agents/evidence/gp/gp-c02-current-source-token-rollback-proof.txt`,
+`.agents/evidence/gp/gp-c02-authority-negative-proof.txt`, and
+`.agents/evidence/gp/gp-sidecar-budget-proof2.txt`.
+
+Remaining acceptance boundary: Main must review this A sidecar API/lifetime
+cutover; C03 remains blocked and no reservation consumer integration beyond
+the explicit service contract is started.
+
+Signature: openai-codex/gpt-6-astra

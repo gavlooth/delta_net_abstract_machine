@@ -3,6 +3,7 @@ module delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
 import delta_net_abstract_machine::mitos_storage;
 
+import delta_net_abstract_machine::stable_slot_arena;
 fn mitos::TypeDescriptor clone_runtime_type_descriptor(
  mitos::TypeDescriptor* source,
  Allocator allocator
@@ -1366,22 +1367,26 @@ fn DeltaLeafResult delta_net_rewrite(Net* net, NetRef incoming, bool commit, voi
 // runtime type registry is forked. Source bodies are absent from this executor.
 struct DeltaNetExecution
 {
- Allocator allocator;
- Net net;
- NetRef root;
- mitos::DeltaProgram metadata;
- DeltaNetRuntime runtime;
- DeltaHostService host;
- DeltaReductionConfig config;
- DeltaReductionResult reduction;
- // Owns immutable linked kernels/device across host boundaries; no graph lease
- // survives a reduction. Host workers must stop before this session is freed.
- DeltaVulkanSession vulkan_session;
- DeltaVulkanCounters vulkan;
- ulong steps;
- String formatted;
- bool initialized;
- bool started;
+	Allocator allocator;
+	Net net;
+	NetRef root;
+	mitos::DeltaProgram metadata;
+	DeltaNetRuntime runtime;
+	DeltaHostService host;
+	DeltaReductionConfig config;
+	DeltaReductionResult reduction;
+	stable_slot_arena::StableSlotReservationService{Port} port_reservations;
+	stable_slot_arena::StableSlotReservationService{Wire} wire_reservations;
+	stable_slot_arena::StableSlotReservationService{Node} node_reservations;
+	stable_slot_arena::StableSlotReservationService{InterfacePort} interface_reservations;
+	// Owns immutable linked kernels/device across host boundaries; no graph lease
+	// survives a reduction. Host workers must stop before this session is freed.
+	DeltaVulkanSession vulkan_session;
+	DeltaVulkanCounters vulkan;
+	ulong steps;
+	String formatted;
+	bool initialized;
+	bool started;
 }
 
 fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
@@ -1406,6 +1411,16 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
  self.root = new_interface(&self.net, ROOT, "");
  if (!delta_net_effects_init(&self.runtime)) { return false; }
  if (!self.host.init(&self.runtime, host_workers)) { return false; }
+	usz reservation_budget = self.config.max_metadata_bytes / 4;
+	if (!reservation_budget
+		|| !self.port_reservations.init(allocator, 4, reservation_budget)
+		|| !self.wire_reservations.init(allocator, 4, reservation_budget)
+		|| !self.node_reservations.init(allocator, 4, reservation_budget)
+		|| !self.interface_reservations.init(allocator, 4, reservation_budget))
+	{
+		self.deinit();
+		return false;
+	}
  return delta_net_instantiate(&self.runtime, &image.entry, image.root,
   self.net.interfaces.get_ref(self.root).port);
 }
@@ -1558,6 +1573,10 @@ fn bool DeltaNetExecution.deinit(&self)
  if (self.initialized)
  {
   delta_net_effects_deinit(&self.runtime);
+  self.interface_reservations.free();
+  self.node_reservations.free();
+  self.wire_reservations.free();
+  self.port_reservations.free();
   if (self.net.nodes.allocator) { self.net.free(); }
   self.metadata.types.deinit();
   self.runtime.diagnostic.deinit();

@@ -353,33 +353,12 @@ fn NetLifecycleSnapshot Net.lifecycle_snapshot(&self)
 		.node_payload_bytes_accounted = self.node_payload_bytes_accounted,
 	};
 	usz capacity = 0;
-	usz reserved = 0;
-	usz inline_bytes = 0;
-	usz ledger_bytes = 0;
 	usz retained = 0;
 	usz[] capacities = {
 		snapshot.ports.unused_capacity_units,
 		snapshot.wires.unused_capacity_units,
 		snapshot.nodes.unused_capacity_units,
 		snapshot.interfaces.unused_capacity_units,
-	};
-	usz[] reserved_parts = {
-		snapshot.ports.reserved,
-		snapshot.wires.reserved,
-		snapshot.nodes.reserved,
-		snapshot.interfaces.reserved,
-	};
-	usz[] inline_parts = {
-		snapshot.ports.arena_inline_bytes,
-		snapshot.wires.arena_inline_bytes,
-		snapshot.nodes.arena_inline_bytes,
-		snapshot.interfaces.arena_inline_bytes,
-	};
-	usz[] ledger_parts = {
-		snapshot.ports.reservation_ledger_bytes,
-		snapshot.wires.reservation_ledger_bytes,
-		snapshot.nodes.reservation_ledger_bytes,
-		snapshot.interfaces.reservation_ledger_bytes,
 	};
 	usz[] retained_parts = {
 		snapshot.ports.retained_bytes,
@@ -399,29 +378,8 @@ fn NetLifecycleSnapshot Net.lifecycle_snapshot(&self)
 			"net lifecycle retained byte accounting overflow");
 		retained += part;
 	}
-	foreach (part : reserved_parts)
-	{
-		assert(reserved <= usz::max - part,
-			"net lifecycle reserved unit accounting overflow");
-		reserved += part;
-	}
-	foreach (part : inline_parts)
-	{
-		assert(inline_bytes <= usz::max - part,
-			"net lifecycle arena metadata accounting overflow");
-		inline_bytes += part;
-	}
-	foreach (part : ledger_parts)
-	{
-		assert(ledger_bytes <= usz::max - part,
-			"net lifecycle reservation byte accounting overflow");
-		ledger_bytes += part;
-	}
 	snapshot.unused_capacity_units = capacity;
-	snapshot.reserved_units = reserved;
-	snapshot.reservation_ledger_bytes = ledger_bytes;
 	snapshot.retained_bytes = retained;
-	snapshot.arena_inline_bytes = inline_bytes;
 	return snapshot;
 }
 

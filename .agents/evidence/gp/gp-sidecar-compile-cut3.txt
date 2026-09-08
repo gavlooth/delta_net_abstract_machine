@@ -1,0 +1,42 @@
+13: 	usz budget_before;
+14: 	assert(replicator_net_owned_bytes(&net, &budget_before));
+15: 	assert(budget_before == before.retained_bytes
+16: 		+ before.arena_inline_bytes + storage_bytes);
+    		  ^^^^^^^^^^^^^^^^^^^^^^^^^
+(/home/heefoo/Documents/code/c3-experiments/mito/test/budget_boundary_test.c3:16:5) Error: There is no field or method 'NetLifecycleSnapshot.arena_inline_bytes'.
+
+16: 		+ before.arena_inline_bytes + storage_bytes);
+17: 
+18: 	ulong execution = 0xB0D6E7;
+19: 	usz ledger_bytes = (usz)StableSlotReservationLedger{InterfacePort}::size
+    	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(/home/heefoo/Documents/code/c3-experiments/mito/test/budget_boundary_test.c3:19:26) Error: 'StableSlotReservationLedger' could not be found, did you spell it right?
+
+1446: 	for (usz iteration = 0; iteration < 32; iteration++)
+1447: 	{
+1448: 		StableSlotReservation{InterfacePort} reservation;
+1449: 		if (!context.arena.reserve(context.execution_identity, 2, &reservation))
+      		     ^^^^^^^^^^^^^^^^^^^^^
+(/home/heefoo/Documents/code/c3-experiments/mito/test/node_interaction_test.c3:1449:8) Error: There is no field or method 'StableSlotArena{InterfacePort}.reserve'.
+
+1453: 		}
+1454: 		NetRef ordinary = context.arena.push({ });
+1455: 		NetRef reserved;
+1456: 		bool spent = context.arena.spend_reservation(&reservation, { }, &reserved);
+      		             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(/home/heefoo/Documents/code/c3-experiments/mito/test/node_interaction_test.c3:1456:16) Error: There is no field or method 'StableSlotArena{InterfacePort}.spend_reservation'.
+
+1471: 	net.init();
+1472: 	defer net.free();
+1473: 	ulong execution = 0xC011AB1E;
+1474: 	assert(net.interfaces.reservation_ledger_init(execution, 8, usz::max));
+      	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(/home/heefoo/Documents/code/c3-experiments/mito/test/node_interaction_test.c3:1474:9) Error: There is no field or method 'StableSlotArena{InterfacePort}.reservation_ledger_init'.
+
+1512: 
+1513: 	ulong execution = 0xA11CE;
+1514: 	usz expected_inline_bytes =
+1515: 		STABLE_SLOT_ARENA_INLINE_METADATA_BYTES{Port}
+      		^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(/home/heefoo/Documents/code/c3-experiments/mito/test/node_interaction_test.c3:1515:3) Error: 'STABLE_SLOT_ARENA_INLINE_METADATA_BYTES' could not be found, did you spell it right?
+
