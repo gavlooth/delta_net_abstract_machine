@@ -306,3 +306,32 @@ RELEASE_EXIT=0 UNBIND_EXIT=0
 
 OOM_RAW_HASH
 73d3ddb26b13e6078a9edb499720ed1c44bc10ce0e8cc1651938f1ae0ef57b49  .agents/evidence/gp/gp-c03-c04-current-source-oom-failclosed-raw.txt
+
+PREPARE_FAILURE_PATH_ADDITION
+The prepare_stage_reservation void-failure path was faulted through the actual release API; it retained execution-owned node handle, credits, observer block, original diagnostic, and refused deinit until retry.
+3955cbbbb938fe94e5a2c9dae4aa58f85e4f5123c21a8f178f6596d112f8bac0  /tmp/mito-c03-faultmatrix-forward/test/executable_net_test.c3
+47fe66d3f097646953008134492d992df2f344ee9641fafeab1ced48ffc6c2fd  .agents/evidence/gp/gp-c03-c04-current-source-cleanup-failure-final-raw.txt
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::executable_net_test::prepare_failure_retains_cleanup_obligation ............................................. [PASS] (32.56ms)
+
+1 tests run.
+
+Test Result: PASSED: 1 passed, 0 failed, 186 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun --test-filter prepare_failure_retains_cleanup_obligation
+Program completed with exit code 0.
+PREPARE_FAILURE_EXIT=0
