@@ -1,0 +1,21 @@
+2026-09-08 corrected GP-B handoff
+
+Production source restored to baseline:
+sha256 aabd243545244c448e73946938845d4b52c497c6f093cb8db58fb17dc1dfe3a0 src/stable_slot_arena.c3
+manifest entry matches .agents/evidence/gp/baseline/SHA256SUMS-machine.txt.
+
+Draft production edits isolated (not compiled or claimed):
+/tmp/gp-candidate/stable_slot_arena.c3.draft
+/tmp/gp-candidate/arena-draft.patch
+No draft API tests remain in test/.
+
+Proof command (pipefail, preserves compiler exit):
+set -o pipefail; export PATH=/home/heefoo/.c3:$PATH && timeout 200 c3c build --safe=yes --single-module=yes -O2 2>&1 | tail -5; echo BUILD_EXIT=${PIPESTATUS[0]}
+Observed: BUILD_EXIT=0; Program linked to executable build/mitos. MIR varr notes are compiler output, not failure.
+
+Fresh binary public smoke:
+./build/mitos run examples/native_math.mitos -> 42, exit 0
+./build/mitos run examples/native_math.mitos --threads 4 -> 42, exit 0
+
+Corrected contract: .agents/evidence/gp/contracts/GP-B-corrected.md
+Acceptance state: GP-A pending correction; GP-B awaiting Main acceptance; no GP-C behavior implemented/adopted; no worker routing/performance claims.

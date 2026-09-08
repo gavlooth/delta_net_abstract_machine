@@ -1,0 +1,634 @@
+Modified regular file src/stable_slot_arena.c3:
+    ...
+  40   40: }
+  41   41: 
+  42   42: struct StableSlotPage
+  43     : {
+  44     : 	StableSlot[STABLE_SLOT_PAGE_CAPACITY] slots;
+  45     : }
+  46     : 
+  47   43: // Pages are individually allocated and are never relocated or released before
+  48   44: // arena.free(). The arena itself must not be copied or moved after init because
+  49   45: // it owns a Mutex.
+       46: //
+       47: // GP-C02 reservation design (corrected): one optional heap ledger per arena,
+       48: // created only by reservation_ledger_init(). Arenas that never reserve pay no
+       49: // ledger overhead — storage arenas in mitos_storage.c3 are unaffected. All
+       50: // mutable credit state lives in the ledger; the caller handle carries identity
+       51: // only (ledger pointer + slot + epoch), so copied handles share one entry.
+  50   52: struct StableSlotArena
+  51   53: {
+  52   54: 	Allocator allocator;
+    ...
+  55   57: 	SlotId next_id;
+  56   58: 	SlotId free_head;
+  57   59: 	usz live_count;
+       60: 	usz claimed_count;
+       61: 	usz retired_count;
+       62: 	usz reserved_count;
+  58   63: 	usz free_count;
+       64: 	// Null unless reservation_ledger_init() created it. The ledger entry's
+       65: 	// stash chain holds this reservation's exclusive FREE backing slots,
+       66: 	// detached from the main free list: ordinary push() can never consume
+       67: 	// them. reserved_count mirrors the live stash total; it is NOT extra
+       68: 	// capacity on top of the stash (a detached backing slot is counted once).
+       69: 	StableSlotReservationLedger* ledger;
+       70: }
+       71: 
+       72: struct StableSlotReservationSlot
+       73: {
+       74: 	bool active;
+       75: 	ulong epoch;
+       76: 	usz total;
+       77: 	usz used;
+       78: 	SlotId stash_head;
+       79: 	SlotId stash_tail;
+       80: 	usz stash_count;
+       81: }
+       82: 
+       83: struct StableSlotReservationLedger
+       84: {
+       85: 	Allocator allocator;
+       86: 	// Monotonic per-ledger epoch source. Epochs are never reused within a
+       87: 	// ledger lifetime; ledger teardown (arena free / ledger free) retires all
+       88: 	// its epochs at once, so a freed arena can never revive an old handle —
+       89: 	// a new ledger starts a new lifetime and old ledger pointers fail the
+       90: 	// pointer check before any epoch comparison.
+       91: 	ulong next_epoch;
+       92: 	bool exhausted;
+       93: 	StableSlotReservationSlot[8] slots;
+       94: }
+       95: 
+       96: // Point-in-time lifecycle accounting at a stable boundary (GP-C01). `live`
+       97: // counts LIVE plus CLAIMED slots; `claimed` is the claimed subset. `retired`
+       98: // slots hold no live value but are not reusable until an explicit erase()
+       99: // returns them to `free`. `reserved` counts outstanding exclusive reservation
+      100: // credits (live stash backing, not extra capacity). `retained_bytes` is
+      101: // arena-owned heap held until teardown — slot pages plus the page-pointer
+      102: // directory capacity — and never decreases on erase, so a drop in `live`
+      103: // must never be reported as an RSS decrease. Reusable capacity (`free`) and
+      104: // retained bytes are separate fields so callers cannot conflate them. The
+      105: // reservation ledger is heap-allocated on demand (not counted here);
+      106: // retirement queues are caller-owned and charged to the caller at init.
+      107: struct StableSlotLifecycle
+      108: {
+      109: 	usz live;
+      110: 	usz claimed;
+      111: 	usz retired;
+      112: 	usz free;
+      113: 	usz reserved;
+      114: 	usz pages;
+      115: 	usz retained_bytes;
+      116: }
+      117: 
+      118: // Exclusive per-plan reservation credits (GP-C02). The handle carries identity
+      119: // only: the ledger pointer it was issued against, the ledger slot, and the
+      120: // epoch. Copies of a handle share the ledger entry: spending through two
+      121: // copies consumes two distinct credits, and release must go through the
+      122: // owning arena (release_reservation), which deactivates the entry so every
+      123: // copy fails afterwards. Cross-arena use fails because the ledger pointer
+      124: // differs; use-after-arena-free fails because the ledger is freed with the
+      125: // arena. Every credit is backed by an actual FREE slot in the entry's stash,
+      126: // chained through the slots' own next_free fields. reserve() pops reusable
+      127: // free entries off the main free list and mints fresh IDs as FREE (generation
+      128: // 0) for the remainder, all under one arena-lock hold. Ordinary push() sees
+      129: // only the main free list, so it can never consume reserved backing. Unused
+      130: // credits return via release_reservation(); rollback concerns unpublished
+      131: // credits only — published generations are never undone.
+      132: struct StableSlotReservation
+      133: {
+      134: 	StableSlotReservationLedger* ledger;
+      135: 	usz slot;
+      136: 	ulong epoch;
+      137: }
+      138: 
+      139: // Bounded retirement handoff (GP-C05), bound to one arena at init. The queue
+      140: // holds RETIRED refs awaiting explicit erase() before free-list return; while
+      141: // queued they are neither FREE nor reusable. RETIRED state alone does NOT
+      142: // prove payload/storage/resource cleanup — the caller must complete the
+      143: // destroy_node-ordered disposal before offer(); offer() enforces the state
+      144: // ordering, not the cleanup. Bounded ring: offer() fails when full, rejects
+      145: // duplicates, and accepts only currently-RETIRED generation-matching refs on
+      146: // the bound arena. drain() erases in FIFO order and stops at the first ref
+      147: // erase() rejects, so a raced entry blocks later ones rather than skipping
+      148: // past them; drop_head() pops a raced head without erasing so the caller can
+      149: // resolve it off-queue and re-drive drain(). free() returns false and keeps
+      150: // the queue when entries remain (fail-closed).
+      151: struct StableSlotRetirement
+      152: {
+      153: 	Allocator allocator;
+      154: 	StableSlotArena* arena;
+      155: 	SlotRef[] pending;
+      156: 	usz head;
+      157: 	usz used;
+      158: }
+      159: 
+      160: 	usz used;
+  59  161: }
+  60  162: 
+  61  163: // The owning thread keeps the actual mutex locked for an exclusive coordinator
+    ...
+ 135  237: 
+ 136  238: 	lock_arena(self);
+ 137  239: 	Allocator allocator = self.allocator;
+      240: 	// Active reservations must be released before teardown: the ledger holds
+      241: 	// their stash chains, and freeing it underneath a live handle would
+      242: 	// strand exclusive backing slots. Fail closed is impossible in a void
+      243: 	// free(); assert loudly instead — this is a caller contract violation.
+      244: 	assert(self.ledger == null, "stable slot arena freed with an active reservation ledger");
+ 138  245: 	foreach (page : self.pages)
+ 139  246: 	{
+ 140  247: 		alloc::free_aligned(allocator, page);
+    ...
+ 144  251: 	self.free_head = INVALID_SLOT_ID;
+ 145  252: 	self.free_count = 0;
+ 146  253: 	self.live_count = 0;
+      254: 	self.claimed_count = 0;
+      255: 	self.retired_count = 0;
+      256: 	self.reserved_count = 0;
+ 147  257: 	unlock_arena(self);
+ 148  258: 	self.mutex.destroy();
+ 149  259: 	*self = { };
+    ...
+ 341  451: 		|| slot.generation != reference.generation
+ 342  452: 		|| slot.state != SLOT_STATE_LIVE) return false;
+ 343  453: 	slot.state = SLOT_STATE_CLAIMED;
+      454: 	assert(self.claimed_count < usz::max, "stable slot arena claimed count overflow");
+      455: 	self.claimed_count++;
+ 344  456: 	return true;
+ 345  457: }
+ 346     : 
+ 347  458: fn bool StableSlotArena.release_claim(&self, SlotRef reference)
+ 348  459: {
+ 349  460: 	assert(self.allocator != null, "stable slot arena is not initialized");
+    ...
+ 354  465: 		|| slot.generation != reference.generation
+ 355  466: 		|| slot.state != SLOT_STATE_CLAIMED) return false;
+ 356  467: 	slot.state = SLOT_STATE_LIVE;
+      468: 	assert(self.claimed_count > 0, "stable slot arena claimed count underflow");
+      469: 	self.claimed_count--;
+ 357  470: 	return true;
+ 358  471: }
+ 359     : 
+ 360  472: fn bool StableSlotArena.retire_claimed(&self, SlotRef reference)
+ 361  473: {
+ 362  474: 	assert(self.allocator != null, "stable slot arena is not initialized");
+    ...
+ 368  480: 		|| slot.state != SLOT_STATE_CLAIMED) return false;
+ 369  481: 	slot.state = SLOT_STATE_RETIRED;
+ 370  482: 	assert(self.live_count > 0, "stable slot arena length underflow");
+      483: 	assert(self.claimed_count > 0, "stable slot arena claimed count underflow");
+ 371  484: 	self.live_count--;
+      485: 	self.claimed_count--;
+      486: 	assert(self.retired_count < usz::max, "stable slot arena retired count overflow");
+      487: 	self.retired_count++;
+ 372  488: 	return true;
+ 373  489: }
+ 374     : 
+ 375  490: // Coordinator-only removal. A claimed slot cannot be stolen from its owner.
+ 376  491: // Erasing a retired slot publishes it to the free list; erasing a live slot is
+ 377  492: // also allowed when the coordinator has established global quiescence.
+    ...
+ 393  508: 		assert(self.live_count > 0, "stable slot arena length underflow");
+ 394  509: 		self.live_count--;
+ 395  510: 	}
+      511: 	else
+      512: 	{
+      513: 		assert(self.retired_count > 0, "stable slot arena retired count underflow");
+      514: 		self.retired_count--;
+      515: 	}
+ 396  516: 	slot.value = { };
+ 397  517: 	slot.state = SLOT_STATE_FREE;
+ 398  518: 	slot.next_free = self.free_head;
+    ...
+ 443  563: 		SlotRef reference = { .id = id, .generation = slot.generation };
+ 444  564: 		callback(reference, &slot.value);
+ 445  565: 	}
+      566: }// GP-C01: point-in-time lifecycle accounting at a stable boundary. `retained_bytes`
+      567: // counts arena-owned heap (slot pages plus the page-pointer directory
+      568: // capacity) and never decreases on erase; a decrease in `live` is never an
+      569: // RSS decrease. The reservation ledger is heap-allocated on demand and is not
+      570: // counted here; retirement queues are caller-owned and charged at init.
+      571: fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
+      572: {
+      573: 	assert(self.allocator != null, "stable slot arena is not initialized");
+      574: 	lock_arena(self);
+      575: 	defer unlock_arena(self);
+      576: 	assert((self.free_head == INVALID_SLOT_ID) == (self.free_count == 0),
+      577: 		"stable slot arena free-list metadata is inconsistent");
+      578: 	usz retained = 0;
+      579: 	if (self.pages.size > 0)
+      580: 	{
+      581: 		usz pages = (usz)self.pages.size;
+      582: 		assert(pages <= usz::max / (usz)StableSlotPage::size,
+      583: 			"stable slot arena retained byte accounting overflow");
+      584: 		retained = pages * (usz)StableSlotPage::size;
+      585: 	}
+      586: 	if (self.pages.capacity > 0)
+      587: 	{
+      588: 		usz capacity = (usz)self.pages.capacity;
+      589: 		assert(capacity <= usz::max / (usz)void*::size,
+      590: 			"stable slot arena directory byte accounting overflow");
+      591: 		usz directory = capacity * (usz)void*::size;
+      592: 		if (retained > usz::max - directory) unreachable("stable slot arena retained byte accounting overflow");
+      593: 		retained += directory;
+      594: 	}
+      595: 	return {
+      596: 		.live = self.live_count,
+      597: 		.claimed = self.claimed_count,
+      598: 		.retired = self.retired_count,
+      599: 		.free = self.free_count,
+      600: 		.reserved = self.reserved_count,
+      601: 		.pages = (usz)self.pages.size,
+      602: 		.retained_bytes = retained,
+      603: 	};
+      604: }
+      605: 
+      606: fn bool StableSlotArena.is_quiescent(&self)
+      607: {
+      608: 	assert(self.allocator != null, "stable slot arena is not initialized");
+      609: 	lock_arena(self);
+      610: 	defer unlock_arena(self);
+      611: 	return self.live_count == 0 && self.claimed_count == 0
+      612: 		&& self.retired_count == 0 && self.reserved_count == 0;
+      613: }
+      614: 
+      615: // Create the reservation ledger on demand. Arenas that never reserve pay no
+      616: // ledger overhead. The ledger allocator is the arena allocator at creation
+      617: // time; epochs start at 1 (zero is never issued). Fails when the arena is
+      618: // uninitialized or a ledger already exists.
+      619: fn bool StableSlotArena.reservation_ledger_init(&self)
+      620: {
+      621: 	assert(self.allocator != null, "stable slot arena is not initialized");
+      622: 	lock_arena(self);
+      623: 	defer unlock_arena(self);
+      624: 	if (self.ledger != null) return false;
+      625: 	StableSlotReservationLedger*? pending = alloc::new_aligned(self.allocator, StableSlotReservationLedger);
+      626: 	if (catch pending) return false;
+      627: 	StableSlotReservationLedger* ledger = pending;
+      628: 	*ledger = { .allocator = self.allocator, .next_epoch = 1 };
+      629: 	for (usz i = 0; i < 8; i++) ledger.slots[i] = { .stash_head = INVALID_SLOT_ID, .stash_tail = INVALID_SLOT_ID };
+      630: 	self.ledger = ledger;
+      631: 	return true;
+      632: }
+      633: 
+      634: // Destroy an idle ledger. Fails when any reservation entry is still active or
+      635: // any credit is outstanding — teardown waits for release, it never strands
+      636: // stash backing. Null ledger returns true (nothing to do).
+      637: fn bool StableSlotArena.reservation_ledger_free(&self)
+      638: {
+      639: 	assert(self.allocator != null, "stable slot arena is not initialized");
+      640: 	lock_arena(self);
+      641: 	defer unlock_arena(self);
+      642: 	if (self.ledger == null) return true;
+      643: 	if (self.reserved_count != 0) return false;
+      644: 	for (usz i = 0; i < 8; i++) if (self.ledger.slots[i].active) return false;
+      645: 	Allocator allocator = self.ledger.allocator;
+      646: 	alloc::free_aligned(allocator, self.ledger);
+      647: 	self.ledger = null;
+      648: 	return true;
+      649: }
+      650: 
+      651: // GP-C02: exclusive per-plan slot credits. Requires a live ledger (created by
+      652: // reservation_ledger_init). Materializes every credit as an actual FREE slot
+      653: // in the entry's stash: pops reusable free entries first, mints the rest as
+      654: // fresh IDs (generation 0, zeroed value). Page growth precedes any list
+      655: // mutation and its failure publishes nothing; a mid-materialization corrupt
+      656: // entry returns already-detached backing to the main free list and fails.
+      657: // reserved_count mirrors the live stash total — detached backing is counted
+      658: // once, not once as credits plus once as stash. Epochs come from the ledger's
+      659: // monotonic source and skip zero; when the source wraps past ulong::max the
+      660: // ledger is marked exhausted and reserve() fails rather than reissuing an
+      661: // epoch (reset/reuse can never revive an old handle: the new ledger is a new
+      662: // lifetime and old ledger pointers fail the pointer check first).
+      663: fn bool StableSlotArena.reserve(&self, usz pushes, StableSlotReservation* out)
+      664: {
+      665: 	assert(self.allocator != null, "stable slot arena is not initialized");
+      666: 	if (!out) return false;
+      667: 	*out = { };
+      668: 	if (!pushes) return false;
+      669: 	lock_arena(self);
+      670: 	defer unlock_arena(self);
+      671: 	StableSlotReservationLedger* ledger = self.ledger;
+      672: 	if (!ledger || ledger.exhausted) return false;
+      673: 	if (self.reserved_count > usz::max - pushes) return false;
+      674: 	usz slot = usz::max;
+      675: 	for (usz i = 0; i < 8; i++)
+      676: 	{
+      677: 		if (!ledger.slots[i].active) { slot = i; break; }
+      678: 	}
+      679: 	if (slot == usz::max) return false;
+      680: 	if (ledger.next_epoch == 0) { ledger.exhausted = true; return false; }
+      681: 	if (!try_reserve_unlocked(self, pushes)) return false;
+      682: 	SlotId stash_head = INVALID_SLOT_ID;
+      683: 	SlotId stash_tail = INVALID_SLOT_ID;
+      684: 	usz stash_count = 0;
+      685: 	usz detached_free = 0;
+      686: 	usz minted = 0;
+      687: 	usz need = pushes;
+      688: 	usz reuse = need < self.free_count ? need : self.free_count;
+      689: 	for (usz i = 0; i < reuse; i++)
+      690: 	{
+      691: 		StableSlot* entry = slot_unlocked(self, self.free_head);
+      692: 		if (!entry || entry.state != SLOT_STATE_FREE
+      693: 			|| entry.generation == ulong::max)
+      694: 		{
+      695: 			release_stash_unlocked(self, stash_head, detached_free, minted);
+      696: 			return false;
+      697: 		}
+      698: 		SlotId id = self.free_head;
+      699: 		self.free_count--;
+      700: 		self.free_head = entry.next_free;
+      701: 		entry.next_free = INVALID_SLOT_ID;
+      702: 		if (stash_head == INVALID_SLOT_ID) stash_head = id;
+      703: 		else slot_unlocked(self, stash_tail).next_free = id;
+      704: 		stash_tail = id;
+      705: 		stash_count++;
+      706: 		detached_free++;
+      707: 	}
+      708: 	need -= reuse;
+      709: 	for (usz i = 0; i < need; i++)
+      710: 	{
+      711: 		if (self.next_id >= INVALID_SLOT_ID)
+      712: 		{
+      713: 			release_stash_unlocked(self, stash_head, detached_free, minted);
+      714: 			return false;
+      715: 		}
+      716: 		SlotId id = self.next_id;
+      717: 		usz page_index = (usz)id / STABLE_SLOT_PAGE_CAPACITY;
+      718: 		if (page_index >= (usz)self.pages.size)
+      719: 		{
+      720: 			release_stash_unlocked(self, stash_head, detached_free, minted);
+      721: 			return false;
+      722: 		}
+      723: 		StableSlot* entry = slot_unlocked(self, id);
+      724: 		if (!entry)
+      725: 		{
+      726: 			usz slot_index = (usz)id % STABLE_SLOT_PAGE_CAPACITY;
+      727: 			entry = &self.pages[(sz)page_index].slots[slot_index];
+      728: 		}
+      729: 		self.next_id++;
+      730: 		entry.value = { };
+      731: 		entry.generation = 0;
+      732: 		entry.next_free = INVALID_SLOT_ID;
+      733: 		entry.state = SLOT_STATE_FREE;
+      734: 		if (stash_head == INVALID_SLOT_ID) stash_head = id;
+      735: 		else slot_unlocked(self, stash_tail).next_free = id;
+      736: 		stash_tail = id;
+      737: 		stash_count++;
+      738: 		minted++;
+      739: 	}
+      740: 	ulong epoch = ledger.next_epoch++;
+      741: 	if (epoch == 0) { ledger.exhausted = true; release_stash_unlocked(self, stash_head, detached_free, minted); return false; }
+      742: 	if (ledger.next_epoch == 0) ledger.exhausted = true;
+      743: 	ledger.slots[slot] = {
+      744: 		.active = true, .epoch = epoch, .total = pushes, .used = 0,
+      745: 		.stash_head = stash_head, .stash_tail = stash_tail, .stash_count = stash_count,
+      746: 	};
+      747: 	self.reserved_count += pushes;
+      748: 	*out = { .ledger = ledger, .slot = slot, .epoch = epoch };
+      749: 	return true;
+      750: }
+      751: 
+      752: // Return a half-built stash chain on the reserve() failure path, where no
+      753: // ledger entry exists yet. Reused (detached) entries rejoin the main free
+      754: // list; minted entries were never on it — they stay as ordinary FREE slots
+      755: // (visible to later push/reuse, which is correct: they hold no value and
+      756: // their generation-0 state is exactly what erase() would publish).
+      757: fn void release_stash_unlocked(StableSlotArena* self, SlotId head, usz detached_free, usz minted) @private
+      758: {
+      759: 	(void)minted;
+      760: 	while (head != INVALID_SLOT_ID && detached_free > 0)
+      761: 	{
+      762: 		StableSlot* entry = slot_unlocked(self, head);
+      763: 		if (!entry || entry.state != SLOT_STATE_FREE) return;
+      764: 		SlotId next = entry.next_free;
+      765: 		entry.next_free = self.free_head;
+      766: 		self.free_head = head;
+      767: 		self.free_count++;
+      768: 		head = next;
+      769: 		detached_free--;
+      770: 	}
+      771: }
+      772: 
+      773: // Spend one credit: pop one backing entry off this reservation's stash and
+      774: // publish it LIVE with a fresh generation (minted 0->1, reused n->n+1 —
+      775: // identical to push fresh/reuse semantics). A null-ledger handle returns
+      776: // false without dereferencing anything.
+      777: fn bool StableSlotReservation.spend(&self, Type value, SlotRef* out)
+      778: {
+      779: 	if (!self.ledger) return false;
+      780: 	StableSlotArena* arena = reservation_arena(self);
+      781: 	if (!arena) return false;
+      782: 	return arena.spend_reserved(self, value, out);
+      783: }
+      784: 
+      785: // Resolve the owning arena of a reservation handle. The ledger lives and dies
+      786: // with its arena, so the arena pointer stored alongside the ledger at spend/
+      787: // release time is authoritative. Stored per-spend: implemented by scanning is
+      788: // wrong — instead the caller passes the arena explicitly. This helper exists
+      789: // only to keep the null-ledger guard in one place; spend/release below take
+      790: // the arena as the method receiver (&self on the arena).
+      791: fn StableSlotArena* reservation_arena(StableSlotReservation* reservation) @private
+      792: {
+      793: 	if (!reservation || !reservation.ledger) return null;
+      794: 	return reservation_arena_of_ledger(reservation.ledger);
+      795: }
+      796: 
+      797: fn bool StableSlotArena.spend_reserved(&self, StableSlotReservation* reservation, Type value, SlotRef* out)
+      798: {
+      799: 	assert(self.allocator != null, "stable slot arena is not initialized");
+      800: 	if (!reservation || !out) return false;
+      801: 	if (!reservation.ledger || reservation.ledger != self.ledger) return false;
+      802: 	lock_arena(self);
+      803: 	defer unlock_arena(self);
+      804: 	if (!reservation.ledger || reservation.ledger != self.ledger) return false;
+      805: 	if (reservation.slot >= 8) return false;
+      806: 	StableSlotReservationSlot* entry = &self.ledger.slots[reservation.slot];
+      807: 	if (!entry.active || entry.epoch != reservation.epoch || !entry.epoch) return false;
+      808: 	if (entry.used >= entry.total || !entry.stash_count) return false;
+      809: 	if (entry.stash_head == INVALID_SLOT_ID) return false;
+      810: 	SlotId id = entry.stash_head;
+      811: 	StableSlot* slot = slot_unlocked(self, id);
+      812: 	if (!slot || slot.state != SLOT_STATE_FREE || slot.generation == ulong::max) return false;
+      813: 	entry.stash_head = slot.next_free;
+      814: 	if (entry.stash_head == INVALID_SLOT_ID) entry.stash_tail = INVALID_SLOT_ID;
+      815: 	entry.stash_count--;
+      816: 	slot.generation++;
+      817: 	slot.value = value;
+      818: 	slot.next_free = INVALID_SLOT_ID;
+      819: 	slot.state = SLOT_STATE_LIVE;
+      820: 	self.live_count++;
+      821: 	entry.used++;
+      822: 	assert(self.reserved_count > 0, "stable slot arena reserved count underflow");
+      823: 	self.reserved_count--;
+      824: 	*out = { .id = id, .generation = slot.generation };
+      825: 	return true;
+      826: }
+      827: 
+      828: // Return unspent credits: splice the remaining stash chain back onto the main
+      829: // free list in O(1) via the stored tail, deactivate the entry so every copy
+      830: // of this handle fails afterwards, and invalidate this copy. Published slots
+      831: // keep their generations; only unpublished backing entries return. Double
+      832: // release fails; cross-arena release fails the ledger-pointer check.
+      833: fn bool StableSlotReservation.release(&self)
+      834: {
+      835: 	if (!self.ledger) return false;
+      836: 	// The owning arena is the one whose ledger pointer matches. The handle
+      837: 	// does not store the arena (it would go stale on free); instead release
+      838: 	// must be called as arena.release_reservation(&handle).
+      839: 	return false;
+      840: }
+      841: 
+      842: // Owner-bound release: the arena is the method receiver, so a handle can only
+      843: // ever release against the arena it is invoked on — cross-arena release fails
+      844: // the ledger-pointer check. Deactivates the entry (all copies fail after),
+      845: // splices the remaining stash back in O(1), invalidates this handle copy.
+      846: fn bool StableSlotArena.release_reservation(&self, StableSlotReservation* reservation)
+      847: {
+      848: 	assert(self.allocator != null, "stable slot arena is not initialized");
+      849: 	if (!reservation || !reservation.ledger) return false;
+      850: 	lock_arena(self);
+      851: 	defer unlock_arena(self);
+      852: 	if (!reservation.ledger || reservation.ledger != self.ledger) return false;
+      853: 	if (reservation.slot >= 8) return false;
+      854: 	StableSlotReservationSlot* entry = &self.ledger.slots[reservation.slot];
+      855: 	if (!entry.active || entry.epoch != reservation.epoch || !entry.epoch) return false;
+      856: 	usz unspent = entry.total - entry.used;
+      857: 	assert(unspent <= self.reserved_count, "stable slot arena reserved count underflow");
+      858: 	assert(entry.stash_count == unspent, "stable slot arena reservation stash is inconsistent");
+      859: 	if (entry.stash_head != INVALID_SLOT_ID)
+      860: 	{
+      861: 		StableSlot* tail = slot_unlocked(self, entry.stash_tail);
+      862: 		if (!tail || tail.state != SLOT_STATE_FREE) return false;
+      863: 		tail.next_free = self.free_head;
+      864: 		self.free_head = entry.stash_head;
+      865: 		self.free_count += entry.stash_count;
+      866: 	}
+      867: 	self.reserved_count -= unspent;
+      868: 	*entry = { .stash_head = INVALID_SLOT_ID, .stash_tail = INVALID_SLOT_ID };
+      869: 	*reservation = { };
+      870: 	return true;
+      871: }
+      872: 
+      873: fn bool try_reserve_unlocked(StableSlotArena* self, usz pushes) @private
+      874: {
+      875: 	// try_reserve is capacity-only: it guarantees pages exist but grants no
+      876: 	// exclusivity and excludes no ordinary push. Callers needing exclusive
+      877: 	// credits must use reserve(); reserved stash backing is detached from the
+      878: 	// free list, so this path can never hand it out.
+      879: 	usz appended = pushes > self.free_count ? pushes - self.free_count : 0;
+      880: 	if (self.next_id > (SlotId)sz::max
+      881: 		|| appended > (usz)sz::max - (usz)self.next_id) return false;
+      882: 	usz final_id = (usz)self.next_id + appended;
+      883: 	usz required = final_id / STABLE_SLOT_PAGE_CAPACITY;
+      884: 	if (final_id % STABLE_SLOT_PAGE_CAPACITY) required++;
+      885: 	if (required > (usz)sz::max / (usz)StableSlotPage*::size) return false;
+      886: 	SlotId free_id = self.free_head;
+      887: 	usz remaining = pushes < self.free_count ? pushes : self.free_count;
+      888: 	while (remaining)
+      889: 	{
+      890: 		remaining--;
+      891: 		StableSlot* slot = slot_unlocked(self, free_id);
+      892: 		if (!slot || slot.state != SLOT_STATE_FREE
+      893: 			|| slot.generation == ulong::max) return false;
+      894: 		free_id = slot.next_free;
+      895: 	}
+      896: 	if (required > (usz)self.pages.capacity)
+      897: 	{
+      898: 		StableSlotPage**? pending_entries = (StableSlotPage**)alloc::realloc_try(
+      899: 			self.allocator, self.pages.entries,
+      900: 			(sz)required * StableSlotPage*::size);
+      901: 		if (catch pending_entries) { return false; }
+      902: 		StableSlotPage** entries = pending_entries;
+      903: 		self.pages.entries = entries;
+      904: 		self.pages.capacity = (sz)required;
+      905: 	}
+      906: 	while ((usz)self.pages.size < required)
+      907: 	{
+      908: 		StableSlotPage*? pending_page = alloc::new_aligned(self.allocator, StableSlotPage);
+      909: 		if (catch pending_page) { return false; }
+      910: 		StableSlotPage* page = pending_page;
+      911: 		self.pages.entries[self.pages.size++] = page;
+      912: 	}
+      913: 	return true;
+      914: }
+      915: 
+      916: // GP-C05: bounded retirement handoff, bound to one arena at init. offer()
+      917: // accepts only currently-RETIRED generation-matching refs on the bound arena —
+      918: // any other arena fails, so an identical (id, generation) on another arena can
+      919: // never enter this queue. RETIRED ordering is enforced here; the caller's
+      920: // destroy_node-ordered payload/storage/resource disposal must complete BEFORE
+      921: // offer() — the state check cannot prove cleanup, and the contract states that
+      922: // instead of claiming it. Bounded ring (O(1) offer/drain, no shifting):
+      923: // offer() fails when full and rejects duplicates; drain() erases FIFO and
+      924: // stops at the first ref erase() rejects; drop_head() pops a raced head
+      925: // without erasing so the caller can resolve it off-queue and re-drive drain().
+      926: // free() returns false and keeps the queue when entries remain (fail-closed).
+      927: fn bool StableSlotRetirement.init(&self, Allocator allocator, StableSlotArena* arena, usz capacity)
+      928: {
+      929: 	*self = { };
+      930: 	if (!allocator || !arena || arena.allocator == null) return false;
+      931: 	if (!capacity || capacity > (usz)sz::max) return false;
+      932: 	SlotRef[]? pending = alloc::new_array_try(allocator, SlotRef, (sz)capacity);
+      933: 	if (catch pending) return false;
+      934: 	*self = { .allocator = allocator, .arena = arena, .pending = pending, .head = 0, .used = 0 };
+      935: 	return true;
+      936: }
+      937: 
+      938: fn bool StableSlotRetirement.free(&self)
+      939: {
+      940: 	if (!self.allocator) return false;
+      941: 	if (self.used != 0) return false;
+      942: 	alloc::free(self.allocator, self.pending);
+      943: 	*self = { };
+      944: 	return true;
+      945: }
+      946: 
+      947: fn bool StableSlotRetirement.offer(&self, StableSlotArena* arena, SlotRef reference)
+      948: {
+      949: 	if (!self.allocator || !arena || arena.allocator == null) return false;
+      950: 	if (arena != self.arena) return false;
+      951: 	if (self.used >= self.pending.len) return false;
+      952: 	lock_arena(arena);
+      953: 	defer unlock_arena(arena);
+      954: 	if (arena != self.arena) return false;
+      955: 	StableSlot* slot = slot_unlocked(arena, reference.id);
+      956: 	if (!slot || slot.generation != reference.generation
+      957: 		|| slot.state != SLOT_STATE_RETIRED) return false;
+      958: 	usz capacity = self.pending.len;
+      959: 	for (usz i = 0; i < self.used; i++)
+      960: 	{
+      961: 		SlotRef queued = self.pending[(self.head + i) % capacity];
+      962: 		if (queued == reference) return false;
+      963: 	}
+      964: 	self.pending[(self.head + self.used) % capacity] = reference;
+      965: 	self.used++;
+      966: 	return true;
+      967: }
+      968: 
+      969: fn usz StableSlotRetirement.drain(&self)
+      970: {
+      971: 	if (!self.allocator || !self.arena || self.arena.allocator == null) return 0;
+      972: 	usz erased = 0;
+      973: 	while (self.used)
+      974: 	{
+      975: 		usz capacity = self.pending.len;
+      976: 		SlotRef head = self.pending[self.head];
+      977: 		if (!self.arena.erase(head)) break;
+      978: 		self.head = (self.head + 1) % capacity;
+      979: 		self.used--;
+      980: 		erased++;
+      981: 	}
+      982: 	return erased;
+      983: }
+      984: 
+      985: fn bool StableSlotRetirement.drop_head(&self)
+      986: {
+      987: 	if (!self.allocator || !self.arena) return false;
+      988: 	if (!self.used) return false;
+      989: 	usz capacity = self.pending.len;
+      990: 	self.head = (self.head + 1) % capacity;
+      991: 	self.used--;
+      992: 	return true;
+ 446  993: }

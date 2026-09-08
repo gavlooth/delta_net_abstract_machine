@@ -3016,3 +3016,40 @@ earlier all-plan/scaling authorization is unchanged. No external blocker was
 established; this pass produced a plan, not a new execution backend.
 
 Signature: openai-codex/gpt-6-astra
+
+
+## 2026-09-08 — GP-B handoff correction and rejected GP-C arena candidate
+
+The runtime implementation owner attempted a first GP-C arena-service draft after
+GP-B review. The candidate was malformed and failed compilation; it was never
+adopted. The failure included incorrect fresh-page reservation spending, copied
+reservation-handle accounting, missing arena-lifetime authentication, incorrect
+retirement ownership assumptions, and an invalid source assembly boundary. The
+full rejected source and patch are preserved durably under
+`.agents/evidence/gp/candidate/` as `stable_slot_arena.c3.rejected-draft`,
+`arena-draft.rejected.patch`, and `REJECTED-NOT-PASSING.txt`; the temporary
+working copies remain under `/tmp/gp-candidate/`.
+
+Production was restored to the pinned arena source before further work.
+`src/stable_slot_arena.c3` SHA-256 is
+`aabd243545244c448e73946938845d4b52c497c6f093cb8db58fb17dc1dfe3a0`, matching
+`.agents/evidence/gp/baseline/SHA256SUMS-machine.txt`. No candidate API or test
+changes remain in production.
+
+Restoration proof used `set -o pipefail` and recorded compiler status via
+`PIPESTATUS`: `/home/heefoo/.c3/c3c build --safe=yes --single-module=yes -O2`
+returned `BUILD_EXIT=0` and linked a fresh `build/mitos`. Public smoke with that
+fresh binary returned `42` with exit 0 for both `./build/mitos run
+examples/native_math.mitos` and the same program with `--threads 4`.
+
+GP-B was corrected but remains awaiting Main acceptance. B01 now requires a
+dedicated execution-authority epoch for every run, including same arena/root/image
+and configuration, with active/revoked token state and overflow-fail-closed
+validation before arena access. B03 now treats the per-arena mutation version as
+a conservative quick check only: exact touched-record/port stamps and exhaustive
+readiness-changing mutation notifications determine invalidation, so unaffected
+preparations are not permanently globally invalidated. B05 defines `reserved` as
+the count of detached reserved FREE backing slots, not an abstract credit count
+plus backing. The corrected contract is
+`.agents/evidence/gp/contracts/GP-B-corrected.md`. GP-A/B are not accepted; no
+GP-C production behavior, worker routing, or performance claim is made.
