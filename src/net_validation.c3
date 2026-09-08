@@ -393,7 +393,11 @@ fn bool practical_storage_owners_are_unique(Net* net) @private
 
 fn bool validate_net(Net* net)
 {
- return nodes_are_valid(net)
+	if (!net) return false;
+	NetObservationLease lease;
+	if (!net.begin_observation_lease(&lease)) return false;
+	defer net.end_observation_lease(&lease);
+	return nodes_are_valid(net)
   && observable_origins_are_valid(net)
   && interfaces_are_valid(net)
   && ports_have_exactly_one_owner(net)

@@ -156,7 +156,7 @@ struct StableSlotReservation
 // phase. Other threads still take the ordinary mutex path; no shared bypass
 // flag can accidentally grant them unsynchronized slot access.
 tlocal StableSlotArena* coordinator_arena @private;
-
+tlocal bool coordinator_observation_blocked @private;
 fn void StableSlotArena.begin_coordinator(&self)
 {
 	assert(!coordinator_arena, "stable slot coordinator lease cannot nest");
@@ -174,6 +174,46 @@ fn void StableSlotArena.end_coordinator(&self)
 fn bool StableSlotArena.has_coordinator(&self) @inline
 {
 	return coordinator_arena == self;
+}
+
+fn void StableSlotArena.begin_observation_block(&self)
+{
+	assert(self.has_coordinator(),
+		"stable slot observation block requires coordinator lease");
+	assert(!coordinator_observation_blocked,
+		"stable slot observation block cannot nest");
+	coordinator_observation_blocked = true;
+}
+
+fn void StableSlotArena.end_observation_block(&self)
+{
+	assert(self.has_coordinator(),
+		"stable slot observation block requires coordinator lease");
+	assert(coordinator_observation_blocked,
+		"stable slot observation block is not active");
+	coordinator_observation_blocked = false;
+}
+
+fn bool StableSlotArena.begin_observation_lease(&self, bool* owned)
+{
+	if (!owned) return false;
+	*owned = false;
+	if (self.has_coordinator()) return !coordinator_observation_blocked;
+	self.begin_coordinator();
+	*owned = true;
+	return true;
+}
+
+fn void StableSlotArena.end_observation_lease(&self, bool owned)
+{
+	if (owned) self.end_coordinator();
+}
+
+fn bool StableSlotArena.observation_allowed(&self) @inline
+{
+	lock_arena(self);
+	defer unlock_arena(self);
+	return !coordinator_observation_blocked;
 }
 
 fn bool slot_state_is_active(SlotState state) @private
@@ -941,6 +981,8 @@ macro void StableSlotArena.each_snapshot(&self, callback)
 	assert(self.allocator != null, "stable slot arena is not initialized");
 	lock_arena(self);
 	defer unlock_arena(self);
+	assert(!coordinator_observation_blocked,
+		"stable slot observation is blocked during staged graph ownership");
 	for (SlotId id = 0; id < self.next_id; id++)
 	{
 		StableSlot* slot = slot_unlocked(self, id);
@@ -955,6 +997,8 @@ fn StableSlotLifecycle StableSlotArena.lifecycle(&self)
 	assert(self.allocator != null, "stable slot arena is not initialized");
 	lock_arena(self);
 	defer unlock_arena(self);
+	assert(!coordinator_observation_blocked,
+		"stable slot observation is blocked during staged graph ownership");
 
 	assert(self.pages.size >= 0 && self.pages.capacity >= self.pages.size,
 		"stable slot arena page directory metadata is invalid");

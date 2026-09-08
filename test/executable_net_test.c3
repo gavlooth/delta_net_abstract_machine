@@ -3,6 +3,8 @@ module delta_net_abstract_machine::executable_net_test;
 import delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos_storage;
 import std::io;
+import std::atomic::types;
+import std::thread;
 
 fn void assert_net_result(String source, String expected,
  DeltaReductionStatus expected_status = DELTA_REDUCTION_DONE) @private
@@ -167,6 +169,26 @@ fn void bounded_template_abort_does_not_publish_staged_eraser() @test
 	assert(delta_net_abstract_machine::validate_net(&execution.net));
 }
 
+struct StageObserverContext
+{
+	Net* net;
+	Atomic{uint} ready;
+	Atomic{uint} go;
+	Atomic{uint} attempted;
+	Atomic{uint} done;
+}
+
+fn int stage_observer_lifecycle_worker(void* argument)
+{
+	StageObserverContext* context = (StageObserverContext*)argument;
+	context.ready.store(1);
+	while (!context.go.load()) { thread::sleep_ms(1)!!; }
+	context.attempted.store(1);
+	(void)context.net.lifecycle_snapshot();
+	context.done.store(1);
+	return 0;
+}
+
 fn void bounded_reserved_constructor_partial_failures_are_atomic() @test
 {
 	mitos::MitosParseResult parsed = mitos::parse_program(
@@ -192,12 +214,32 @@ fn void bounded_reserved_constructor_partial_failures_are_atomic() @test
 	delta_net_abstract_machine::DeltaNetStageReservation context;
 	assert(execution.prepare_stage_reservation(1, 0, 0, 0, &context));
 	assert(!execution.observation_allowed());
+	assert(!execution.net.nodes.observation_allowed()
+		&& !execution.net.ports.observation_allowed()
+		&& !execution.net.wires.observation_allowed()
+		&& !execution.net.interfaces.observation_allowed());
+	assert(!delta_net_abstract_machine::validate_net(&execution.net));
+	StageObserverContext observer_context = { .net = &execution.net };
+	Thread observer_thread;
+	if (catch observer_thread.create(&stage_observer_lifecycle_worker,
+		&observer_context, { .stack_size = 64 * 1024 }))
+	{ unreachable("failed to start staged observer"); }
+	for (uint i = 0; i < 5000 && !observer_context.ready.load(); i++)
+	{ thread::sleep_ms(1)!!; }
+	assert(observer_context.ready.load() != 0);
+	observer_context.go.store(1);
+	for (uint i = 0; i < 5000 && !observer_context.attempted.load(); i++)
+	{ thread::sleep_ms(1)!!; }
+	assert(observer_context.attempted.load() != 0);
+	assert(observer_context.done.load() == 0);
 	assert(execution.drive(false) == DELTA_REDUCTION_RULE_ERROR);
 	assert(delta_net_abstract_machine::delta_net_stage_new_eraser(
 		&execution.runtime, CHILD, &context)
 		== delta_net_abstract_machine::INVALID_NET_REF);
 	assert(delta_net_abstract_machine::delta_net_stage_reservation_release(
 		&execution.runtime, &context));
+	(void)observer_thread.join();
+	assert(observer_context.done.load() != 0);
 	assert(execution.observation_allowed());
 	execution.runtime.diagnostic.deinit();
 	execution.runtime.failed = false;

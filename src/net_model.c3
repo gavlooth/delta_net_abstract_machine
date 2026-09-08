@@ -227,6 +227,16 @@ struct Net
  mitos_storage::StorageRuntime storage;
 }
 
+// A whole-Net observer lease holds the existing arena mutexes in the same
+// fixed order as the coordinator. It adds no per-arena state.
+struct NetObservationLease
+{
+	bool node_owned;
+	bool port_owned;
+	bool wire_owned;
+	bool interface_owned;
+}
+
 // Stable-boundary accounting view for GP-C01. Each arena snapshot is taken
 // under its own existing mutex; this API is coordinator-facing and must be
 // called at a quiescent boundary, so no mutation may occur between component

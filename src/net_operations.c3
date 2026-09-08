@@ -336,14 +336,47 @@ fn Net* Net.init(&self)
  return self;
 }
 
-// Coordinator-facing stable-boundary view over the four graph arenas. Storage
-// runtime allocations are intentionally not included in `retained_bytes`; its
-// authenticated accounting remains owned by StorageRuntime. Callers must be
-// quiescent for the whole Net while this samples arena mutexes sequentially.
-// This keeps existing per-arena lock semantics and introduces no cross-arena
-// lock.
+// A whole-Net observer lease owns the four existing arena mutexes in fixed
+// node→port→wire→interface order. Lifecycle reads occur under that lease;
+// no new per-arena state or cross-arena registry is introduced.
+fn bool Net.begin_observation_lease(&self, NetObservationLease* lease)
+{
+	if (!lease) return false;
+	*lease = {};
+	if (!self.nodes.begin_observation_lease(&lease.node_owned)) return false;
+	if (!self.ports.begin_observation_lease(&lease.port_owned))
+	{
+		self.end_observation_lease(lease);
+		return false;
+	}
+	if (!self.wires.begin_observation_lease(&lease.wire_owned))
+	{
+		self.end_observation_lease(lease);
+		return false;
+	}
+	if (!self.interfaces.begin_observation_lease(&lease.interface_owned))
+	{
+		self.end_observation_lease(lease);
+		return false;
+	}
+	return true;
+}
+
+fn void Net.end_observation_lease(&self, NetObservationLease* lease)
+{
+	if (!lease) return;
+	self.interfaces.end_observation_lease(lease.interface_owned);
+	self.wires.end_observation_lease(lease.wire_owned);
+	self.ports.end_observation_lease(lease.port_owned);
+	self.nodes.end_observation_lease(lease.node_owned);
+	*lease = {};
+}
 fn NetLifecycleSnapshot Net.lifecycle_snapshot(&self)
 {
+	NetObservationLease lease;
+	assert(self.begin_observation_lease(&lease),
+		"network observation is blocked during staged graph ownership");
+	defer self.end_observation_lease(&lease);
 	NetLifecycleSnapshot snapshot = {
 		.ports = self.ports.lifecycle(),
 		.wires = self.wires.lifecycle(),

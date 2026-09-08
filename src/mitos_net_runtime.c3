@@ -1763,6 +1763,68 @@ fn bool DeltaNetExecution.unbind_interface_reservation(
 }
 
 
+fn void DeltaNetExecution.begin_stage_observation(
+	&self, DeltaNetStageReservation* reservation
+)
+{
+	if (!self.net.nodes.has_coordinator())
+	{
+		self.net.nodes.begin_coordinator();
+		reservation.node_coordinator_owned = true;
+	}
+	self.net.nodes.begin_observation_block();
+	if (!self.net.ports.has_coordinator())
+	{
+		self.net.ports.begin_coordinator();
+		reservation.port_coordinator_owned = true;
+	}
+	self.net.ports.begin_observation_block();
+	if (!self.net.wires.has_coordinator())
+	{
+		self.net.wires.begin_coordinator();
+		reservation.wire_coordinator_owned = true;
+	}
+	self.net.wires.begin_observation_block();
+	if (!self.net.interfaces.has_coordinator())
+	{
+		self.net.interfaces.begin_coordinator();
+		reservation.interface_coordinator_owned = true;
+	}
+	self.net.interfaces.begin_observation_block();
+	reservation.observation_blocked = true;
+}
+
+fn void DeltaNetExecution.end_stage_observation(
+	&self, DeltaNetStageReservation* reservation
+)
+{
+	self.net.interfaces.end_observation_block();
+	if (reservation.interface_coordinator_owned)
+	{
+		self.net.interfaces.end_coordinator();
+		reservation.interface_coordinator_owned = false;
+	}
+	self.net.wires.end_observation_block();
+	if (reservation.wire_coordinator_owned)
+	{
+		self.net.wires.end_coordinator();
+		reservation.wire_coordinator_owned = false;
+	}
+	self.net.ports.end_observation_block();
+	if (reservation.port_coordinator_owned)
+	{
+		self.net.ports.end_coordinator();
+		reservation.port_coordinator_owned = false;
+	}
+	self.net.nodes.end_observation_block();
+	if (reservation.node_coordinator_owned)
+	{
+		self.net.nodes.end_coordinator();
+		reservation.node_coordinator_owned = false;
+	}
+	reservation.observation_blocked = false;
+}
+
 fn bool DeltaNetExecution.prepare_stage_reservation(
 	&self, usz nodes, usz ports, usz wires, usz graph_bytes,
 	DeltaNetStageReservation* out
@@ -1775,6 +1837,7 @@ fn bool DeltaNetExecution.prepare_stage_reservation(
 	*out = {};
 	if (!self.reserve_stage_graph_budget(graph_bytes)) return false;
 	self.staging_active = true;
+	self.begin_stage_observation(out);
 	out.graph_bytes = graph_bytes;
 	bool ok = true;
 	if (nodes)
@@ -1851,6 +1914,7 @@ fn bool delta_net_stage_reservation_release(
 		execution.release_stage_graph_budget(reservation.graph_bytes);
 		reservation.graph_bytes = 0;
 	}
+	if (reservation.observation_blocked) execution.end_stage_observation(reservation);
 	execution.staging_active = false;
 	return ok;
 }

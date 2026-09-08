@@ -181,6 +181,11 @@ struct DeltaNetStageReservation
 	bool node_active;
 	bool port_active;
 	bool wire_active;
+	bool node_coordinator_owned;
+	bool port_coordinator_owned;
+	bool wire_coordinator_owned;
+	bool interface_coordinator_owned;
+	bool observation_blocked;
 	usz graph_bytes;
 }
 
