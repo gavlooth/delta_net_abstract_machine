@@ -3304,3 +3304,25 @@ and the copied reservation token transition accepts `max - 1`, advances to
 current-source layout probe remains `.agents/evidence/gp/gp-c02-layout-probe.txt`.
 
 Signature: openai-codex/gpt-6-astra
+
+## Correction — GP-B05 zero-overhead contract decision pending
+
+Source audit found the literal B05 wording (“storage arenas that never reserve
+pay no ledger overhead”) conflicts with the current three inline C02 fields:
+the measured 24-byte arena delta exists in all arenas, including unused
+storage arenas. Four graph arenas add 96 bytes to `Net`; four storage arenas
+add 96 bytes inside `StorageState`, whose `StorageState::size` is already
+included once by storage quota initialization. The reducer adds graph inline
+bytes and opt-in ledger heap bytes once; it does not charge `Net::size`.
+
+No allocator rewrite was made. Main must choose either a B05 amendment that
+means zero dynamic ledger heap while explicitly accepting the fixed 24-byte
+gateway, or an opt-in service redesign that removes all inline fields without
+introducing a global lookup on ordinary push. The previous copied-algorithm
+terminal proof is superseded by
+`.agents/evidence/gp/gp-c02-source-copy-terminal-probe.txt`: a throwaway copy
+of the current `stable_slot_arena.c3` calls its actual private CAS issuer and
+actual `reserve` token transition, prints both terminal assertions, and exits
+0. No production test hooks remain.
+
+Signature: openai-codex/gpt-6-astra
