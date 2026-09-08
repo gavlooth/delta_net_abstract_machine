@@ -22,6 +22,10 @@ acceptance remain in progress; implementation is not acceptance.
   user authorization supersedes it for CMS-1..7, including CPU scaling (CMS-6) and
   Vulkan end-to-end benefit (CMS-7), under the written DR-08 gates. No DR gate is
   waived or accepted by authorization alone.
+8. The user's subsequent granular-planning instruction preserves the basic Delta
+  abstract-machine implementation and the no-GC approach. The [GP work packages](#granular-execution-plan-gp)
+  refine this roadmap around the existing stable slot arenas; they do not authorize
+  replacing Delta with HVM, replacing the allocator, or weakening language semantics.
 
 ## Approved destination and rejected substitutions
 
@@ -487,6 +491,17 @@ values cannot undo reordered native I/O. Do not speculate, retry, duplicate, or
 coalesce effectful calls merely because arguments match or a continuation is copied.
 Ordinary Delta sharing still applies to a shared pure call and its result.
 
+**INV-ARENA — stable slots, explicit reclamation, no tracing GC.** Keep
+`StableSlotArena`, generation-bearing `SlotRef`/`NetRef`, stable page addresses,
+explicit destruction, and free-list reuse. A stable address alone is not a lifetime
+lease. A retired slot is not reusable until all relevant readers/claims and retained
+resource uses have ended and explicit cleanup has completed. Retain existing
+storage-owner/view accounting; it is not a new graph garbage collector. No moving,
+compacting, mark-sweep, background tracing, or new graph reference-counting collector.
+Existing Delta canonicalization/reachability operations remain semantic operations
+where required by the reference machine; do not turn them into a general allocator
+sweep or remove them merely because they traverse a graph.
+
 ## Milestones and acceptance evidence
 
 A milestone is accepted only with dated, reproducible evidence linked beside its ID:
@@ -550,13 +565,13 @@ in-flight work. Publish initialized allocator slots before queue exposure; forbi
 retained unstable pointers, ABA reuse, and reclamation before all readers/claims end.
 Handle allocation failure without exposing half-rewrites; phase changes require real
 quiescence, not merely an empty queue. Preserve deterministic effect/error commits.
-Any first practical worker-intrinsic experiment must remain String-only: generic
-`delta_net_equal` recursively traverses arrays/constructors and does not fit the
-current bounded job footprint. Claim and revalidate both value nodes and every
-incident boundary, retain storage handles until the wave retires, and publish only
-the precomputed Bool after quiescence. Preserve source-order error precedence,
-generation authentication and sharing/erasure lifetimes; this is a design constraint,
-not an implemented worker capability.
+The earlier first practical worker-intrinsic experiment was deliberately String-only
+and was not retained as a scaling solution. Generic `delta_net_equal` recursively
+traverses arrays/constructors and does not fit the existing bounded job footprint.
+That historical experiment does not permanently restrict new practical work to
+Strings. GP-B/GP-E must establish owned preparation, complete read/write footprints,
+bounded allocation and safe publication before another rule family becomes worker
+eligible. Until then it stays on the existing coordinator path in the same net engine.
 Gate: adversarial overlapping rewrites, allocation/reuse pressure, cancellation, and
 varied worker schedules preserve validated nets and DR-02 observations; ordinary
 recursive/shared workloads visibly perform concurrent redex work without annotations.
@@ -824,31 +839,549 @@ capacity increase. The earlier 128/1,024 pure tail windows remain separate
 from this resource-bearing evidence.
 
 ### CMS-6 — CPU scaling gate (ACTIVE under DR-08 gate, not complete)
-Measurement record first: Nat 64-depth-16 historical source, not a String-copy
-assumption; profiled against serial and the same CPU scheduler at 1/2/4/8 workers.
-Only a measured hot path justifies worker-prepared private-payload transactions.
-No scaling is claimed yet.
-Deliverable: repeatable worker scaling on one substantial net
-workload with full DR-08 accounting. Dependency: DR-03. Acceptance: the DR-08
-CPU-scaling gate as written; method compares identical jobs on a one-worker
-control versus 2/4/8 workers with meaningful end-to-end wall-time/work/memory
-accounting. No thresholds are set here. Non-goals:
-claiming coordinator-work savings or observed
-overlap as scaling.
+The eraser-drain and coordinator stripe-zero experiments are complete, negative
+scaling evidence; neither candidate was adopted. The subsequent attribution is
+coarse because its clocks perturb timing, but it locates substantial coordinator
+frontier/probe work rather than substantial work inside the current tiny commits.
+See `.agents/evidence/cpu-stripe0/` and the literature synthesis.
+
+The next implementation sequence is GP-A through GP-G below, followed by GP-J.
+It preserves the abstract machine and stable arenas, establishes incremental
+admissible work and owned preparation first, then changes work distribution.
+Deliverable: repeatable automatic CPU scaling on a substantial ordinary-source
+net workload. Compare serial reference and the same CPU scheduler at 1/2/4/8
+lanes with actual helper counts, identical inputs/limits, end-to-end wall time,
+work, sharing, memory, and variance. Removing a regression, observed overlap,
+or lower coordinator cost alone does not accept this gate.
 
 ### CMS-7 — Vulkan end-to-end gate (ACTIVE under DR-08 gate, not complete)
-Candidate fixed after baseline: source-first ordinary tree with existing methods.
-Actual work: preserve 64 semantic-step checkpoints/64 kernel cycles; measure a bounded
-8-kernel VkDispatch bundle with compute-to-compute barriers versus a one-submit baseline;
-report checkpoint/kernel-dispatch/queue-submit/fence distinctly; end-to-end benefit must
-beat the fastest applicable CPU on the same job; cold/warm reported separately. No image
-ABI/quota changes. Deliverable: Vulkan end-to-end benefit on one substantial workload
-with cold/warm compilation split from steady-state execution. Dependencies:
-DR-03, DR-06. Acceptance: the DR-08 Vulkan-benefit gate as written; method
-compares identical jobs with meaningful end-to-end wall-time/work/memory
-accounting, not drive-time alone. No thresholds
-are set here. Non-goals: same-backend drive-time savings or
-device-slice execution (DR-05) presented as end-to-end benefit.
+The bounded K1/K8 submission experiment is complete. K8's measured 4.05% warm
+K1-relative improvement is retained, but it remained about 98.9 times slower
+than the fastest same-job CPU control. Host-stage attribution is not GPU timing;
+its later unprovenanced control cannot establish instrumentation overhead.
+Those experiments' fixed shader/ABI/checkpoint constraints remain their historical
+scope, not an instruction to repeat them or a permanent ban on a necessary,
+explicitly versioned backend-internal layout change.
+
+GP-H/GP-I address indexed lifetime management and multi-workgroup execution,
+after their shared contracts and functional prerequisites pass; GP-J accepts
+performance. The abstract-machine rules, language surface, host slot arenas,
+and no-GC requirement remain fixed. Deliverable: actual Vulkan net execution
+beating the fastest applicable honest CPU control on the same substantial
+ordinary-source job, with cold/warm costs, work, sharing and memory reported.
+No CPU fallback, host enumeration of spread alternatives, quota lifting,
+or handwritten leaf-only benchmark may substitute for that result.
+
+## Granular execution plan (GP)
+
+Status: **planned, not implemented or accepted**. This is the user's requested
+high-granularity refinement of DR-03..08 and CMS-6/7, not a second roadmap.
+Every checkbox below is initially open. Planning/document review is not evidence
+that the runtime feature exists. Current all-plan/scaling authorization remains;
+this planning pass itself changes no runtime and runs no benchmarks.
+
+### Preservation boundary and verified starting point
+
+- Keep `net_model.c3`, `net_operations.c3`, `net_allocation.c3`, `reductions.c3`,
+  and `delta_serial.c3` as the basic Delta abstract-machine foundation.
+  Keep an independently usable serial reference; do not make it an adapter to the
+  optimized scheduler or silently change its oracle while comparing candidates.
+- `Net` already owns `StableSlotArena{Node}`, `{Port}`, `{Wire}`, and
+  `{InterfacePort}`. `SlotRef` carries a 64-bit ID and generation. Arena pages
+  contain 256 slots, never move, and are freed only at arena teardown.
+  Source: `src/net_model.c3`, `src/stable_slot_arena.c3`.
+- Existing slot states are FREE, LIVE, CLAIMED, RETIRED. `push` increments the
+  generation on reuse; `retire_claimed` does not put the slot on the free list;
+  `erase` does. `CLAIMED -> LIVE` releases a nonconsumed claim. Erasing a LIVE
+  slot requires coordinator-established quiescence. `try_reserve` reserves page
+  capacity, **not exclusive ownership of particular slots for a worker**.
+- Destruction is semantic, not just allocator bookkeeping: `destroy_node` and
+  `destroy_node_record` release payload/storage obligations before slot reuse.
+  `StorageRuntime` separately uses stable arenas for layouts, records, owners,
+  and views, with authenticated lifetimes. Keep those mechanisms.
+- The current indexed C/GLSL allocator appends nodes, ports, wires and links and
+  marks consumed records dead (`csource/mitos_vulkan_rules.inc`). Do not describe
+  it as already having the host's reusable generational slot lifecycle.
+  GP-H extends that device representation under the same lifetime discipline;
+  it does not transplant a C3 mutex or host pointer into device memory.
+- Keep current Fan/eraser/replicator meanings, variable arity, levels, deltas,
+  polarity, origin assignments, and canonicalization order. Binary-replicator
+  re-encoding, HVM atomic-wire replacement, and wholesale packed-node conversion
+  are **not prerequisites or planned changes in this sequence**. The research
+  identified possibilities, not permission to replace the basic implementation.
+- Preserve native I64, strings, arrays and nominal data rules. No lambda-encoding
+  of native data for benchmark convenience, alternate source evaluator, or
+  whole-program copies per spread branch. Existing finite callee Fan-template
+  instantiation is legitimate and remains the mechanism for entering calls.
+
+### Plan contracts and execution discipline
+
+The names below describe responsibilities, not already-exported APIs:
+
+| Planned object | Minimum information and ownership contract |
+|---|---|
+| Work descriptor | Runtime/image identity; generation-bearing target/dependency refs; admissibility and mutation versions; phase and observable occurrence identity. No unleased raw pointer in a queue. |
+| Owned preparation | One occurrence's immutable observations, read/write footprint, required slots/bytes, result/error contract, and explicitly retained payload/resource leases. Another probe cannot overwrite it. |
+| Reservation | Arena-owned slot/payload credits with a bounded owner, accounting and return path. Capacity reservation alone never grants mutation rights. |
+| Mutation notification | Exact changed references and readiness-affecting metadata versions; bounded fan-out and duplicate handling. It is not a new semantic root or a substitute for generation validation. |
+| Retirement record | Consumed slot generation, completed semantic cleanup, outstanding readers/claims/device/native users, and the condition permitting explicit free-list return. |
+
+Keep scheduler-descriptor states distinct from arena slot states. The intended
+descriptor progression is blocked/ready -> prepared -> reserved -> claimed ->
+executing -> published -> retiring/disposed. Invalidations, cancellation and
+failures have explicit exits at every boundary. This is a specification to
+implement and verify; the existing arena state machine is not silently extended.
+
+Each work package is one independently reviewable deliverable, not necessarily
+one commit. Its scope and acceptance evidence must accompany implementation.
+Within a phase, follow the stated dependencies; an earlier gate must pass before
+dependent optimized behavior becomes active. A failed gate stops adoption of that
+package, not the user's overall CPU/GPU goal.
+
+Only one owner edits any shared file. Arena and notification work may be developed
+independently after GP-B, but `net_operations.c3` integration has one writer.
+Builds, assurance, profiling, and measurements use one exclusive execution lease;
+read-only design/review can run concurrently. Preserve described `jj` history.
+Use existing test conventions and `scripts/run-assurance.sh` when implementation
+changes make it applicable; no assurance run is needed merely to edit this plan.
+
+Every executable proof records actual commands, source/compiler/shader identities,
+configuration, expected observations, raw output, and a conclusion under
+`.agents/evidence/`. Add permanent regressions for plausible contract failures,
+not source-text assertions or tests that only prove wiring.
+
+### GP-A — Freeze preservation and acceptance boundaries
+
+Targets: abstract-machine files above, existing arena/node/runtime contract tests,
+canonical syntax/IR contracts. Dependencies: none. Exit: a reviewed preservation
+matrix and reusable witnesses, not another execution implementation.
+
+- [ ] **GP-A01 — Pin the unchanged reference baseline.** Record the source and
+  artifact identities of the working core/reference, executable templates and
+  current backends. Check: comparisons identify the exact reference; do not rerun
+  preserved experiments merely because a new plan exists.
+- [ ] **GP-A02 — Inventory semantic rule ownership.** List core interactions,
+  canonicalizations and practical rule families with their current mutation and
+  observation boundaries. Check: each operation has a reference entrypoint; none
+  is reclassified as parallel-safe from its name or mathematical confluence alone.
+- [ ] **GP-A03 — Map explicit destruction obligations.** For nodes, ports, wires,
+  interfaces, auxiliaries, stored values, Cells and foreign resources, record who
+  retires, cleans and reuses each allocation. Check: each allocation has an owner
+  and terminal release route; no tracing collector is proposed.
+- [ ] **GP-A04 — Select semantic boundary witnesses.** Reuse the maintained
+  recursion/closures, nominal dispatch, same-origin correlation, Cartesian
+  alternatives, ordered gather, State/Cells and error examples. Check: expected
+  results/effects/errors are written down separately from incidental work counts.
+- [ ] **GP-A05 — Select memory and schedule adversaries.** Reuse stale refs,
+  `retired_slots_become_reusable_only_after_erase`, claim conflicts, allocation
+  failure, cancellation and retained-native cases. Check: each later ownership
+  transition has a witness capable of failing, including generation-slot reuse.
+- [ ] **GP-A06 — Fix honest workload comparisons.** Retain both the CPU
+  64-by-depth-16 witness and the distinct 6,631-step GPU closure witness, plus
+  serial/low-width controls. Check: claimed width is not called intrinsic
+  parallelism; new larger workloads are ordinary source and fixed before tuning,
+  not a repeat of the failed long Tree run or a quota-expanded substitute.
+
+### GP-B — Specify ownership, readiness and observation protocols
+
+Targets: contracts around `delta_cpu.c3`, `delta_serial.c3`,
+`mitos_net_runtime.c3`, effects/host/storage boundaries. Depends: GP-A.
+Exit: state/ownership/ordering tables sufficient to implement C, D and E.
+
+- [ ] **GP-B01 — Define execution-local work descriptors.** Specify identities,
+  generation-bearing refs, phases, occurrence order and dependency versions.
+  Check: old runtime/image descriptors and stale generations cannot become work
+  for a new execution; queued work cannot keep a dead net semantically alive.
+- [ ] **GP-B02 — Define admissibility without changing evaluation.** Separate
+  needed work, safe pure speculation, canonicalization priority, and ordered
+  observations. Check: Mitos eagerness/errors and Delta merge/phase obligations
+  survive; neither HVM eagerness nor lambda weak normalization replaces them.
+- [ ] **GP-B03 — Define complete read and write footprints.** Include boundary
+  endpoints, observed values, storage borrows and metadata versions, not only the
+  consumed pair. Check: two apparently separate redexes with a shared boundary
+  have an explicit conflict or an independently proved compatible access mode.
+- [ ] **GP-B04 — Define preparation ownership transitions.** Specify disposal,
+  invalidation, rebasing/re-preparation, and publication of one occurrence's plan.
+  Check: two preparations can coexist without overwriting borrowed scratch or
+  issuing a host request during a supposedly pure probe.
+- [ ] **GP-B05 — Define shared resource credits.** Account for arena pages,
+  auxiliary/payload bytes, queues, watchers, reservations, plans and retired work.
+  Check: credit conservation holds across success and every failure; worker count
+  does not multiply a global step/node/byte allowance.
+- [ ] **GP-B06 — Define cancellation and ordered failure publication.** Specify
+  how earlier effects/errors dominate later speculative work and how uncommitted
+  plans release ownership. Check: no native effect is issued speculatively,
+  repeated, or undone by pretending that buffered results restore ordering.
+- [ ] **GP-B07 — Define quiescence and servicing progress.** Include running
+  work, producers, notifications, reservations, retirements, native requests and
+  device submissions. Check: empty queues alone never mean DONE; an allocation
+  service or callback cannot deadlock behind claims held by its waiting client.
+- [ ] **GP-B08 — Define bounded local progress and fairness.** Set a quantum in
+  semantic steps and bounded administrative work/bytes, with explicit yield
+  points for large operations. Check: cancellation, the oldest ordered operation
+  and allocator requests cannot be starved by a long local reduction stream.
+
+### GP-C — Extend arena services without replacing arena semantics
+
+Targets: `stable_slot_arena.c3`, `net_allocation.c3`, destruction in
+`net_operations.c3`, `mitos_storage.c3`; existing arena tests in
+`test/node_interaction_test.c3`. Depends: GP-B03..08. Exit: reservations,
+cleanup and reuse have executable evidence before workers allocate through them.
+
+- [ ] **GP-C01 — Expose lifecycle accounting at stable boundaries.** Distinguish
+  live, claimed, retired, free, reserved capacity, retained pages and payload.
+  Check: a decrease in live nodes is not falsely reported as an RSS decrease;
+  reusable capacity and actual retained bytes are reported separately.
+- [ ] **GP-C02 — Specify bulk reservation under existing arena locks.** Define
+  how exclusive per-plan credits/slots are acquired after `try_reserve` provides
+  capacity. Check: two plans cannot spend the same free slots; no new lock-free
+  allocator, relocated page, or raw-pointer lifetime bypass is introduced.
+  Deliver an actual exclusive-reservation mechanism, not a wrapper that merely
+  calls capacity-only `try_reserve`; rollback concerns unpublished work and
+  ownership, not undoing already published generations.
+- [ ] **GP-C03 — Implement private staging and publication boundaries.** Fully
+  initialize reserved records before an authorized observer can discover them.
+  Check: staged state is isolated by the specified claims/observation protocol;
+  adding a slot to LIVE storage is not mistaken for publishing a valid subnet.
+- [ ] **GP-C04 — Implement bounded reservation return paths.** Return unused
+  credits and explicitly destroy staged values on abort. Check: failure at each
+  allocation/staging boundary leaves original connectivity and external leases
+  intact; retained spare page capacity remains truthfully charged.
+- [ ] **GP-C05 — Separate retirement from reuse.** Reuse existing
+  `claim`, `release_claim`, `retire_claimed` and `erase` transitions through a
+  bounded retirement handoff. Check: no FREE transition while readers, claims,
+  native users or device uses remain; reuse changes generation and rejects ABA.
+- [ ] **GP-C06 — Integrate payload and storage disposal.** Preserve the order
+  in `destroy_node`, `destroy_node_record` and authenticated storage release.
+  Check: auxiliaries, inline payloads, owner/view leases and failed-release cases
+  do not leak, double release, or become free-list entries prematurely.
+  Audit and repair cleanup-failure propagation at every affected caller before
+  admitting that rule family. Preserve allocator/deallocator and thread ownership
+  across stealing; route disposal to its owner when the allocator is thread-bound.
+- [ ] **GP-C07 — Verify capacity and generation exhaustion.** Exercise page
+  boundaries, free-list exhaustion, generation maximum and exact byte limits.
+  Check: deterministic refusal precedes partial publication; no wrapping IDs,
+  uncharged staging memory, raised quota or oversized reservation false pass.
+- [ ] **GP-C08 — Verify bounded reuse over repeated reductions.** Exercise
+  repeated allocation/erasure and teardown with retained users. Check: reuse
+  follows the existing explicit lifecycle, page addresses stay stable, teardown
+  waits for users, and no whole-heap reachability collector is needed.
+
+### GP-D — Maintain admissible work incrementally on the existing net
+
+Targets: `delta_cpu_frontier`/`delta_cpu_refresh`, `net_operations.c3`,
+practical mutation boundaries and scheduler-owned metadata. Depends: GP-B;
+use GP-C accounting before enabling additional persistent metadata.
+Exit: single-lane optimized discovery agrees with the independent reference.
+
+- [ ] **GP-D01 — Inventory all readiness-changing mutations.** Cover wiring,
+  node kind/value changes, templates, sharing, erasure, handlers, suspension,
+  native completion and indexed import. Check: direct raw writes are included;
+  an uninstrumented mutation path is a release blocker, not a cache exception.
+- [ ] **GP-D02 — Establish stable-boundary mutation notifications.** Emit
+  changes only after a completed, validated rewrite publication. Check: aborted
+  staging emits no runnable work and successful changes cannot be silently lost.
+- [ ] **GP-D03 — Seed work once from the executable image.** Build initial
+  dependency/admissibility state using current graph semantics. Check: all
+  originally eligible work is discoverable; definitions are not source-evaluated
+  and spread alternatives are not pre-enumerated on the host.
+- [ ] **GP-D04 — Register bounded dependency waiters.** Associate blocked work
+  with generation-bearing dependencies and phase/metadata versions.
+  Check: subscriptions are charged, deduplicated, removable on erasure and not
+  semantic roots; capacity exhaustion has an explicit same-backend outcome.
+- [ ] **GP-D05 — Wake affected work instead of rescanning roots.** Propagate
+  readiness changes and account for delegation/update work separately.
+  Check: unrelated changes do not force whole-frontier reconstruction; lost
+  wake-ups, repeated wake-ups and stale queued entries cannot alter results.
+- [ ] **GP-D06 — Enforce canonicalization and error priorities.** Integrate
+  merge/decay/eraser enablement, eager argument dependencies and occurrence order.
+  Check: local readiness does not authorize a forbidden early commutation or
+  allow a later diagnostic/effect to overtake the earlier required boundary.
+- [ ] **GP-D07 — Invalidate exact affected preparations.** Check captured
+  versions and complete footprints before reuse. Check: unchanged active nodes
+  with rewired boundary ports invalidate the old plan; type/image/handler
+  dependencies are not hidden behind node-generation checks alone.
+- [ ] **GP-D08 — Differentially verify notification completeness.** In an
+  isolated debug oracle, compare maintained admissible work with fresh reference
+  discovery at stable boundaries over mutation/adverse schedules. Check: compare
+  allowed obligations, not identical incidental queue order; no missed live work.
+- [ ] **GP-D09 — Remove steady-state oracle scanning from the optimized path.**
+  Keep the untouched reference as a separate oracle, not a silent hot fallback.
+  Check: the new path exposes scan/update counts and explicit invalidation errors;
+  the prior unadopted eligibility-index proof gaps are actually closed.
+
+### GP-E — Own practical preparation before distributing it
+
+Targets: `delta_cpu.c3:leaf(false)/leaf(true)` boundary, current practical-rule
+modules, executable templates, pure dispatch helpers. Depends: GP-C and GP-D.
+Exit: at least one substantial bounded practical family has an owned plan and
+single-lane equivalence; unsupported families still use their existing net path.
+
+- [ ] **GP-E01 — Classify every practical rule family.** Record read sets,
+  mutations, allocation bounds, retained resources, possible errors and effect
+  behavior. Check: each family is eligible, explicitly ordered, or awaits a named
+  prerequisite; no arithmetic slice is called full practical coverage.
+- [ ] **GP-E02 — Replace the selected family's borrowed scratch contract.**
+  Give each occurrence owned, bounded preparation with explicit disposal.
+  Check: two prepared occurrences coexist, and cancellation/invalidation of one
+  leaves the other and any authenticated host-request identity unaffected.
+- [ ] **GP-E03 — Preserve the existing callee-template mechanism.** Prepare
+  finite Fan instantiation/binding data from the immutable executable image.
+  Check: captures, recursive calls, generic/nominal identities and return contracts
+  agree with reference; neither source AST execution nor whole-program copies appear.
+- [ ] **GP-E04 — Specify local rewrite and reuse recipes.** Separate immutable
+  observations, staging, writes, newly enabled work and explicit destruction.
+  Check: reuse is legal for the exact existing slot/agent state; structural
+  similarity alone never reuses a live Cell, storage lease or foreign authority.
+- [ ] **GP-E05 — Execute owned plans with one lane first.** Use the new
+  discovery/plan path on the same graph and compare with the unchanged reference.
+  Check: values, positioned errors, effects, sharing and resources match; changed
+  administrative counts are explained rather than hidden.
+- [ ] **GP-E06 — Exercise stale-plan and partial-allocation failures.** Intervene
+  between observation, reservation, claim, staging and publication.
+  Check: stale inputs cause disposal/re-preparation or a defined failure before
+  mutation; no half-rewrite, stale pointer, double release or skipped diagnostic.
+- [ ] **GP-E07 — Admit the first useful owned practical family.** Start with
+  bounded pure call/template/constructor work justified by the measured bottleneck,
+  not just tiny pointer splices or a benchmark-specific rule.
+  Check: a work ledger shows that useful preparation/execution moved out of the
+  shared borrowed slot without weakening checks; this alone is not scaling acceptance.
+
+### GP-F — Give CPU workers bounded local reduction streams
+
+Targets: `delta_cpu.c3`, the proven GP-D/GP-E path, arena reservation services.
+Depends: GP-E07. Exit: adversarially correct local-progress CPU execution, with
+same-scheduler one-lane and public-route controls ready for GP-J.
+
+- [ ] **GP-F01 — Define lane and service-thread accounting.** Specify the
+  calling thread's role, actual helper count and allocation-service fairness.
+  Check: the same worker loop is usable at N=1 and N>1; public `--threads 1`
+  remains the serial reference, while the diagnostic CPU1 is clearly separate.
+- [ ] **GP-F02 — Introduce bounded worker-local work bags.** Queue owned
+  descriptors, not unleased pointers or partially constructed subnets.
+  Check: local enqueue/dequeue, empty/full behavior and descriptor disposal are
+  correct and charged before adding stealing.
+- [ ] **GP-F03 — Drain locally within the admitted quantum.** Allow dependent
+  local discovery and practical steps without a global join after each tiny group.
+  Check: stop before exhausting reserved slots/bytes/steps or crossing an unproved
+  boundary; ordered work and allocator-service requests still make progress.
+- [ ] **GP-F04 — Add stealing at explicit transfer boundaries.** Steal only
+  well-formed transferable work and revalidate/claim its complete footprint.
+  Check: no duplicate execution, ownership loss, plan scratch aliasing or transfer
+  of thread-affine resources; a correct locked queue is acceptable initially.
+- [ ] **GP-F05 — Service allocation without arena-lock deadlock.** Refill
+  bounded credits through the existing arena authority, before mutation claims.
+  Check: a worker never waits for a service that needs its held claims; page growth,
+  metadata directory access and external observers follow the preserved arena rules.
+- [ ] **GP-F06 — Publish, notify and retire without premature reuse.** Release
+  completed writes before newly enabled work is observable; batch explicit
+  retirement only under proved lifetime conditions.
+  Check: parked readers and late workers cannot see recycled generations or partial graphs.
+- [ ] **GP-F07 — Verify termination, fairness and cancellation races.** Exercise
+  idle/steal races, pending notifications, blocked allocation, native completions,
+  partial quanta and shutdown. Check: no empty-queue false DONE, lost work,
+  starvation or teardown while a user still retains graph/resource access.
+- [ ] **GP-F08 — Run the CPU ownership correctness campaign.** Cover varied
+  lanes/schedules, overlapping boundaries, stale slots, payloads, quotas and
+  corruption rejection; use applicable TSan/Memcheck checks and assurance.
+  Check: exact semantic/resource observations and truthful lane counts; report
+  unavailable race tooling rather than declaring race freedom.
+
+### GP-G — Cover the ordinary language and effectful boundaries
+
+Targets: existing runtime/values/effects/iteration/host/storage/JIT modules,
+source-free execution and maintained examples. Depends: GP-F functional gate.
+Exit: an explicit whole-language/backend capability ledger, not a pure-only claim.
+
+- [ ] **GP-G01 — Cover closures, recursion and nominal dispatch.** Include
+  captured values, recursive constructors, matches, generic results and ambiguous
+  methods. Check: positioned errors and declared result contracts match; ordinary
+  independent calls progress without user-written parallel annotations.
+- [ ] **GP-G02 — Cover native scalar and aggregate values.** Include I64
+  boundaries, inline/stored strings, arrays and nominal records. Check: stable
+  storage authentication, homogeneity and payload accounting survive; large
+  comparisons remain ordered until a bounded owned implementation is proved.
+- [ ] **GP-G03 — Cover correlated and Cartesian spread work.** Exercise shared
+  origins, independent origins, nested flattening and ordered gather.
+  Check: eager errors/effects and correlation remain exact; increased width is
+  not generated by cloning the program or enumerating alternatives on the host.
+- [ ] **GP-G04 — Cover handlers, State and resumptions.** Exercise lexical
+  ordering, abort, one-shot/multi-shot use and independent immutable snapshots.
+  Check: no replayed effect, cross-branch State leakage or retention cycle caused
+  by scheduling descriptors and waiters.
+- [ ] **GP-G05 — Cover affine Cells and discarded work.** Include one-root
+  transfer, duplicate-root rejection, freeze, recursion and erased branches.
+  Check: exact once-only cleanup after all users retire, with no global tracing
+  sweep introduced to compensate for a missing local ownership notification.
+- [ ] **GP-G06 — Preserve general native-call concurrency.** Exercise compatible
+  pure/reentrant calls, conflicting buffers, ordered I/O and thread-affine calls.
+  Check: compatible calls can overlap without explicit parallel syntax; unknown
+  contracts remain conservative, and no opaque call is internally parallelized by fiat.
+- [ ] **GP-G07 — Cover asynchronous completion and cancellation.** Include
+  completion-before-cancel, cancel-before-completion, duplicate/forged tokens and
+  capacity pressure. Check: libraries, callbacks, buffers and resources remain
+  retained until acknowledged retirement; graph erasure is not native cancellation.
+- [ ] **GP-G08 — Verify execution-route parity and capability reporting.** Run
+  applicable public serial/CPU/JIT/REPL/source-free AOT routes and existing native
+  embeddings. Check: no stale plan/pointer/lease is serialized; unsupported routes
+  are explicit, and unchanged source-free execution does not depend on copied sources.
+
+### GP-H — Give indexed device storage explicit reusable-slot lifetimes
+
+Targets: `delta_vulkan*.c3`, `mitos_vulkan_layout.h`, shared indexed C/GLSL
+allocation/rule/validation code, existing effect/host import boundaries.
+Depends: GP-B contracts and GP-C/GP-D/GP-E single-lane proofs; full GPU adoption
+also depends on GP-G. CPU speedup is not a prerequisite for independent device
+design. Exit: indexed-reference lifecycle parity before concurrent device allocation.
+
+- [ ] **GP-H01 — Inventory retained indexed references.** Cover live edges,
+  queues, eraser indexes, suspended cursors, template links, host aliases and
+  exported/imported boundaries. Check: every reference that can survive retirement
+  has a generation/ownership validation rule; a bare recycled index is insufficient.
+- [ ] **GP-H02 — Specify device slot reservation and explicit free lists.**
+  Preserve the host lifecycle semantics with device-appropriate storage/atomics.
+  Check: reserve/initialize/publish/claim/retire/reuse ordering is defined without
+  a tracing collector, host pointers, or unsupported atomic-width assumptions.
+- [ ] **GP-H03 — Implement bounded node, port and wire reuse in the indexed reference.**
+  Replace append-only exhaustion where explicit retirement permits reuse.
+  Check: stale queued generations fail, live adjacency is preserved, and partial
+  allocation cannot publish a malformed graph; keep core Delta rule meanings unchanged.
+- [ ] **GP-H04 — Account for auxiliary links and payload extents.** Define
+  explicit ownership/reuse for variable-sized runtime storage separately from
+  immutable image metadata. Check: node reuse cannot conceal unbounded link/string
+  growth; every extent, free-list entry and staging buffer is charged.
+- [ ] **GP-H05 — Preserve host/device authority reconciliation.** Keep runtime
+  identities, Cell/resumption ownership and genuine foreign resource leases
+  authenticated across reuse/import. Check: a recycled slot neither resurrects
+  dead authority nor frees resources still used by native/device work.
+- [ ] **GP-H06 — Version only genuinely changed indexed contracts.** If layout
+  or scheduler scratch changes, update producers, validators, consumers and shader
+  checks together. Check: incompatible old modules fail clearly; source-free AOT
+  remains a static image, never a serialization of free lists or live reservations.
+- [ ] **GP-H07 — Verify bounded indexed lifetime behavior.** Compare the indexed
+  reference with host semantics under repeated reuse, tiny capacities, wrap
+  boundaries and failure injection. Check: live/high-water/free/payload growth is
+  explicit; the old status-4 trace-capacity negatives are not silently called fixed.
+
+### GP-I — Execute independent device work across workgroups
+
+Targets: `shaders/delta_net.comp`, shared practical/frontier/scheduler includes,
+`mitos_vulkan_dispatch.inc`, bridge and capability preflight. Depends: GP-H;
+reuse GP-D/GP-E contracts and GP-G language witnesses. Exit: actual device
+execution and ownership proof before claiming Vulkan performance.
+
+- [ ] **GP-I01 — Specify bounded multi-workgroup epochs.** Use kernel boundaries
+  for required grid-wide ordering, not a spin barrier assuming all groups are
+  resident. Check: total admitted steps/resources respect one global allowance,
+  not a per-group copy of it; cancellation/checkpoint semantics remain explicit.
+  Parameterize actual dispatch geometry and partition the formerly single-owner
+  scheduler prefix; merely launching more groups against that shared state is invalid.
+- [ ] **GP-I02 — Partition descriptor queues and scratch by capability.** Keep
+  authoritative graph records in the indexed arena; start with local descriptors
+  and immutable metadata, not escaping shared-memory graph pointers.
+  Check: actual shared-memory limits, queue/storage bounds and atomics are queried;
+  HVM's 96 KiB scratch is not copied onto the current 32 KiB device.
+- [ ] **GP-I03 — Execute the proven pure practical family on device workers.**
+  Port the owned-plan and local-progress protocol, not a host interpreter call.
+  Check: device counters and source-program results prove practical work actually
+  executes outside the old lane-zero-only path.
+  Replace singleton-only practical staging with bounded independently owned
+  candidates. Preserve callback lease transitions; never call the current shared
+  preparation context concurrently just because its inputs look independent.
+- [ ] **GP-I04 — Publish and route newly enabled device work.** Integrate
+  dependency updates, transfer/steal eligibility and stable-slot identities.
+  Check: cross-group producer/consumer visibility, duplicate notification,
+  stale entries and bounded spill/overflow behavior are correct.
+- [ ] **GP-I05 — Apply optional compiler-derived locality hints.** Identify
+  independent recursive work using executable templates and existing source
+  structure, never mandatory user annotations or benchmark names.
+  Check: hints affect placement only; ignoring them preserves results and all
+  sharing/effect contracts. Do not treat hints as proof of available width.
+- [ ] **GP-I06 — Retire only after device and host users quiesce.** Integrate
+  erasure, cancelled work, global queue drain and host/foreign holds.
+  Check: no reuse with in-flight references, no cache/fence/barrier removal,
+  and no local graph view escapes without a proved global identity/publication rule.
+- [ ] **GP-I07 — Verify host boundaries and failure accounting.** Exercise
+  real ready/suspend/fail/cancel native paths plus submit/wait/device failure.
+  Check: original graph publication policy, attempted API counters, poisoned
+  sessions and drain-before-destruction remain correct, without effect replay.
+  Show eligible independent device/host work progressing while another native
+  request is blocked; suspend dependent work without turning every pending
+  ordered occurrence into a global execution stop. Include all existing host,
+  queue and scratch caps in the shared reservation budget.
+- [ ] **GP-I08 — Complete the actual Vulkan semantic/resource matrix.** Use
+  ordinary source, sharing witnesses and supported artifact-loading embeddings.
+  Check: serial/CPU/indexed-reference/device agreement at observable boundaries,
+  explicit remaining capability gaps, and no CPU fallback or leaf-shader-only claim.
+
+### GP-J — Measure, accept and integrate without changing the target
+
+Targets: existing assurance/scripts/examples, canonical capability documentation,
+benchmark evidence and execution-route integration. Depends: applicable CPU
+and/or GPU functional gates above. This phase is executed after implementation,
+not during this planning-only request.
+
+- [ ] **GP-J01 — Repair comparator provenance before new measurements.** Build
+  matched controls from pinned sources/flags and record actual compiler/binary
+  identities. Check: the old BHSA stdout-only control is not reused as a matched
+  timing control; preserve its valid instrumented observations and qualification.
+- [ ] **GP-J02 — Confirm useful work and sharing before timing claims.** Record
+  eligible width, local progress, preparation/scan counts, semantic rewrites and
+  graph/payload growth per workload. Check: reduced bookkeeping is real, no
+  duplicated shared work, and no arithmetic-only or FFI-only stand-in for net scaling.
+- [ ] **GP-J03 — Measure same-scheduler CPU scaling.** Compare CPU1/2/4/8 plus
+  the public serial reference, with rotating paired runs and actual helper counts.
+  Check: report end-to-end wall, distributions/intervals, work and RSS; a faster
+  coordinator-only control or overlap alone cannot accept CMS-6.
+- [ ] **GP-J04 — Measure Vulkan against the fastest honest CPU.** Use the same
+  ordinary-source job, result, limits and current correctness tree.
+  Check: public end-to-end benefit, cold/warm startup split, actual device work,
+  transfers and memory—not K8-relative gain, occupancy or host wait as GPU time.
+- [ ] **GP-J05 — Validate only the profiling needed to explain a result.**
+  Bound observer effect with matched controls; device timestamps, if needed, get
+  their own validity/wrap/availability and lifetime checks.
+  Check: disjoint host intervals, separate device elapsed scopes, no double-counted
+  waits, unprovenanced comparators or repeated unrelated cold/Tree experiments.
+- [ ] **GP-J06 — Run final applicable assurance and route checks.** Run
+  `scripts/run-assurance.sh`, selected race/resource witnesses and actual backend
+  source programs after the chosen implementation settles.
+  Check: no unavailable backend is reported passing; keep core/reference/arena
+  tests and update only contracts that were intentionally changed.
+- [ ] **GP-J07 — Make one evidence-backed cutover and checkpoint.** Remove
+  only obsolete optimized-path scaffolding after proof; retain the basic Delta
+  machine, reference, stable arenas and explicit destructors. Update roadmap,
+  affected docs and the chronological session report; immediately describe the
+  `jj` change and create its successor. Check: CMS-6/7 stay open if their measured
+  gates fail; no partial slice or mere successful build is renamed completion.
+
+### Dependency summary and stopping rules
+
+Primary sequence:
+
+```text
+GP-A -> GP-B -> GP-C + GP-D -> GP-E -> GP-F -> GP-G -> CPU GP-J
+                         \-> GP-H -> GP-I + GP-G parity ---> GPU GP-J
+```
+
+GP-H may be designed after GP-B and implemented once the stated C/D/E proofs
+exist; it need not wait for a positive CPU speedup. Shared mutation boundaries
+are still integrated serially. Each phase's exit evidence is required before
+its dependent optimized path is enabled.
+GPU GP-J requires the GP-G language/effect/resource evidence on the device path
+through GP-I08, not merely a first pure-family demonstration.
+
+Stop adoption on semantic drift, missing mutation coverage, stale-reference or
+reclamation failures, unbounded metadata, changed resource-limit behavior not
+accounted for by the contract, or an invalid benchmark comparison. Keep the last
+working same-net implementation while repairing the failed obligation. Ordered
+rules remaining on a coordinator are explicit scheduling policy, not a second
+evaluator or a silently unavailable language feature.
+
+The plan deliberately does not promise that local queues alone produce speedup.
+It makes the expensive discovery/preparation/allocation work part of the
+ownership protocol while retaining the Delta abstract machine and non-GC arenas.
+Acceptance remains the existing DR-08 behavior, sharing, CPU scaling and Vulkan
+end-to-end gates.
 
 ## Library boundary and change protocol
 

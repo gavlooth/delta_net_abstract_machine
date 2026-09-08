@@ -292,7 +292,7 @@ HVM eagerness (see §6).
 
 ---
 
-## 4. GPU: the one real implementation paper + cost-model frame
+## 4. GPU: an independent implementation case study and cost-model frame
 
 ### [G1] READ (pp 1–13 + refs) — Jiresch, "Towards a GPU-based implementation of interaction nets", EPTCS 143 (DCM 2012 proceedings; journal-style workshop paper dated 2014 in arXiv), pp 41–53. DOI 10.4204/EPTCS.143.4. Peer-reviewed workshop. arXiv:1404.0076. Code: github.com/euschn/ingpu (experimental, CUDA/Thrust).
 - Read: all (§§1–5, Thm 1, Prop 3.7 proof, Figs 1–3, benchmark table, §4.2
@@ -306,10 +306,12 @@ HVM eagerness (see §6).
   equations adjacent to active pairs (needs pointer structure); id-indexed
   array representation for O(1) access (kills sort); atomic-append / parallel-
   scan for variable-size RHS (kills dummy+merge). Status: proposals, no data.
-- Mitos map (strongest GPU corroboration): Mitos's profile (frontier 311/
-  6631 peak 2; warm 2.51 s vs CPU 0.025 s; host wait 1.715 s) is the SAME
-  split Jiresch measured — interaction/commit cheap, discovery/communication
-  dominant, plus available-parallelism starvation on ordinary workloads.
+- Mitos map (cautionary analogy, not matched device-stage attribution):
+  the measured GPU fixture exposed 311 parallel steps out of 6631 and peak
+  claims 2; its 1.715 s host wait does not identify device communication,
+  discovery, or interaction time. Jiresch's Ackermann result motivates
+  checking those costs and available work, but does not establish the same
+  breakdown or inherent parallelism limit for Mitos.
   Transferable: equation-vector + bulk phases ONLY for high-parallelism
   workloads; id-indexed representation; interface-adjacent communication;
   atomics/scan for variable RHS. NOT transferable: CUDA/Thrust specifics to
@@ -329,7 +331,8 @@ HVM eagerness (see §6).
 ### [G3] From Taelin worker (no duplication; pointer only)
 - HVM2 CUDA: 128×128 threads, per-thread high/low bags, block-local shared
   memory + LEAK, recursive-priority (!) anti-divergence marks, repeated kernel
-  launches (no global barrier), ~500M-node/4GB + 24-bit-int limits, peaks as
+  launches (kernel boundaries synchronize; no in-kernel grid barrier is assumed),
+  ~500M-node/4GB + 24-bit-int limits, peaks as
   shader/tree-map demos with "TODO: benchmarks". CUDA/NVIDIA-only; Bend
   issue #341 (OpenCL/Vulkan/Metal request) open. HVM limits Main read:
   full-cloning unsound with one DUP; ultra-eager; REFs lazily guard branches;

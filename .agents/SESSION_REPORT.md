@@ -2967,3 +2967,52 @@ Concrete architecture conclusion: Mitos parallelizes narrow ~1.3 ms commit spans
 No new benchmarks; no runtime code changed. Next design (NOT implemented): persistent admissible-work/dependency bookkeeping + worker-owned bounded local progress/allocation/publication, then GPU multi-block with explicit quiescence — each with stated proof obligations. CMS-6/CMS-7 remain UNACCEPTED. This request was research-only; no further implementation was performed. The earlier user authorization to complete the roadmap and scaling is unchanged.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-08 — Granular Delta-preserving implementation plan
+
+Objective: fulfill the user's request for a very high-granularity plan while
+keeping the basic Delta abstract machine, no-GC memory management and existing
+slot arenas. Workspace: `/home/heefoo/Documents/code/c3-experiments/mito`.
+
+Updated the canonical `docs/DELTA_RUNTIME_PLAN.md` with INV-ARENA and 76 unchecked
+GP work packages in ten phases. Each phase names source targets, dependencies
+and an exit gate; each package specifies work and observable acceptance evidence.
+The sequence covers preservation, ownership contracts, arena reservations/reuse,
+incremental readiness, owned practical preparation, CPU local progress, full
+language/native lifecycle coverage, indexed device reuse, multi-workgroup Vulkan,
+and honest performance/cutover gates. Historical String-only and K8 experiment
+constraints are identified as historical, not permanent restrictions.
+
+Source inspection verified that Net nodes/ports/wires/interfaces already use
+StableSlotArena, with 256-slot stable pages, generation-bearing references,
+FREE/LIVE/CLAIMED/RETIRED states, explicit retirement and free-list reuse.
+`try_reserve` reserves capacity, not exclusive worker slots. Payload destruction
+must precede reuse. Indexed C/GLSL currently appends records and marks them dead;
+device reusable-slot semantics remain future work, not a completed capability.
+No tracing/moving/compacting/new graph-RC collector or core-calculus replacement
+is planned. Existing semantic canonicalization is preserved.
+
+Two bounded read-only reviews informed explicit reservation, cleanup-failure
+propagation, allocator-thread ownership, actual dispatch geometry, independent
+progress during native waits, and full GP-G parity before GPU acceptance.
+The reviews sometimes treated planned capabilities as if already implemented;
+the roadmap explicitly keeps all 76 packages unchecked.
+
+Also corrected the remaining research-note claim that Mitos had the same device
+phase split as Jiresch: the relationship is an analogy, not measured device
+attribution; kernel boundaries, not in-kernel grid barriers, synchronize HVM GPU
+phases.
+
+Verification: source reads and targeted searches; Python structural checks passed
+for 76 unique contiguous package IDs, defined package references and balanced
+fenced blocks. No runtime source, tests, builds or benchmarks changed or ran.
+Planning deliverable coverage: complete for the requested CPU/GPU implementation
+sequence and preservation constraints. Runtime implementation coverage in this
+pass: 0%. CMS-6 and CMS-7 remain unaccepted.
+
+Next action: implement GP-A/GP-B contracts and witnesses before dependent runtime
+changes; use the existing arenas and independent reference throughout. The
+earlier all-plan/scaling authorization is unchanged. No external blocker was
+established; this pass produced a plan, not a new execution backend.
+
+Signature: openai-codex/gpt-6-astra
