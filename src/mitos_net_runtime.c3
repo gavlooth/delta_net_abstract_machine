@@ -394,15 +394,63 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
  usz count = (usz)prototype.ports.next_id;
  if (count > 16_000_000 || stage.nodes.len - stage.used < prototype.nodes.live_count)
  { delta_net_fail(runtime, "template instantiation exceeds its bounded staging capacity"); return false; }
+ usz payload_bytes = 0;
+ for (SlotId id = 0; id < prototype.nodes.next_id; id++)
+ {
+  if (!prototype.nodes.contains_id(id)) { continue; }
+  Node* source = prototype.nodes.get_ref_id(id);
+  usz references = 0;
+  if (source.type == REPLICATOR) { references = source.agent.replicator.auxiliaries.len; }
+  else if (is_practical_agent_type(source.type))
+  {
+   references = source.agent.practical.auxiliaries.len;
+   if (source.agent.practical.text.len > usz::max - payload_bytes)
+   { delta_net_fail(runtime, "template payload byte accounting overflow"); return false; }
+   payload_bytes += source.agent.practical.text.len;
+  }
+  if (references > usz::max / (usz)NetRef::size
+   || references * (usz)NetRef::size > usz::max - payload_bytes)
+  { delta_net_fail(runtime, "template auxiliary byte accounting overflow"); return false; }
+  payload_bytes += references * (usz)NetRef::size;
+ }
+ usz graph_bytes = payload_bytes;
+ usz[3] additions = {
+  runtime.execution ? runtime.execution.net.nodes.additional_retained_bytes(prototype.nodes.live_count) : 0,
+  runtime.execution ? runtime.execution.net.ports.additional_retained_bytes(prototype.ports.live_count) : 0,
+  runtime.execution ? runtime.execution.net.wires.additional_retained_bytes(prototype.wires.live_count) : 0
+ };
+ foreach (addition : additions)
+ {
+  if (addition == usz::max || addition > usz::max - graph_bytes)
+  { delta_net_fail(runtime, "template graph byte accounting overflow"); return false; }
+  graph_bytes += addition;
+ }
+ if (count > usz::max / (usz)NetRef::size
+  || count * (usz)NetRef::size > usz::max - graph_bytes)
+ { delta_net_fail(runtime, "template port-map byte accounting overflow"); return false; }
+ graph_bytes += count * (usz)NetRef::size;
+ if (stage.nodes.len > usz::max / (usz)NetRef::size
+  || (usz)stage.nodes.len * (usz)NetRef::size > usz::max - graph_bytes)
+ { delta_net_fail(runtime, "template staging byte accounting overflow"); return false; }
+ graph_bytes += (usz)stage.nodes.len * (usz)NetRef::size;
+ if (runtime.execution && !stage.reservation)
+ {
+  if (!runtime.execution.prepare_stage_reservation(
+   prototype.nodes.live_count, prototype.ports.live_count,
+   prototype.wires.live_count, graph_bytes, &stage.owned_reservation))
+  { delta_net_fail(runtime, "template graph reservation rejected"); return false; }
+  stage.reservation = &stage.owned_reservation;
+  stage.owns_reservation = true;
+ }
  NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)count);
  if (catch allocation) { delta_net_fail(runtime, "could not allocate template port mapping"); return false; }
  NetRef[] ports = allocation;
  defer alloc::free(runtime.allocator, ports);
  foreach (&port : ports) { *port = INVALID_NET_REF; }
  ports[prototype.interfaces.get_ref(root).port.id] = destination;
- if (!net.nodes.try_reserve(prototype.nodes.live_count)
+ if (!stage.reservation && (!net.nodes.try_reserve(prototype.nodes.live_count)
   || !net.ports.try_reserve(prototype.ports.live_count)
-  || !net.wires.try_reserve(prototype.wires.live_count))
+  || !net.wires.try_reserve(prototype.wires.live_count)))
  { delta_net_fail(runtime, "could not reserve finite template records"); return false; }
  for (SlotId id = 0; id < prototype.nodes.next_id; id++)
  {
@@ -415,18 +463,29 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
   switch (source.type)
   {
   case FAN:
-   copy = stage.keep(delta_net_new_fan(runtime,
-    prototype.ports.get_ref(source.agent.fan.principal).polarity));
+   copy = stage.keep(stage.reservation
+    ? delta_net_stage_new_fan(runtime,
+      prototype.ports.get_ref(source.agent.fan.principal).polarity, stage.reservation)
+    : delta_net_new_fan(runtime,
+      prototype.ports.get_ref(source.agent.fan.principal).polarity));
    if (copy == INVALID_NET_REF) { return false; }
    ports[source.agent.fan.left.id] = net.nodes.get_ref(copy).agent.fan.left;
    ports[source.agent.fan.right.id] = net.nodes.get_ref(copy).agent.fan.right;
   case ERASER:
-   copy = stage.keep(delta_net_new_eraser(runtime,
-    prototype.ports.get_ref(source.agent.eraser.principal).polarity));
+   copy = stage.keep(stage.reservation
+    ? delta_net_stage_new_eraser(runtime,
+      prototype.ports.get_ref(source.agent.eraser.principal).polarity, stage.reservation)
+    : delta_net_new_eraser(runtime,
+      prototype.ports.get_ref(source.agent.eraser.principal).polarity));
   case REPLICATOR:
    Replicator* rep = &source.agent.replicator;
-   copy = stage.keep(delta_net_new_replicator(runtime, (usz)rep.auxiliaries.len,
-    prototype.ports.get_ref(rep.principal).polarity, rep.delta_level, rep.observable, rep.origin));
+   copy = stage.keep(stage.reservation
+    ? delta_net_stage_new_replicator(runtime, (usz)rep.auxiliaries.len,
+      prototype.ports.get_ref(rep.principal).polarity, rep.delta_level,
+      rep.observable, rep.origin, stage.reservation)
+    : delta_net_new_replicator(runtime, (usz)rep.auxiliaries.len,
+      prototype.ports.get_ref(rep.principal).polarity, rep.delta_level,
+      rep.observable, rep.origin));
    if (copy == INVALID_NET_REF) { return false; }
    net.nodes.get_ref(copy).agent.replicator.status = rep.status;
    old_aux = rep.auxiliaries;
@@ -436,8 +495,11 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
     || source.agent.practical.storage != mitos_storage::INVALID_STORAGE_HANDLE)
    { delta_net_fail(runtime, "executable templates cannot contain live storage authority"); return false; }
    PracticalAgent* data = &source.agent.practical;
-   copy = stage.keep(delta_net_new_agent(runtime, source.type, (usz)data.auxiliaries.len,
-    data.type_id, data.payload, data.descriptor));
+   copy = stage.keep(stage.reservation
+    ? delta_net_stage_new_agent(runtime, source.type, (usz)data.auxiliaries.len,
+      data.type_id, data.payload, data.descriptor, stage.reservation)
+    : delta_net_new_agent(runtime, source.type, (usz)data.auxiliaries.len,
+      data.type_id, data.payload, data.descriptor));
    if (copy == INVALID_NET_REF) { return false; }
    PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
    NetRef principal = target.principal;
@@ -475,19 +537,21 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
   if ((usz)wire.a.id >= count || (usz)wire.b.id >= count
    || ports[wire.a.id] == INVALID_NET_REF || ports[wire.b.id] == INVALID_NET_REF)
   { delta_net_fail(runtime, "template contains an unmapped boundary"); return false; }
-  connect(net, ports[wire.a.id], ports[wire.b.id]);
+  if ((stage.reservation
+   ? delta_net_stage_connect(runtime, net, ports[wire.a.id], ports[wire.b.id], stage.reservation)
+   : connect(net, ports[wire.a.id], ports[wire.b.id])) == INVALID_NET_REF)
+  { delta_net_fail(runtime, "template wire reservation was exhausted"); return false; }
  }
  return true;
 }
-
 fn bool delta_net_instantiate(DeltaNetRuntime* runtime, Net* prototype, NetRef root, NetRef destination)
 {
  DeltaNetStage stage;
  if (!stage.init(runtime, prototype.nodes.live_count)) { return false; }
- defer stage.deinit();
- if (!delta_net_stage_template(runtime, &stage, prototype, root, destination)) { return false; }
- stage.committed = true;
- return true;
+ bool ok = delta_net_stage_template(runtime, &stage, prototype, root, destination);
+ if (ok) { stage.committed = true; }
+ stage.deinit();
+ return ok && stage.cleanup_ok && !runtime.failed;
 }
 
 
@@ -1380,6 +1444,7 @@ struct DeltaNetExecution
 	stable_slot_arena::StableSlotReservationService{Node}* node_reservations;
 	stable_slot_arena::StableSlotReservationService{InterfacePort}* interface_reservations;
 	usz reservation_metadata_committed;
+	usz staged_graph_bytes;
 	// Owns immutable linked kernels/device across host boundaries; no graph lease
 	// survives a reduction. Host workers must stop before this session is freed.
 	DeltaVulkanSession vulkan_session;
@@ -1402,7 +1467,7 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
  self.net.init();
  self.initialized = true;
  self.runtime = { .allocator = allocator, .program = &self.metadata, .image = image,
-  .net = &self.net, .next_origin = (ulong)1 << 63 };
+  .net = &self.net, .execution = self, .next_origin = (ulong)1 << 63 };
  self.config = { .max_steps = 10_000_000, .max_nodes = 2_000_000,
   .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime,
   .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite,
@@ -1427,7 +1492,9 @@ fn bool DeltaNetExecution.reserve_reservation_budget(&self, usz bytes)
 	if (graph_storage_bytes > available) return false;
 	available -= graph_storage_bytes;
 	if (self.reservation_metadata_committed > available
-		|| bytes > available - self.reservation_metadata_committed) return false;
+		|| self.staged_graph_bytes > available - self.reservation_metadata_committed
+		|| bytes > available - self.reservation_metadata_committed - self.staged_graph_bytes)
+	{ return false; }
 	self.reservation_metadata_committed += bytes;
 	return true;
 }
@@ -1437,6 +1504,29 @@ fn void DeltaNetExecution.release_reservation_budget(&self, usz bytes)
 	assert(self.reservation_metadata_committed >= bytes,
 		"reservation budget accounting underflow");
 	self.reservation_metadata_committed -= bytes;
+}
+
+fn bool DeltaNetExecution.reserve_stage_graph_budget(&self, usz bytes)
+{
+	usz host_bytes = self.host.retained_bytes();
+	if (host_bytes > self.config.max_metadata_bytes) return false;
+	usz available = self.config.max_metadata_bytes - host_bytes;
+	usz graph_storage_bytes;
+	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)) return false;
+	if (graph_storage_bytes > available) return false;
+	available -= graph_storage_bytes;
+	if (self.reservation_metadata_committed > available
+		|| self.staged_graph_bytes > available - self.reservation_metadata_committed
+		|| bytes > available - self.reservation_metadata_committed - self.staged_graph_bytes)
+	{ return false; }
+	self.staged_graph_bytes += bytes;
+	return true;
+}
+
+fn void DeltaNetExecution.release_stage_graph_budget(&self, usz bytes)
+{
+	assert(self.staged_graph_bytes >= bytes, "staged graph budget accounting underflow");
+	self.staged_graph_bytes -= bytes;
 }
 
 fn bool DeltaNetExecution.ensure_port_reservations(&self)
@@ -1664,6 +1754,95 @@ fn bool DeltaNetExecution.unbind_interface_reservation(
 	return true;
 }
 
+
+fn bool DeltaNetExecution.prepare_stage_reservation(
+	&self, usz nodes, usz ports, usz wires, usz graph_bytes,
+	DeltaNetStageReservation* out
+)
+{
+	if (!out || out.node_active || out.port_active || out.wire_active
+		|| out.node_binding.service || out.port_binding.service || out.wire_binding.service)
+	{ return false; }
+	*out = {};
+	if (!self.reserve_stage_graph_budget(graph_bytes)) return false;
+	out.graph_bytes = graph_bytes;
+	bool ok = true;
+	if (nodes)
+	{
+		ok = self.bind_node_reservation(&self.net.nodes, 1, &out.node_binding)
+			&& self.node_reservations.reserve(&out.node_binding, nodes, &out.nodes);
+		out.node_active = ok;
+	}
+	if (ok && ports)
+	{
+		ok = self.bind_port_reservation(&self.net.ports, 1, &out.port_binding)
+			&& self.port_reservations.reserve(&out.port_binding, ports, &out.ports);
+		out.port_active = ok;
+	}
+	if (ok && wires)
+	{
+		ok = self.bind_wire_reservation(&self.net.wires, 1, &out.wire_binding)
+			&& self.wire_reservations.reserve(&out.wire_binding, wires, &out.wires);
+		out.wire_active = ok;
+	}
+	if (!ok)
+	{
+		(void)delta_net_stage_reservation_release(&self.runtime, out);
+		return false;
+	}
+	return true;
+}
+
+fn bool delta_net_stage_reservation_release(
+	DeltaNetRuntime* runtime, DeltaNetStageReservation* reservation
+)
+{
+	if (!runtime || !runtime.execution || !reservation) return false;
+	DeltaNetExecution* execution = runtime.execution;
+	bool ok = true;
+	if (reservation.node_active)
+	{
+		if (!execution.node_reservations
+			|| !execution.node_reservations.release(&reservation.node_binding, &reservation.nodes))
+		{ ok = false; }
+		reservation.node_active = false;
+	}
+	if (reservation.port_active)
+	{
+		if (!execution.port_reservations
+			|| !execution.port_reservations.release(&reservation.port_binding, &reservation.ports))
+		{ ok = false; }
+		reservation.port_active = false;
+	}
+	if (reservation.wire_active)
+	{
+		if (!execution.wire_reservations
+			|| !execution.wire_reservations.release(&reservation.wire_binding, &reservation.wires))
+		{ ok = false; }
+		reservation.wire_active = false;
+	}
+	if (reservation.node_binding.service)
+	{
+		if (!execution.unbind_node_reservation(&reservation.node_binding)) ok = false;
+		reservation.node_binding = {};
+	}
+	if (reservation.port_binding.service)
+	{
+		if (!execution.unbind_port_reservation(&reservation.port_binding)) ok = false;
+		reservation.port_binding = {};
+	}
+	if (reservation.wire_binding.service)
+	{
+		if (!execution.unbind_wire_reservation(&reservation.wire_binding)) ok = false;
+		reservation.wire_binding = {};
+	}
+	if (reservation.graph_bytes)
+	{
+		execution.release_stage_graph_budget(reservation.graph_bytes);
+		reservation.graph_bytes = 0;
+	}
+	return ok;
+}
 
 // Select Vulkan once, before any drive can publish work. Shader storage is
 // borrowed only by this call; no caller mutation can replace retained pipelines.

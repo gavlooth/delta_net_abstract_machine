@@ -297,6 +297,33 @@ fn bool try_reserve_unlocked(StableSlotArena* self, usz pushes) @private
 	return true;
 }
 
+// Predicts the retained arena bytes that a bounded coordinator reservation may
+// add. It does not mutate the arena; callers can charge the delta globally
+// before invoking try_reserve or a typed slot reservation.
+fn usz StableSlotArena.additional_retained_bytes(&self, usz pushes)
+{
+	if (!self.allocator) return usz::max;
+	lock_arena(self);
+	defer unlock_arena(self);
+	usz appended = pushes > self.free_count ? pushes - self.free_count : 0;
+	if (self.next_id > (SlotId)sz::max || appended > usz::max - (usz)self.next_id) return usz::max;
+	usz final_id = (usz)self.next_id + appended;
+	usz required = final_id / STABLE_SLOT_PAGE_CAPACITY;
+	if (final_id % STABLE_SLOT_PAGE_CAPACITY) required++;
+	if (required > usz::max / (usz)StableSlotPage::size) return usz::max;
+	usz page_delta = required > (usz)self.pages.size
+		? (required - (usz)self.pages.size) * (usz)StableSlotPage::size : 0;
+	usz pointer_delta = 0;
+	if (required > (usz)self.pages.capacity)
+	{
+		usz pointer_count = required - (usz)self.pages.capacity;
+		if (pointer_count > usz::max / (usz)StableSlotPage*::size) return usz::max;
+		pointer_delta = pointer_count * (usz)StableSlotPage*::size;
+	}
+	if (page_delta > usz::max - pointer_delta) return usz::max;
+	return page_delta + pointer_delta;
+}
+
 fn bool StableSlotReservationService.init(
 	&self, Allocator allocator = mem, usz record_capacity = 4,
 	usz metadata_budget_bytes = usz::max

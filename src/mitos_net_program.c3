@@ -122,16 +122,17 @@ struct DeltaNetCompileResult
 // Pending computation and values remain in the mutable Net.
 struct DeltaNetRuntime
 {
- Allocator allocator;
- mitos::DeltaProgram* program;
- DeltaExecutableImage* image;
- Net* net;
- DeltaNetEffectControl* effects;
- DeltaHostService* host;
- mitos::MitosDiagnostic diagnostic;
- bool failed;
- // Runtime-only origin allocator; source assignment origins are unchanged.
- ulong next_origin;
+	Allocator allocator;
+	mitos::DeltaProgram* program;
+	DeltaExecutableImage* image;
+	Net* net;
+	DeltaHostService* host;
+	DeltaNetEffectControl* effects;
+	DeltaNetExecution* execution;
+	mitos::MitosDiagnostic diagnostic;
+	bool failed;
+	// Runtime-only origin allocator; source assignment origins are unchanged.
+	ulong next_origin;
 }
 
 fn bool DeltaNetCompileResult.ok(&self)

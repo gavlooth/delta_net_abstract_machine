@@ -1,0 +1,7 @@
+$ ./build/mitos run examples/native_math.mitos
+42
+SERIAL_EXIT=0
+$ ./build/mitos run examples/native_math.mitos --threads 4
+42
+CPU4_EXIT=0
+PIPE_EXIT=0

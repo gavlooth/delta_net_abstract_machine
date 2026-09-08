@@ -1,0 +1,230 @@
+assurance: build
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+Program linked to executable 'build/mitos'.
+assurance: C3 regression suite
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::executable_net_test::bounded_template_abort_does_not_publish_staged_eraser .................................. [PASS] (38.42ms)
+Testing delta_net_abstract_machine::executable_net_test::bounded_template_budget_abort_preserves_graph_and_leases ............................... [PASS] (36.85ms)
+Testing delta_net_abstract_machine::executable_net_test::closed_lambda_captures_keep_spread_correlation ......................................... [PASS] (38.11ms)
+Testing delta_net_abstract_machine::executable_net_test::dynamic_result_failure_releases_execution_safely ....................................... [PASS] (31.48ms)
+Testing delta_net_abstract_machine::executable_net_test::handler_return_binds_complete_effectful_spread ......................................... [PASS] (40.28ms)
+Testing delta_net_abstract_machine::executable_net_test::source_calls_compute_by_fan_substitution ............................................... [PASS] (32.20ms)
+Testing delta_net_abstract_machine::modules_test::missing_source_file_reports_failure_without_invalid_free ...................................... [PASS] (145.45us)
+Testing delta_net_abstract_machine::modules_test::source_modules_alias_independent_method_identity_rejects_duplicates ........................... [PASS] (2.49ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_artifact_failure_retains_imported_origin ....................................... [PASS] (34.22ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_builtin_declarations_retain_core_dispatch_identity ............................. [PASS] (35.43ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_diamond_aliases_preserve_private_helper_scope .................................. [PASS] (34.17ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_generic_type_values_capture_the_loaded_lexical_scope ........................... [PASS] (31.93ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_iteration_artifact_runs_without_source_files ................................... [PASS] (45.05ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_lexical_alias_shadowing_never_resolves_global_import ........................... [PASS] (1.79ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_owned_nominal_head_allows_imported_generic_extension ........................... [PASS] (39.99ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_qualified_effects_cross_library_function_boundaries ............................ [PASS] (33.35ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_qualified_pattern_arms_keep_constructor_identity ............................... [PASS] (34.69ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_raw_parser_cannot_discard_imports .............................................. [PASS] (548.69us)
+Testing delta_net_abstract_machine::modules_test::source_modules_reject_cycles_and_duplicate_module_identities .................................. [PASS] (3.46ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_reject_private_access_and_report_imported_file ................................. [PASS] (1.74ms)
+Testing delta_net_abstract_machine::modules_test::source_modules_same_spelling_types_remain_nominally_distinct .................................. [PASS] (35.40ms)
+Testing delta_net_abstract_machine::node_interaction_test::bounded_cpu_waves_preserve_resumable_collector_wires ................................. [PASS] (1.56ms)
+Testing delta_net_abstract_machine::node_interaction_test::cartesian_reductions_preserve_reuse_and_payload_accounting ........................... [PASS] (312.84us)
+Testing delta_net_abstract_machine::node_interaction_test::destroy_node_removes_owned_ports_and_incident_wires .................................. [PASS] (68.56us)
+Testing delta_net_abstract_machine::node_interaction_test::destroying_a_stored_array_releases_its_lease_immediately ............................. [PASS] (115.72us)
+Testing delta_net_abstract_machine::node_interaction_test::equal_replicators_annihilate_for_each_endpoint_order_and_polarity .................... [PASS] (292.56us)
+Testing delta_net_abstract_machine::node_interaction_test::equal_stored_array_payloads_consume_the_pair_and_release_leases ...................... [PASS] (128.43us)
+Testing delta_net_abstract_machine::node_interaction_test::eraser_eraser_interaction_removes_both_agents ........................................ [PASS] (64.51us)
+Testing delta_net_abstract_machine::node_interaction_test::eraser_fan_interaction_replaces_branches_with_erasers ................................ [PASS] (67.85us)
+Testing delta_net_abstract_machine::node_interaction_test::eraser_replicator_interaction_erases_each_auxiliary .................................. [PASS] (68.77us)
+Testing delta_net_abstract_machine::node_interaction_test::fan_eraser_interaction_replaces_branches_with_erasers ................................ [PASS] (67.21us)
+Testing delta_net_abstract_machine::node_interaction_test::fan_fan_interaction_splices_matching_auxiliaries_when_endpoint_order_is_reversed ..... [PASS] (75.06us)
+Testing delta_net_abstract_machine::node_interaction_test::fan_fan_interaction_splices_matching_auxiliary_wires ................................. [PASS] (74.59us)
+Testing delta_net_abstract_machine::node_interaction_test::fan_replicator_interaction_copies_replicator_across_fan .............................. [PASS] (82.76us)
+Testing delta_net_abstract_machine::node_interaction_test::graph_constructors_populate_owned_ports_and_metadata ................................. [PASS] (66.33us)
+Testing delta_net_abstract_machine::node_interaction_test::identical_live_storage_owner_alias_pair_is_rejected_atomically ....................... [PASS] (127.84us)
+Testing delta_net_abstract_machine::node_interaction_test::inactive_wire_rejects_each_endpoint_back_reference_mismatch .......................... [PASS] (148.61us)
+Testing delta_net_abstract_machine::node_interaction_test::inactive_wire_rejects_each_missing_endpoint_owner .................................... [PASS] (141.56us)
+Testing delta_net_abstract_machine::node_interaction_test::inactive_wire_rejects_each_nonprincipal_endpoint ..................................... [PASS] (136.54us)
+Testing delta_net_abstract_machine::node_interaction_test::inactive_wire_rejects_each_unreferenced_node_port .................................... [PASS] (128.49us)
+Testing delta_net_abstract_machine::node_interaction_test::independent_beta_rewrites_preserve_shared_collector_ports ............................ [PASS] (917.04us)
+Testing delta_net_abstract_machine::node_interaction_test::inline_and_stored_strings_compare_by_immutable_bytes ................................. [PASS] (263.30us)
+Testing delta_net_abstract_machine::node_interaction_test::intersecting_beta_rewrites_preserve_shared_boundary_wires ............................ [PASS] (313.85us)
+Testing delta_net_abstract_machine::node_interaction_test::mixed_unary_and_beta_waves_preserve_resumable_collector_wires ........................ [PASS] (938.73us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_accepts_a_fully_wired_fan_and_boundaries ............................... [PASS] (70.80us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_a_dangling_wire_endpoint ....................................... [PASS] (63.08us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_an_invalid_node_port_slot ...................................... [PASS] (62.01us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_an_ownerless_connected_port .................................... [PASS] (66.62us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_dual_practical_payload_authority ............................... [PASS] (108.49us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_equal_endpoint_polarities ...................................... [PASS] (64.89us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_practical_storage_stride_mismatch .............................. [PASS] (107.75us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_practical_storage_type_mismatch ................................ [PASS] (129.49us)
+Testing delta_net_abstract_machine::node_interaction_test::net_validator_rejects_replicator_auxiliary_with_principal_polarity ................... [PASS] (69.94us)
+Testing delta_net_abstract_machine::node_interaction_test::out_of_range_cartesian_derived_levels_reject_atomically .............................. [PASS] (215.93us)
+Testing delta_net_abstract_machine::node_interaction_test::oversized_different_coordinate_replicator_expansion_rejects_atomically ............... [PASS] (213.16us)
+Testing delta_net_abstract_machine::node_interaction_test::port_clones_copy_semantics_but_not_connections ....................................... [PASS] (71.83us)
+Testing delta_net_abstract_machine::node_interaction_test::practical_storage_attachment_consumes_one_owner_lease ................................ [PASS] (121.41us)
+Testing delta_net_abstract_machine::node_interaction_test::replicator_eraser_interaction_erases_each_auxiliary .................................. [PASS] (70.67us)
+Testing delta_net_abstract_machine::node_interaction_test::replicator_fan_interaction_copies_replicator_across_fan .............................. [PASS] (83.55us)
+Testing delta_net_abstract_machine::node_interaction_test::replicator_fan_interaction_preserves_status_and_auxiliary_metadata ................... [PASS] (86.63us)
+Testing delta_net_abstract_machine::node_interaction_test::retired_slots_become_reusable_only_after_erase ....................................... [PASS] (55.82us)
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages ......................... [PASS] (104.58us)
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset ............... [PASS] (178.07us)
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_reservations_are_mutex_safe_under_concurrent_pushes ...................... [PASS] (238.46us)
+Testing delta_net_abstract_machine::node_interaction_test::stale_owner_with_busy_view_practical_pair_preserves_both_complete_nodes .............. [PASS] (139.69us)
+Testing delta_net_abstract_machine::node_interaction_test::stale_stored_practical_eraser_preserves_the_complete_redex ........................... [PASS] (105.75us)
+Testing delta_net_abstract_machine::node_interaction_test::stale_stored_string_drop_preserves_the_handle ........................................ [PASS] (90.72us)
+Testing delta_net_abstract_machine::node_interaction_test::storage_attachment_rejects_scalar_and_foreign_refs_without_consuming_source .......... [PASS] (159.00us)
+Testing delta_net_abstract_machine::node_interaction_test::storage_retained_bytes_bound_cartesian_growth_atomically ............................. [PASS] (243.00ms)
+Testing delta_net_abstract_machine::node_interaction_test::string_and_array_storage_kinds_reject_cross_attachment_and_validation ................ [PASS] (221.13us)
+Testing delta_net_abstract_machine::node_interaction_test::unequal_replicators_commute_as_a_cartesian_product ................................... [PASS] (107.32us)
+Testing delta_net_abstract_machine::node_interaction_test::unequal_replicators_commute_when_endpoint_order_is_reversed .......................... [PASS] (93.68us)
+Testing delta_net_abstract_machine::node_interaction_test::unequal_stored_array_payloads_preserve_the_active_pair ............................... [PASS] (126.33us)
+Testing delta_net_abstract_machine::node_interaction_test::wire_mutations_preserve_endpoint_back_references ..................................... [PASS] (66.59us)
+Testing delta_net_abstract_machine::result_contract_test::declared_function_and_lambda_results_reject_known_contradictions ...................... [PASS] (57.67ms)
+Testing delta_net_abstract_machine::result_contract_test::declared_result_provenance_must_match_source_and_typed_ir ............................. [PASS] (57.30ms)
+Testing delta_net_abstract_machine::result_contract_test::result_proofs_do_not_treat_lifted_static_types_as_scalar_values ....................... [PASS] (141.11ms)
+Testing delta_net_abstract_machine::result_contract_test::result_proofs_follow_terminal_bindings_and_scalar_match_arms .......................... [PASS] (83.89ms)
+Testing delta_net_abstract_machine::result_contract_test::result_proofs_preserve_nominal_subtyping_and_declared_single_letter_types ............. [PASS] (102.28ms)
+Testing delta_net_abstract_machine::result_contract_test::result_proofs_respect_match_binder_shadowing .......................................... [PASS] (40.11ms)
+Testing delta_net_abstract_machine::result_contract_test::typed_binding_contracts_survive_unannotated_and_any_result_roots ...................... [PASS] (94.40ms)
+Testing delta_net_abstract_machine::result_contract_test::unknown_and_generic_results_still_fail_at_runtime ..................................... [PASS] (95.49ms)
+Testing delta_net_abstract_machine::runtime_contract_test::affine_cells_freeze_and_reject_implicit_replication .................................. [PASS] (395.59ms)
+Testing delta_net_abstract_machine::runtime_contract_test::alternate_match_arm_lazy_closure_preserves_selected_value ............................ [PASS] (46.24ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_container_nested_decode_and_typed_metadata_fail_closed ........................... [PASS] (48.03ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_effect_operation_limit_is_symmetric_and_fail_closed .............................. [PASS] (83.89ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_effectful_closure_result_obeys_the_callers_allocator ............................. [PASS] (45.99ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_executable_topology_and_join_mutations_preserve_published_output ................. [PASS] (37.17ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_graph_and_metadata_mutations_fail_closed ......................................... [PASS] (48.32ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_identifiers_fail_closed .......................................................... [PASS] (39.65ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_rejects_forged_lambda_function_metadata .......................................... [PASS] (35.05ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_rejects_nominal_hierarchy_coherence_mutations .................................... [PASS] (32.43ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_round_trips_effects_and_rejects_malformed_records_and_spans ...................... [PASS] (37.89ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_roundtrips_static_apply_provenance ............................................... [PASS] (71.01ms)
+Testing delta_net_abstract_machine::runtime_contract_test::aot_strings_with_and_without_effectful_closures_use_canonical_rendering .............. [PASS] (77.20ms)
+Testing delta_net_abstract_machine::runtime_contract_test::application_overloads_and_generic_type_values_execute ................................ [PASS] (115.13ms)
+Testing delta_net_abstract_machine::runtime_contract_test::array_access_preserves_order_and_checks_both_index_boundaries ........................ [PASS] (149.61ms)
+Testing delta_net_abstract_machine::runtime_contract_test::automatic_cpu_tail_calls_compact_prepared_continuation_carriers ...................... [PASS] (147.55ms)
+Testing delta_net_abstract_machine::runtime_contract_test::blocking_native_bytes_and_failures_retire_on_the_coordinator ......................... [PASS] (31.83ms)
+Testing delta_net_abstract_machine::runtime_contract_test::bound_effectful_closure_preserves_lexical_handler .................................... [PASS] (52.02ms)
+Testing delta_net_abstract_machine::runtime_contract_test::canonical_identity_and_effect_rows_are_structural .................................... [PASS] (68.14us)
+Testing delta_net_abstract_machine::runtime_contract_test::canonical_rendering_escapes_every_control_byte ....................................... [PASS] (38.93ms)
+Testing delta_net_abstract_machine::runtime_contract_test::captured_effectful_parallel_closure_preserves_host_source_order ...................... [PASS] (96.70ms)
+Testing delta_net_abstract_machine::runtime_contract_test::closure_producers_reach_handler_completeness ......................................... [PASS] (116.64ms)
+Testing delta_net_abstract_machine::runtime_contract_test::computed_native_operand_progresses_while_an_independent_pure_call_blocks ............. [PASS] (37.13ms)
+Testing delta_net_abstract_machine::runtime_contract_test::declaration_binders_and_constructor_namespaces_are_unique ............................ [PASS] (1.51ms)
+Testing delta_net_abstract_machine::runtime_contract_test::duplicate_nominal_type_names_are_rejected_across_arity ............................... [PASS] (29.18ms)
+Testing delta_net_abstract_machine::runtime_contract_test::dynamic_effectful_closures_preserve_selected_handler ................................. [PASS] (65.03ms)
+Testing delta_net_abstract_machine::runtime_contract_test::effect_multiplicity_is_operation_local ............................................... [PASS] (95.40ms)
+Testing delta_net_abstract_machine::runtime_contract_test::effectful_known_closure_lifts_over_spread ............................................ [PASS] (88.23ms)
+Testing delta_net_abstract_machine::runtime_contract_test::effectful_parallel_lowering_exercises_registry_growth ................................ [PASS] (62.12ms)
+Testing delta_net_abstract_machine::runtime_contract_test::external_effect_suspension_is_affine_and_runtime_local ............................... [PASS] (35.35ms)
+Testing delta_net_abstract_machine::runtime_contract_test::foreach_abort_discards_remaining_iterations .......................................... [PASS] (53.09ms)
+Testing delta_net_abstract_machine::runtime_contract_test::foreach_external_suspensions_resume_without_repeating_completed_elements ............. [PASS] (34.50ms)
+Testing delta_net_abstract_machine::runtime_contract_test::foreach_large_pure_loop_has_bounded_stack_and_preserves_captures ..................... [PASS] (213.49s)
+Testing delta_net_abstract_machine::runtime_contract_test::foreach_stateful_resume_preserves_iteration_order_and_remaining_work ................. [PASS] (137.28ms)
+Testing delta_net_abstract_machine::runtime_contract_test::handler_parameter_annotations_are_validated .......................................... [PASS] (56.95ms)
+Testing delta_net_abstract_machine::runtime_contract_test::handler_produced_closures_lower_and_escaped_resume_is_rejected ....................... [PASS] (157.51ms)
+Testing delta_net_abstract_machine::runtime_contract_test::handler_request_closures_preserve_dynamic_provenance ................................. [PASS] (148.98ms)
+Testing delta_net_abstract_machine::runtime_contract_test::host_cleanup_ignores_mutated_argument_metadata_and_failure_diagnostics_stay_bounded .. [PASS] (38.37ms)
+Testing delta_net_abstract_machine::runtime_contract_test::host_dispatch_routes_the_second_effect_operation ..................................... [PASS] (36.00ms)
+Testing delta_net_abstract_machine::runtime_contract_test::immutable_state_handlers_are_lexical_and_branch_local ................................ [PASS] (443.96ms)
+Testing delta_net_abstract_machine::runtime_contract_test::inapplicable_more_specific_method_cannot_replace_selected_candidate .................. [PASS] (55.32ms)
+Testing delta_net_abstract_machine::runtime_contract_test::incompatible_standard_host_is_unbound_and_aggregate_suspension_is_cancellable ........ [PASS] (67.09ms)
+Testing delta_net_abstract_machine::runtime_contract_test::integer_remainder_and_ordered_comparisons_preserve_signed_semantics .................. [PASS] (267.87ms)
+Testing delta_net_abstract_machine::runtime_contract_test::invalid_function_effect_row_tail_rejects_before_interning ............................ [PASS] (27.47ms)
+Testing delta_net_abstract_machine::runtime_contract_test::lambda_and_aggregate_type_assertions_reject_invalid_values ........................... [PASS] (63.60ms)
+Testing delta_net_abstract_machine::runtime_contract_test::lexical_factories_and_patterns_preserve_closure_provenance ........................... [PASS] (213.12ms)
+Testing delta_net_abstract_machine::runtime_contract_test::multishot_continuations_preserve_handler_and_host_work_per_branch .................... [PASS] (116.12ms)
+Testing delta_net_abstract_machine::runtime_contract_test::mutually_exclusive_one_shot_match_arms_may_each_resume ............................... [PASS] (54.78ms)
+Testing delta_net_abstract_machine::runtime_contract_test::native_failure_precedes_later_nominal_errors ......................................... [PASS] (69.29ms)
+Testing delta_net_abstract_machine::runtime_contract_test::nested_handlers_preserve_outer_resume_scope .......................................... [PASS] (118.41ms)
+Testing delta_net_abstract_machine::runtime_contract_test::nested_multishot_handler_tracks_distinct_closure_environments ........................ [PASS] (179.48ms)
+Testing delta_net_abstract_machine::runtime_contract_test::nested_symbol_and_effectful_function_type_keys_are_stable ............................ [PASS] (60.26ms)
+Testing delta_net_abstract_machine::runtime_contract_test::net_and_aot_failures_preserve_nontrivial_source_spans ................................ [PASS] (37.20ms)
+Testing delta_net_abstract_machine::runtime_contract_test::net_execution_preserves_nominal_widening_for_outer_dispatch .......................... [PASS] (45.42ms)
+Testing delta_net_abstract_machine::runtime_contract_test::net_matches_concrete_parameterized_effect_instances .................................. [PASS] (53.11ms)
+Testing delta_net_abstract_machine::runtime_contract_test::obsolete_surface_spellings_fail_closed ............................................... [PASS] (2.26ms)
+Testing delta_net_abstract_machine::runtime_contract_test::parallel_host_source_order_is_stable_across_executions ............................... [PASS] (79.18ms)
+Testing delta_net_abstract_machine::runtime_contract_test::parallel_snapshots_preserve_closure_and_aggregate_alias_identity ..................... [PASS] (53.43ms)
+Testing delta_net_abstract_machine::runtime_contract_test::parametric_nominal_parent_preserves_instance_arguments ............................... [PASS] (68.00ms)
+Testing delta_net_abstract_machine::runtime_contract_test::parametric_nominal_parents_require_identity_forwarding ............................... [PASS] (107.81ms)
+Testing delta_net_abstract_machine::runtime_contract_test::parser_identity_and_expression_bounds_fail_closed .................................... [PASS] (2.61ms)
+Testing delta_net_abstract_machine::runtime_contract_test::ready_string_and_type_results_validate_the_full_host_shape ........................... [PASS] (100.44ms)
+Testing delta_net_abstract_machine::runtime_contract_test::recursive_generic_layouts_terminate_as_unsized ....................................... [PASS] (30.32ms)
+Testing delta_net_abstract_machine::runtime_contract_test::recursive_generic_with_captured_closure_is_bounded_and_executes ...................... [PASS] (104.45ms)
+Testing delta_net_abstract_machine::runtime_contract_test::recursive_nominal_dispatch_with_captured_closure_stays_bounded ....................... [PASS] (109.55ms)
+Testing delta_net_abstract_machine::runtime_contract_test::recursive_nominal_operand_progresses_while_an_independent_pure_call_blocks ........... [PASS] (36.79ms)
+Testing delta_net_abstract_machine::runtime_contract_test::recursive_parallel_execution_obeys_graph_step_budget ................................. [PASS] (33.79ms)
+Testing delta_net_abstract_machine::runtime_contract_test::recursive_specialization_retains_callback_effect_requirements ........................ [PASS] (130.25ms)
+Testing delta_net_abstract_machine::runtime_contract_test::registry_index_handles_recover_from_forgery_and_recycling ............................ [PASS] (57.88ms)
+Testing delta_net_abstract_machine::runtime_contract_test::repeated_builtin_registry_and_lowering_preserve_declaration_identity ................. [PASS] (111.33ms)
+Testing delta_net_abstract_machine::runtime_contract_test::repeated_effect_calls_charge_only_unique_reverse_edges ............................... [PASS] (108.33ms)
+Testing delta_net_abstract_machine::runtime_contract_test::repeated_multiworker_named_closure_and_effect_execution_is_stable .................... [PASS] (825.16ms)
+Testing delta_net_abstract_machine::runtime_contract_test::replaced_preparation_classifier_can_wait_for_external_graph_observation .............. [PASS] (32.21ms)
+Testing delta_net_abstract_machine::runtime_contract_test::reserved_spread_is_rejected .......................................................... [PASS] (27.23ms)
+Testing delta_net_abstract_machine::runtime_contract_test::resolved_effect_patterns_override_redundant_signature_text ........................... [PASS] (28.88ms)
+Testing delta_net_abstract_machine::runtime_contract_test::returned_and_stored_effectful_closures_preserve_handlers ............................. [PASS] (99.57ms)
+Testing delta_net_abstract_machine::runtime_contract_test::returned_lazy_closure_preserves_captured_value ....................................... [PASS] (41.50ms)
+Testing delta_net_abstract_machine::runtime_contract_test::same_lambda_preserves_distinct_captures .............................................. [PASS] (68.79ms)
+Testing delta_net_abstract_machine::runtime_contract_test::same_origin_tail_calls_preserve_correlation_and_result_failure ....................... [PASS] (124.89ms)
+Testing delta_net_abstract_machine::runtime_contract_test::state_and_cells_round_trip_aot ....................................................... [PASS] (75.09ms)
+Testing delta_net_abstract_machine::runtime_contract_test::static_match_effectful_closure_preserves_handler ..................................... [PASS] (51.31ms)
+Testing delta_net_abstract_machine::runtime_contract_test::storage_quota_and_recycled_runtime_aliases_fail_closed ............................... [PASS] (94.63us)
+Testing delta_net_abstract_machine::runtime_contract_test::storage_total_quota_and_capability_authenticators_fail_closed ........................ [PASS] (828.04us)
+Testing delta_net_abstract_machine::runtime_contract_test::storage_views_freeze_and_copy_policies_are_generation_safe ........................... [PASS] (104.32us)
+Testing delta_net_abstract_machine::runtime_contract_test::suspended_first_argument_is_borrowed_and_released .................................... [PASS] (30.79ms)
+Testing delta_net_abstract_machine::runtime_contract_test::tail_calls_bound_live_contracts_while_non_tail_work_grows ............................ [PASS] (440.63ms)
+Testing delta_net_abstract_machine::runtime_contract_test::tail_result_contract_reports_the_deepest_call_boundary ............................... [PASS] (38.00ms)
+Testing delta_net_abstract_machine::runtime_contract_test::type_formatting_enforces_the_exact_one_mibibyte_limit ................................ [PASS] (13.40ms)
+Testing delta_net_abstract_machine::runtime_contract_test::typed_empty_array_skips_callback_and_retains_element_type ............................ [PASS] (51.93ms)
+Testing delta_net_abstract_machine::runtime_contract_test::unreachable_effectful_callsite_does_not_pollute_pure_higher_order_call ............... [PASS] (41.37ms)
+Testing delta_net_abstract_machine::runtime_contract_test::unsupported_aggregate_host_argument_is_rejected_before_callback ...................... [PASS] (33.97ms)
+Testing delta_net_abstract_machine::runtime_contract_test::unused_and_ready_console_programs_execute ............................................ [PASS] (79.40ms)
+Testing delta_net_abstract_machine::runtime_contract_test::unused_external_operation_does_not_require_a_host_binding ............................ [PASS] (47.13ms)
+Testing delta_net_abstract_machine::runtime_contract_test::wide_independent_operands_progress_while_a_pure_native_call_blocks ................... [PASS] (49.04ms)
+Testing delta_net_abstract_machine::stable_slot_budget_boundary_counts_sidecar_once ............................................................. [PASS] (77.54us)
+Testing delta_net_abstract_machine::stable_slot_execution_budget_includes_host_retained_bytes ................................................... [PASS] (50.75us)
+Testing delta_net_abstract_machine::stable_slot_execution_budget_is_shared_across_lazy_services ................................................. [PASS] (61.46us)
+
+179 tests run.
+
+Test Result: PASSED: 179 passed, 0 failed, 0 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun
+Program completed with exit code 0.
+assurance: differential campaign
+assurance: stateful campaign
+stateful mandatory coverage: arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, storage_record
+assurance: all checks passed

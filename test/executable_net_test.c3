@@ -1,7 +1,7 @@
 module delta_net_abstract_machine::executable_net_test;
 
 import delta_net_abstract_machine;
-import delta_net_abstract_machine::mitos;
+import delta_net_abstract_machine::mitos_storage;
 import std::io;
 
 fn void assert_net_result(String source, String expected,
@@ -67,4 +67,102 @@ main():
  end
 end
 `, "spread(41, 42)");
+}
+
+fn void bounded_template_budget_abort_preserves_graph_and_leases() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	defer execution.deinit();
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_before));
+	usz payload_before = execution.net.node_payload_bytes;
+	usz storage_before;
+	assert(mitos_storage::retained_bytes(&execution.net.storage, &storage_before)
+		== mitos_storage::StorageError.STORAGE_OK);
+	usz committed_before = execution.reservation_metadata_committed;
+	execution.config.max_metadata_bytes = graph_before;
+	assert(!delta_net_abstract_machine::delta_net_instantiate(
+		&execution.runtime, &compiled.image.entry, compiled.image.root,
+		execution.net.interfaces.get_ref(execution.root).port));
+	usz graph_after;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_after));
+	usz storage_after;
+	assert(mitos_storage::retained_bytes(&execution.net.storage, &storage_after)
+		== mitos_storage::StorageError.STORAGE_OK);
+	assert(graph_after == graph_before);
+	assert(execution.net.node_payload_bytes == payload_before);
+	assert(storage_after == storage_before);
+	assert(execution.reservation_metadata_committed == committed_before);
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+}
+
+fn void bounded_template_abort_does_not_publish_staged_eraser() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	defer execution.deinit();
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	bool template_has_eraser = false;
+	for (SlotId id = 0; id < compiled.image.entry.nodes.next_id; id++)
+	{
+		if (compiled.image.entry.nodes.contains_id(id)
+			&& compiled.image.entry.nodes.get_ref_id(id).type == ERASER)
+		{ template_has_eraser = true; break; }
+	}
+	assert(template_has_eraser);
+	assert(compiled.image.entry.wires.try_reserve(1));
+	compiled.image.entry.wires.push({ .a = delta_net_abstract_machine::INVALID_NET_REF,
+		.b = delta_net_abstract_machine::INVALID_NET_REF });
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_before));
+	usz payload_before = execution.net.node_payload_bytes;
+	usz storage_before;
+	assert(mitos_storage::retained_bytes(&execution.net.storage, &storage_before)
+		== mitos_storage::StorageError.STORAGE_OK);
+	usz eraser_used_before = execution.net.eraser_work
+		? execution.net.eraser_work.used : 0;
+	bool eraser_rebuild_before = execution.net.eraser_work
+		? execution.net.eraser_work.rebuild : false;
+	assert(!delta_net_abstract_machine::delta_net_instantiate(
+		&execution.runtime, &compiled.image.entry, compiled.image.root,
+		execution.net.interfaces.get_ref(execution.root).port));
+	usz graph_after;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_after));
+	usz storage_after;
+	assert(mitos_storage::retained_bytes(&execution.net.storage, &storage_after)
+		== mitos_storage::StorageError.STORAGE_OK);
+	assert(graph_after == graph_before);
+	assert(execution.net.node_payload_bytes == payload_before);
+	assert(storage_after == storage_before);
+	assert((execution.net.eraser_work ? execution.net.eraser_work.used : 0)
+		== eraser_used_before);
+	assert((execution.net.eraser_work ? execution.net.eraser_work.rebuild : false)
+		== eraser_rebuild_before);
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
 }
