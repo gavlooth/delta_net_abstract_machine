@@ -3474,3 +3474,15 @@ Fresh serial and CPU4 smoke both printed `42`, exited 0, and recorded
 C03 remains blocked pending Main's C02 acceptance.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 — C03/C04 staged graph observer and rollback assurance
+
+- Checkpoint: `ecd20faa` (`Preserve arena layout with whole-net observer lease`), followed by working commit `ece3442c`.
+- Observer contract: staged reservations hold the existing node→port→wire→interface mutex leases in fixed order, reuse coordinator-held leases, and release only owner-held leases in reverse order. Observation blocking is owner TLS beside `coordinator_arena`; `StableSlotArena` layout is unchanged. `Net.lifecycle_snapshot` and `validate_net` hold a whole-Net observer lease through traversal. The deterministic external-thread test attempts `Net.lifecycle_snapshot` while staging owns the mutexes, proves it remains incomplete, releases staging, then joins successfully.
+- Actual assurance entrypoint: serialized `scripts/run-assurance.sh`; it passed 181 tests, differential campaign, and mandatory stateful coverage (`arithmetic`, `effect_abort`, `effect_multi`, `effect_parallel`, `storage_string`, `storage_record`) with `RUN_ASSURANCE_EXIT=0`. Complete raw output: `.agents/evidence/gp/gp-c03-c04-final-run-assurance-raw.txt`. The earlier `c3c build && c3c test` result is only the 181-test suite and is not labeled as the full assurance entrypoint.
+- Fresh public smoke raw output: `.agents/evidence/gp/gp-c03-c04-final-public-smokes-raw.txt`.
+- Current-source isolated OOM seams: three corrected FaultAllocator tests pass, each selects a valid unconnected destination/template, arms the exact allocator-size branch, asserts one target hit, expected diagnostic, unchanged graph bytes and reservation credits, and cleanup success. Raw output: `.agents/evidence/gp/gp-c03-c04-current-source-oom-corrected-raw.txt`; complete source patch, base/patched hashes, and harness: `.agents/evidence/gp/gp-c03-c04-current-source-oom-corrected-archive.txt`.
+- Current-source isolated wire seam: a source-copy-only arm hook allows initial staged wire progress and forces exhaustion after existing wires; the valid destination test asserts exhaustion diagnostic, unchanged graph/payload/credits, and destination cleanup. Raw output: `.agents/evidence/gp/gp-c03-c04-current-source-wire-corrected-raw.txt`; exact patch/hashes/harness: `.agents/evidence/gp/gp-c03-c04-current-source-wire-corrected-archive.txt`.
+- Lock/callback source proof: `.agents/evidence/gp/gp-c03-c04-lock-callback-source-proof.txt`; observer source proof: `.agents/evidence/gp/gp-c03-c04-observer-current-source-proof.txt`.
+
+Signature: openai-codex/gpt-6-astra

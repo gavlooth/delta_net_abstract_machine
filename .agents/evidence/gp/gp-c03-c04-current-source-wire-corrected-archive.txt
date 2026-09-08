@@ -1,0 +1,80 @@
+CORRECTED CURRENT-SOURCE WIRE EXHAUSTION SEAM
+BASE_COMMIT ecd20faa
+SOURCE_COPY /tmp/mito-c03-wire-spend
+BASE_HASHES
+8e41bc762ff9342bdd25cd4ddf5916107587417980f136aa6b8b36ce357bdcf4  src/mitos_net_values.c3
+44caf7e475dc16619c64c43a5f3958bbe8c6a1f58d3f8ce9821dd7eb88736939  src/mitos_net_runtime.c3
+67726d33e6ec0d4267b155e026e06c1fa3d95968b2112b3362a0928df4330a3d  src/stable_slot_arena.c3
+cf6a45fe6262141bc5d82861af372d96ec0830a17460bcc261b0e85b90ab9b68  src/net_operations.c3
+53d74c28d3119e3a9979cb00269a377e612dbef6c924b63fa3b163be9cce0823  src/net_model.c3
+98f7a9e07bcea1de1757dfcd8647636ab7587eb841c3f84e7b8933be88b08528  src/net_validation.c3
+PATCHED_HASHES
+5827ab357fbf9bdabdfd88395d76a3f141f560bf54ba57d6c2e9631793e6fdf8  /tmp/mito-c03-wire-spend/src/mitos_net_values.c3
+c96ed8049719f38768224450a9903d01d062aa1c2339936a4984b6620906e95a  /tmp/mito-c03-wire-spend/test/executable_net_test.c3
+EXACT_VALUES_PATCH
+--- src/mitos_net_values.c3	2026-09-09 01:34:43.383982023 +0300
++++ /tmp/mito-c03-wire-spend/src/mitos_net_values.c3	2026-09-09 02:16:54.191665212 +0300
+@@ -504,6 +504,8 @@
+ 	net_account_node_references_allocate(net, net.nodes.get_ref(result), arity);
+ 	return result;
+ }
++bool c03_wire_fault_armed;
++fn void delta_net_test_arm_wire_fault() { c03_wire_fault_armed = true; }
+ fn NetRef delta_net_stage_connect(
+ 	DeltaNetRuntime* runtime, Net* net, NetRef port_a, NetRef port_b,
+ 	DeltaNetStageReservation* reservation
+@@ -518,6 +520,7 @@
+ 	NetRef wire = {};
+ 	if (!reservation.wire_active || !runtime.execution
+ 		|| !runtime.execution.wire_reservations
++		|| (c03_wire_fault_armed && net.wires.live_count > 1)
+ 		|| !runtime.execution.wire_reservations.spend(
+ 			&reservation.wire_binding, &reservation.wires, value, &wire))
+ 	{ return INVALID_NET_REF; }
+HARNESS
+fn void bounded_template_wire_exhaustion_rolls_back_after_progress() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  1 + 2\nend\n", mem);
+	defer parsed.deinit(); assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit(); assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit(); assert(compiled.ok());
+	DeltaNetExecution execution; defer execution.deinit();
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	delta_net_abstract_machine::delta_net_test_arm_wire_fault();
+	NetRef destination = delta_net_abstract_machine::delta_net_new_agent(
+		&execution.runtime, NET_DEMAND_AGENT, 0);
+	assert(destination != delta_net_abstract_machine::INVALID_NET_REF);
+	NetRef destination_port = execution.net.nodes.get_ref(destination).agent.practical.principal;
+	assert(execution.net.ports.contains_ref(destination_port));
+	assert(!execution.net.wires.contains_ref(
+		execution.net.ports.get_ref(destination_port).wire_id));
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_before));
+	usz payload_before = execution.net.node_payload_bytes;
+	usz metadata_before = execution.reservation_metadata_committed;
+	assert(compiled.image.entry.wires.live_count > 1);
+	delta_net_abstract_machine::DeltaNetStage stage;
+	assert(stage.init(&execution.runtime, compiled.image.entry.nodes.live_count));
+	assert(!delta_net_abstract_machine::delta_net_stage_template(
+		&execution.runtime, &stage, &compiled.image.entry, compiled.image.root,
+		destination_port));
+	stage.deinit();
+	assert(stage.cleanup_ok);
+	assert(execution.runtime.diagnostic.message
+		== "template wire reservation was exhausted");
+	usz graph_after;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_after));
+	assert(graph_after == graph_before);
+	assert(execution.net.node_payload_bytes == payload_before);
+	assert(execution.reservation_metadata_committed == metadata_before);
+	assert(execution.net.nodes.contains_ref(destination));
+	assert(execution.net.ports.contains_ref(destination_port));
+	assert(!execution.net.wires.contains_ref(
+		execution.net.ports.get_ref(destination_port).wire_id));
+}

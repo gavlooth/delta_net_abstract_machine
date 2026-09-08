@@ -1,0 +1,24 @@
+CURRENT-SOURCE WIRE EXHAUSTION ARCHIVE
+BASE_COMMIT ecd20faa
+8e41bc762ff9342bdd25cd4ddf5916107587417980f136aa6b8b36ce357bdcf4  src/mitos_net_values.c3
+73e0f31d77d8b417ccf69c5e9083908361d00323722c72cd714b92b091ef3e33  /tmp/mito-c03-wire-spend/src/mitos_net_values.c3
+
+--- src/mitos_net_values.c3	2026-09-09 01:34:43.383982023 +0300
++++ /tmp/mito-c03-wire-spend/src/mitos_net_values.c3	2026-09-09 02:03:02.835892142 +0300
+@@ -518,7 +518,7 @@
+ 	NetRef wire = {};
+ 	if (!reservation.wire_active || !runtime.execution
+ 		|| !runtime.execution.wire_reservations
+-		|| !runtime.execution.wire_reservations.spend(
++		|| true || !runtime.execution.wire_reservations.spend(
+ 			&reservation.wire_binding, &reservation.wires, value, &wire))
+ 	{ return INVALID_NET_REF; }
+ 	a.wire_id = wire;
+
+variant=wire-spend
+file=src/mitos_net_values.c3
+replace='!runtime.execution.wire_reservations.spend('
+with='true || !runtime.execution.wire_reservations.spend('
+occurrence=1
+sha256=00ffd651032929d410905f7967bb498daae83b4409fc1cd98b694a5476044115
+command=c3c build mitos && ./build/mitos run examples/symbolic/main.mitos
