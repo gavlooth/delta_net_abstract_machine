@@ -1,0 +1,674 @@
+{
+  "public:baseline:serial": {
+    "cpu_workers_started": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_workers_used": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_peak": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_batches": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_rewrites": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_overlaps": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    }
+  },
+  "public:baseline:cpu2": {
+    "cpu_workers_started": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_workers_used": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_peak": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 5087,
+      "min": 3788,
+      "max": 9982
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "public:baseline:cpu4": {
+    "cpu_workers_started": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_workers_used": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_peak": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 6941,
+      "min": 4806,
+      "max": 8239
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "public:baseline:cpu8": {
+    "cpu_workers_started": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "cpu_workers_used": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "cpu_peak": {
+      "median": 7,
+      "min": 7,
+      "max": 8
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 6971,
+      "min": 6377,
+      "max": 7322
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "public:candidate:serial": {
+    "cpu_workers_started": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_workers_used": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_peak": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_batches": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_rewrites": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_overlaps": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    }
+  },
+  "public:candidate:cpu2": {
+    "cpu_workers_started": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "cpu_workers_used": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_peak": {
+      "median": 1,
+      "min": 1,
+      "max": 2
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 0,
+      "min": 0,
+      "max": 18
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "public:candidate:cpu4": {
+    "cpu_workers_started": {
+      "median": 3,
+      "min": 3,
+      "max": 3
+    },
+    "cpu_workers_used": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_peak": {
+      "median": 3,
+      "min": 3,
+      "max": 3
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 4260,
+      "min": 3067,
+      "max": 4726
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "public:candidate:cpu8": {
+    "cpu_workers_started": {
+      "median": 7,
+      "min": 7,
+      "max": 7
+    },
+    "cpu_workers_used": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "cpu_peak": {
+      "median": 7,
+      "min": 5,
+      "max": 8
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 5510,
+      "min": 5207,
+      "max": 5828
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:baseline:cpu1": {
+    "cpu_workers_started": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "cpu_workers_used": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "cpu_peak": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:baseline:cpu2": {
+    "cpu_workers_started": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_workers_used": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_peak": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 5451,
+      "min": 1046,
+      "max": 10367
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:baseline:cpu4": {
+    "cpu_workers_started": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_workers_used": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_peak": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 7238,
+      "min": 6866,
+      "max": 8387
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:baseline:cpu8": {
+    "cpu_workers_started": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "cpu_workers_used": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "cpu_peak": {
+      "median": 7,
+      "min": 7,
+      "max": 8
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 6750,
+      "min": 6663,
+      "max": 6933
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:candidate:cpu1": {
+    "cpu_workers_started": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_workers_used": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "cpu_peak": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:candidate:cpu2": {
+    "cpu_workers_started": {
+      "median": 1,
+      "min": 1,
+      "max": 1
+    },
+    "cpu_workers_used": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "cpu_peak": {
+      "median": 1,
+      "min": 1,
+      "max": 2
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 0,
+      "min": 0,
+      "max": 8
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:candidate:cpu4": {
+    "cpu_workers_started": {
+      "median": 3,
+      "min": 3,
+      "max": 3
+    },
+    "cpu_workers_used": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "cpu_peak": {
+      "median": 3,
+      "min": 3,
+      "max": 3
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 4150,
+      "min": 2887,
+      "max": 5141
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  },
+  "diag:candidate:cpu8": {
+    "cpu_workers_started": {
+      "median": 7,
+      "min": 7,
+      "max": 7
+    },
+    "cpu_workers_used": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "cpu_peak": {
+      "median": 6,
+      "min": 6,
+      "max": 7
+    },
+    "cpu_batches": {
+      "median": 1523,
+      "min": 1523,
+      "max": 1523
+    },
+    "cpu_rewrites": {
+      "median": 15202,
+      "min": 15202,
+      "max": 15202
+    },
+    "cpu_overlaps": {
+      "median": 5595,
+      "min": 5319,
+      "max": 5959
+    },
+    "cpu_conflicts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "cpu_preparations": {
+      "median": 29401,
+      "min": 29401,
+      "max": 29401
+    }
+  }
+}

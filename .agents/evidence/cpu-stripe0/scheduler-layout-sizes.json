@@ -1,0 +1,16 @@
+{
+  "baseline": {
+    "pool_bytes": 272,
+    "worker_bytes": 96,
+    "job_bytes": 1496,
+    "stack_bytes": 65536
+  },
+  "candidate": {
+    "pool_bytes": 280,
+    "worker_bytes": 96,
+    "job_bytes": 1496,
+    "stack_bytes": 65536
+  },
+  "baseline_minus_candidate_charge_bytes": 65624,
+  "derivation": "96 + 65536 + 272 - 280"
+}

@@ -1,0 +1,122 @@
+{
+  "baseline:n1": {
+    "threshold": 21515296,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=1 workers_used=1 peak=1 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=1 workers_used=1 peak=1 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  },
+  "baseline:n2": {
+    "threshold": 21580928,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=2 workers_used=2 peak=2 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=2 workers_used=2 peak=2 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  },
+  "baseline:n4": {
+    "threshold": 21712192,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=4 workers_used=4 peak=4 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=4 workers_used=4 peak=4 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  },
+  "baseline:n8": {
+    "threshold": 21974720,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=8 workers_used=8 peak=7 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=8 workers_used=8 peak=7 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  },
+  "candidate:n1": {
+    "threshold": 21449672,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=0 workers_used=1 peak=1 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=0 workers_used=1 peak=1 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  },
+  "candidate:n2": {
+    "threshold": 21515304,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=1 workers_used=2 peak=1 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=1 workers_used=2 peak=1 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  },
+  "candidate:n4": {
+    "threshold": 21646568,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=3 workers_used=4 peak=3 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=3 workers_used=4 peak=3 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  },
+  "candidate:n8": {
+    "threshold": 21909096,
+    "below": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_METADATA_LIMIT",
+      "stdout": "status=DELTA_REDUCTION_METADATA_LIMIT valid=true steps=42856 nodes_live=18825 nodes_high=18882 ports_live=47606 ports_high=47749 wires_live=23803 wires_high=23872\nworkers_started=7 workers_used=8 peak=7 batches=728 rewrites=8970 stale=0\n",
+      "stderr": ""
+    },
+    "exact": {
+      "returncode": 0,
+      "status": "DELTA_REDUCTION_DONE",
+      "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 nodes_live=263 nodes_high=18882 ports_live=394 ports_high=47749 wires_live=197 wires_high=23872\nworkers_started=7 workers_used=8 peak=6 batches=1523 rewrites=15202 stale=0\n",
+      "stderr": ""
+    }
+  }
+}

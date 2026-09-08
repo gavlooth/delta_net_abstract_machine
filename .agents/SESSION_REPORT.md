@@ -2664,11 +2664,11 @@ items, language/runtime maturity, or DR-08. CMS-3 and CMS-4 remain verified
 positions: maintained typed-dispatch reflection and State/Cells matched on all
 five functional routes without adding reflection or mutation.
 
-CMS-6's bounded CPU eraser-drain experiment is complete and rejected; the
-candidate remains isolated and unapplied. CMS-7's final performance lease is
-also complete: the K8/RunStats implementation is retained as a measured Vulkan
-host-overhead improvement, but the CMS-7 end-to-end GPU benefit gate remains
-unaccepted.
+CMS-6's bounded eraser-drain experiment and the follow-on coordinator
+stripe-zero CPU experiment are complete and rejected; both candidates remain
+isolated and unapplied. CMS-7's final performance lease is also complete: the
+K8/RunStats implementation is retained as a measured Vulkan host-overhead
+improvement, but the CMS-7 end-to-end GPU benefit gate remains unaccepted.
 This entry makes no accepted end-to-end CPU/GPU scaling,
 unrestricted-capacity, unlimited-recursion, registry, network-loader, or
 bit-reproducible-build claim.
@@ -2744,13 +2744,10 @@ batch, while the coordinator waited at every wave. This explains why removing
 eraser-pass returns did not create end-to-end scaling.
 
 The bounded experiment is complete. The CMS-6 scaling and candidate-adoption
-gates remain UNACCEPTED because the measured intervals reject them.
-The next smallest responsible CPU work unit is not a broader prepared-leaf API: make the
-coordinator execute stripe zero of each already-validated CPU wave while
-`workers - 1` persistent helpers execute the remaining stripes. Requested
-workers then denote total lanes, and scheduler CPU1 uses the identical
-frontier/claim/release path with zero helper threads. Any later experiment
-must preserve aggregate reserve, generation claims, join-before-retire,
+gates remain UNACCEPTED because the measured intervals reject them. Its
+proposed next work unit—coordinator stripe zero with `workers - 1` persistent
+helpers—was subsequently executed as the separate experiment below. That
+experiment retained aggregate reserve, generation claims, join-before-retire,
 quota/cancellation cadence, and the existing leaf boundary.
 
 Raw commands, exact outputs, hashes, benchmark samples, boundary snapshots,
@@ -2803,5 +2800,97 @@ results are retained under
 `.agents/evidence/cms7/run_stats_failures/`. Final measurements and the
 qualified decision are retained in
 `.agents/evidence/cms7/final_measurements.json`.
+
+### Follow-on CPU coordinator stripe-zero experiment
+
+The approved isolated candidate changed only `delta_cpu` wave participation:
+requested workers became total execution lanes, the coordinator executed lane
+zero through the same `delta_cpu_commit`/atomic accounting as helpers, and
+`N - 1` persistent helpers executed the remaining modulo-N stripes. Public
+`--threads 1` stayed serial; two diagnostic-only copies routed scheduler N1
+through the same CLI path with physically zero helpers. The rejected
+eraser-drain source was excluded. Production `delta_cpu` and `delta_serial`
+remained byte-identical at
+`b6ee577cf460762f65ea971c055993609902853b3c9b465caacf07043e738e2c` and
+`101efe9ecc54a0b9f45f974fc9eec1bc5bc7e5d3cb27c66557d004722b2cdf71`.
+The final candidate is
+`8c8164b62a655c85460e0ee4cfce0502e7c2b17ef051a2eff993857e3d467f9b`;
+its exact production diff is
+`fd0d52f284645712bdc9944ed45d36aaf52441910b4e5273057a5c8b28f68b6e`.
+The sole post-review compile correction cast `pool.created` from `usz` to the
+existing `uint workers_started` counter; it did not change the mechanism.
+
+The candidate passed all 171 optimized checked C3 tests. Sixteen public and
+diagnostic probe routes, followed by every timed route, produced one exact
+64-element result of 16s and zero status, rule, graph-live, or arena-high-water
+mismatches. Public serial still reported helpers-started/workers-used 0/0.
+Candidate diagnostic N1 reported 0/1 with peak 1; N2/N4/N8 reported helpers
+started 1/3/7 and workers used 2/4/8.
+
+A throwaway actual-code proof instrument ran 15 bounded cases. It checked every
+admitted job index atomically and found zero misses or duplicates. Step limit
+74 forced a one-job wave at N4 with workers-used/peak 1/1; limits 75–78 covered
+wave sizes 2 through 5, and limits 80–82 covered sizes 7 through 9 at N8.
+An active helper was parked until coordinator stripe zero completed, with no
+stripe observing reclamation before the join. Batch-two runs made inactive
+helpers cross epochs and observed two late epochs at N4 and six at N8, again
+with zero exact-once violations and valid final nets. The full N1 run spawned
+no helper and completed 1,523 proof waves, including 82 one-job waves.
+
+Actual compiled layout sizes were 272/280 bytes for baseline/candidate pool,
+96 bytes per worker record, 1,496 bytes per job, and 65,536 bytes per helper
+stack. Exact baseline/candidate metadata thresholds in bytes were
+N1 21,515,296/21,449,672, N2 21,580,928/21,515,304,
+N4 21,712,192/21,646,568, and N8 21,974,720/21,909,096. Every threshold
+succeeded and every threshold-minus-one failed before reduction. The constant
+65,624-byte saving exactly equals `96 + 65,536 + 272 - 280`, so accounting
+includes the added lane field rather than assuming an old one-stack delta.
+
+Timing reused the frozen
+`f2c830c156c30973452a74c70d41a595fdf6585e15e2401ad5529bcb7c640cec`
+workload, C3 0.8.2/LLVM 22.1.8, optimized checked builds, one warm-up per
+route, and seven sequential rotated/interleaved rounds. Public `actualCLI`
+baseline/candidate medians in milliseconds were serial 249.373/251.039,
+CPU2 256.532/248.253, CPU4 262.209/250.969, and CPU8 271.564/257.946.
+Paired candidate-versus-baseline throughput ratios and bootstrap 95% intervals
+were serial 1.0188 [0.9760, 1.0315], CPU2 1.0327 [1.0099, 1.0512],
+CPU4 1.0430 [0.9989, 1.0826], and CPU8 1.0374 [1.0100, 1.0927].
+These public numbers do not relabel serial as scheduler N1.
+
+The matched `diagnosticCLI` candidate medians were N1 226.795 ms,
+N2 249.828 ms, N4 264.641 ms, and N8 259.614 ms. Candidate/baseline
+throughput ratios were N1 1.1143 [1.0897, 1.1462],
+N2 1.0270 [0.9847, 1.0603], N4 0.9919 [0.9524, 1.0207], and
+N8 1.0158 [0.9594, 1.0347]. The decisive candidate mode/N1 wall ratios were
+N2 1.0946 [1.0655, 1.1447], N4 1.1501 [1.1114, 1.1984], and
+N8 1.1492 [1.1251, 1.1800]: every multi-lane mode was repeatably slower than
+the same-scheduler zero-helper N1. The P-core control agreed, with
+N2/N1 1.0834 [1.0416, 1.0914], N4/N1 1.0851 [1.0642, 1.1252], and
+N8/N1 1.1213 [1.0987, 1.1293]. GNU `time` peak-RSS values are retained as
+KiB, not bytes; candidate diagnostic medians ranged from 24,608 KiB at N1 to
+24,756 KiB at N8.
+
+The candidate removed one helper round trip and therefore made coordinator-only
+N1 11.43% faster than baseline N1, but it did not create scaling. Only 15,202
+of 73,996 CPU steps (20.54%) were worker commits. The unchanged 1,523 waves
+averaged 9.98 worker jobs and retained 29,401 coordinator preparations.
+Of those waves, 695 had fewer than eight jobs, only 291 had at least 16, only
+37 had at least 32, and one reached 64. At candidate N2 the median measured
+overlap count was zero (range 0–8) and median peak concurrency was one despite
+both lanes eventually being used. The residual is helper wake/join latency
+around tiny commits, not the helper-record count.
+
+The experiment is complete, but CPU scaling and candidate adoption remain
+UNACCEPTED. Coordinator-only savings and isolated public CPU2/CPU8 gains do not
+close a multi-lane scaling gate. No production adoption was made. The smallest
+next proposal, not launched here, is a separately authorized dense-wave
+experiment that executes small waves coordinator-only and adds one helper-ready
+acknowledgement only for dense waves, directly isolating wake latency before
+considering broader preparation work. It must not add eligible rules, a leaf
+API, or the rejected eraser drain.
+
+Final sources, project manifests, raw timed samples, CIs, exact proof cases,
+metadata boundaries, layout sizes, compiler/binary hashes, and the rejection
+decision are indexed by `.agents/evidence/cpu-stripe0/manifest.txt`.
 
 Signature: openai-codex/gpt-6-astra

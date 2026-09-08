@@ -1,0 +1,29 @@
+--- isolated/delta_cpu.c3
++++ isolated/delta_cpu_diagnostic.c3
+@@ -772,11 +772,10 @@
+   workers = available > 0 ? (uint)available : 1;
+   if (workers > DELTA_CPU_MAX_WORKERS) workers = DELTA_CPU_MAX_WORKERS;
+  }
+- if (workers == 1) return delta_reduce_net(net, root_interface, config, allocator);
+  uint capacity = config.cpu_batch_size ? config.cpu_batch_size : DELTA_CPU_DEFAULT_BATCH_SIZE;
+  if (workers > DELTA_CPU_MAX_WORKERS || capacity < 2 || capacity > DELTA_CPU_MAX_BATCH_SIZE)
+  { return { .status = DELTA_REDUCTION_RULE_ERROR,
+-   .diagnostic = "CPU workers must be 2..256 and batch size must be 2..256" }; }
++   .diagnostic = "CPU workers must be 1..256 and batch size must be 2..256" }; }
+  usz helpers = (usz)workers - 1;
+  usz bytes = helpers * ((usz)DeltaCpuWorker::size + DELTA_CPU_STACK_BYTES)
+   + (usz)capacity * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size;
+--- src/mitos_net_runtime.c3
++++ isolated/mitos_net_runtime_diagnostic.c3
+@@ -1501,9 +1501,8 @@
+   }
+   else
+   {
+-   self.reduction = config.workers == 1
+-    ? delta_reduce_net(&self.net, self.root, config, self.allocator)
+-    : delta_reduce_net_cpu(&self.net, self.root, config, self.allocator);
++   // Diagnostic-only: exercise the CPU scheduler at one total lane.
++   self.reduction = delta_reduce_net_cpu(&self.net, self.root, config, self.allocator);
+   }
+   self.steps += self.reduction.steps;
+   if (self.vulkan_session.owner) { progress = delta_net_publish_device_boundary(self) || progress; }

@@ -1,0 +1,6 @@
+{
+  "overall_correctness": "correct",
+  "confidence": 0.86,
+  "review": "Independent read-only reviewer found modulo-N exact-once coverage, claim/lease/join/reclamation order, late inactive epoch behavior, N1 zero-helper allocation, and public threads1 routing internally consistent.",
+  "source": "agent://legacy-code-audit.StripeConcurrencyReview"
+}

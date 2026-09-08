@@ -1,0 +1,175 @@
+--- src/delta_cpu.c3
++++ isolated/delta_cpu.c3
+@@ -24,13 +24,14 @@
+  ulong coordinator_preparations;
+ }
+ 
+-// A wave owns all graph observation until every worker is quiescent. Footprints
++// A wave owns all graph observation until every execution lane is quiescent. Footprints
+ // include every rewritten agent, every incident wire and both wire endpoints.
+ // Boundary owner nodes are not mutated: distinct ports of one collector may be
+ // rewritten independently. Consuming that collector would claim all its ports.
+ // The coordinator claims and revalidates generation-bearing slots before
+-// publishing a wave. Workers mutate only those stable pointers, without arena
+-// bookkeeping. The join barrier precedes claim release and slot reuse.
++// publishing a wave. Its coordinator/helper lanes mutate only those stable
++// pointers, without arena bookkeeping. The join barrier precedes claim release
++// and slot reuse.
+ struct DeltaCpuJob @private
+ {
+  NetRef outgoing;
+@@ -72,6 +73,7 @@
+  ConditionVariable completed;
+  DeltaCpuWorker[] workers;
+  DeltaCpuJob[] jobs;
++ usz lanes;
+  Net* net;
+  usz count;
+  // Only the coordinator touches count. Inactive workers may acknowledge an
+@@ -322,6 +324,22 @@
+  job.dead_wires[delta_cpu_wire_index(job, principal_wire)] = true;
+ }
+ 
++// Every lane, including the coordinator, uses the same commit and atomic
++// participation accounting. The published wave prefix stays immutable until
++// every helper has joined.
++fn void delta_cpu_stripe(DeltaCpuPool* pool, usz lane, usz count) @private
++{
++ for (usz index = lane; index < count; index += pool.lanes)
++ {
++  uint active = pool.active.add(1) + 1;
++  uint peak = pool.peak.load();
++  while (active > peak && !pool.peak.compare_exchange(&peak, active)) {}
++  if (active > 1) pool.overlaps.add(1);
++  delta_cpu_commit(&pool.jobs[index]);
++  pool.active.sub(1);
++ }
++}
++
+ fn int delta_cpu_worker(void* argument) @private
+ {
+  DeltaCpuWorker* worker = (DeltaCpuWorker*)argument;
+@@ -335,21 +353,13 @@
+   if (worker.index >= pool.wave_count) continue;
+   usz count = pool.wave_count;
+   pool.mutex.unlock();
+-  // Stripes cover the published prefix exactly once, including partial
+-  // waves (six jobs/four workers assigns 0+4, 1+5, 2, 3). No work queue or
+-  // per-job scheduler lock is needed for these bounded, uniform rewrites.
+-  for (usz index = worker.index; index < count; index += pool.workers.len)
+-  {
+-   uint active = pool.active.add(1) + 1;
+-   uint peak = pool.peak.load();
+-   while (active > peak && !pool.peak.compare_exchange(&peak, active)) {}
+-   if (active > 1) pool.overlaps.add(1);
+-   delta_cpu_commit(&pool.jobs[index]);
+-   pool.active.sub(1);
+-  }
++  // Helper lanes begin at one; lane zero is executed by the coordinator.
++  // Stripes cover the immutable published prefix exactly once.
++  delta_cpu_stripe(pool, worker.index, count);
+   worker.used = true;
+   delta_cpu_lock(pool);
+-  usz participants = count < pool.workers.len ? count : (usz)pool.workers.len;
++  usz participants = count > 1 ? count - 1 : 0;
++  if (participants > pool.workers.len) participants = pool.workers.len;
+   if (++pool.finished == participants) pool.completed.signal();
+  }
+ }
+@@ -368,22 +378,27 @@
+  pool.mutex.destroy();
+ }
+ 
+-fn bool delta_cpu_start(DeltaCpuPool* pool, uint workers, uint capacity, Allocator allocator) @private
+-{
+- *pool = { .allocator = allocator };
++fn bool delta_cpu_start(DeltaCpuPool* pool, uint lanes, uint capacity, Allocator allocator) @private
++{
++ *pool = { .allocator = allocator, .lanes = lanes };
+  if (catch pool.mutex.init()) return false;
+  if (catch pool.available.init()) { pool.mutex.destroy(); return false; }
+  if (catch pool.completed.init()) { pool.available.destroy(); pool.mutex.destroy(); return false; }
+- DeltaCpuWorker[]? pending_workers = alloc::new_array_try(allocator, DeltaCpuWorker, (sz)workers);
+- if (catch pending_workers) { delta_cpu_stop(pool); return false; }
+- pool.workers = pending_workers;
++ usz helpers = (usz)lanes - 1;
++ if (helpers)
++ {
++  DeltaCpuWorker[]? pending_workers =
++   alloc::new_array_try(allocator, DeltaCpuWorker, (sz)helpers);
++  if (catch pending_workers) { delta_cpu_stop(pool); return false; }
++  pool.workers = pending_workers;
++ }
+  DeltaCpuJob[]? pending_jobs = alloc::new_array_try(allocator, DeltaCpuJob, (sz)capacity);
+  if (catch pending_jobs) { delta_cpu_stop(pool); return false; }
+  pool.jobs = pending_jobs;
+  foreach (index, &worker : pool.workers)
+  {
+   worker.pool = pool;
+-  worker.index = (usz)index;
++  worker.index = (usz)index + 1;
+   if (catch worker.thread.create(&delta_cpu_worker, worker, { .stack_size = (sz)DELTA_CPU_STACK_BYTES }))
+   { delta_cpu_stop(pool); return false; }
+   pool.created++;
+@@ -418,18 +433,24 @@
+   delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "CPU wave footprint changed before generation claims");
+   return -1;
+  }
+- // Publish admitted jobs before waking workers; the coordinator performs no
+- // graph observation, allocation, or callback until every participant joins.
++ // Publish admitted jobs before waking helpers. Until every participating lane
++ // joins, lanes access and commit only their admitted raw footprints: no arena
++ // lookup/bookkeeping, allocation, or callbacks.
+  delta_serial_coordinator_end(pool.net);
+  delta_cpu_lock(pool);
+  pool.wave_count = pool.count;
++ usz wave_count = pool.wave_count;
++ usz participants = wave_count > 1 ? wave_count - 1 : 0;
++ if (participants > pool.workers.len) participants = pool.workers.len;
+  pool.finished = 0;
+  pool.epoch++;
+- pool.available.broadcast();
+- usz participants = pool.wave_count < pool.workers.len ? pool.wave_count : (usz)pool.workers.len;
++ if (participants) pool.available.broadcast();
++ pool.mutex.unlock();
++ delta_cpu_stripe(pool, 0, wave_count);
++ delta_cpu_lock(pool);
+  while (pool.finished < participants) pool.completed.wait(&pool.mutex);
+  pool.mutex.unlock();
+- // The join barrier has retired every worker's graph observation.
++ // The join barrier has retired every lane's graph observation.
+  delta_serial_coordinator_begin(pool.net);
+  foreach (&job : pool.jobs[:pool.count])
+  {
+@@ -742,6 +763,8 @@
+ fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
+  DeltaReductionConfig config, Allocator allocator = mem)
+ {
++ // Requested workers are total execution lanes: coordinator lane zero plus
++ // one persistent helper for each remaining lane.
+  uint workers = config.workers;
+  if (!workers)
+  {
+@@ -754,7 +777,8 @@
+  if (workers > DELTA_CPU_MAX_WORKERS || capacity < 2 || capacity > DELTA_CPU_MAX_BATCH_SIZE)
+  { return { .status = DELTA_REDUCTION_RULE_ERROR,
+    .diagnostic = "CPU workers must be 2..256 and batch size must be 2..256" }; }
+- usz bytes = (usz)workers * ((usz)DeltaCpuWorker::size + DELTA_CPU_STACK_BYTES)
++ usz helpers = (usz)workers - 1;
++ usz bytes = helpers * ((usz)DeltaCpuWorker::size + DELTA_CPU_STACK_BYTES)
+   + (usz)capacity * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size;
+  if (bytes > config.max_metadata_bytes)
+  { return { .status = DELTA_REDUCTION_METADATA_LIMIT,
+@@ -770,8 +794,10 @@
+  // reserve as well as every worker wave, by reducing the available budget.
+  config.max_metadata_bytes -= bytes;
+  DeltaReductionResult result = delta_reduce_net_internal(net, root_interface, config, allocator, &pool);
+- result.cpu.workers_started = workers;
+- // Read only the joined work flag, not the still-live worker epoch record.
++ result.cpu.workers_started = (uint)pool.created;
++ // The coordinator participates in every nonempty wave; helper flags are read
++ // only after their joined epochs, never from a live worker execution.
++ if (result.cpu.rewrites) result.cpu.workers_used++;
+  foreach (&worker : pool.workers) if (worker.used) result.cpu.workers_used++;
+  result.cpu.peak_inflight = pool.peak.load();
+  result.cpu.overlapping_rewrites = pool.overlaps.load();

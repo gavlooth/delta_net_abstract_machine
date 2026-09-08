@@ -1,0 +1,230 @@
+{
+  "compiler": "C3 Compiler Version:       0.8.2\nInstalled directory:       /home/heefoo/.c3\nGit Hash:                  9516a396c25782cd5616572c9bc3d77e13919218\nBackends:                  LLVM\nLLVM version:              22.1.8\nLLVM default target:       x86_64-unknown-linux-gnu",
+  "uname": "Linux ArchZerus 7.2.3-zen1-2-zen #1 ZEN SMP PREEMPT_DYNAMIC Thu, 03 Sep 2026 18:37:05 +0000 x86_64 GNU/Linux",
+  "online_cpus": "0-21",
+  "memtotal_kib": 81848908,
+  "lscpu": {
+    "cpus": [
+      {
+        "cpu": 0,
+        "core": 0,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 1,
+        "core": 1,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 5100.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 2,
+        "core": 1,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 5100.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 3,
+        "core": 2,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 5100.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 4,
+        "core": 2,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 5100.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 5,
+        "core": 0,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 6,
+        "core": 3,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 7,
+        "core": 3,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 8,
+        "core": 4,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 9,
+        "core": 4,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 10,
+        "core": 5,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 11,
+        "core": 5,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 4800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 12,
+        "core": 6,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 13,
+        "core": 7,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 14,
+        "core": 8,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 15,
+        "core": 9,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 16,
+        "core": 10,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 17,
+        "core": 11,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 18,
+        "core": 12,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 19,
+        "core": 13,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 3800.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 20,
+        "core": 14,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 2500.0,
+        "minmhz": 400.0,
+        "online": true
+      },
+      {
+        "cpu": 21,
+        "core": 15,
+        "socket": 0,
+        "node": 0,
+        "maxmhz": 2500.0,
+        "minmhz": 400.0,
+        "online": true
+      }
+    ]
+  },
+  "hashes": {
+    "production_delta_cpu": "b6ee577cf460762f65ea971c055993609902853b3c9b465caacf07043e738e2c",
+    "production_delta_serial": "101efe9ecc54a0b9f45f974fc9eec1bc5bc7e5d3cb27c66557d004722b2cdf71",
+    "candidate_delta_cpu": "8c8164b62a655c85460e0ee4cfce0502e7c2b17ef051a2eff993857e3d467f9b",
+    "diagnostic_delta_cpu": "c49ee7be925b9cd3560ced8365902a70c1a6d4c1c11619708baf33fe13427b36",
+    "baseline_diagnostic_delta_cpu": "a9156b4f723ccf6acae544d0c98b58b59a35eca4b9a4d481ce7f5faf3b50fc4d",
+    "diagnostic_runtime": "905b1f58e787a4a6ee3f9409c98ad49ca9eea4ef369f5f70d818e48e3c9c736b",
+    "exact_diff": "fd0d52f284645712bdc9944ed45d36aaf52441910b4e5273057a5c8b28f68b6e",
+    "diagnostic_diff": "3cba87eb1ec8c4039209b7b373cc435aa0f9f1bf3943b67943d30745412c86f7",
+    "proof_source": "26f644e3b574cb1e441f13a3707f9ab6d7063ad2fdb8c7446e3067dc723a371f",
+    "proof_probe": "9d2f40d76ce373eb9cb2e8e8ac00d16ceb7f76bfa9bd963388170fb292d69ad8",
+    "quota_probe": "3aa8d88df1b6aa0b1a4e67a78f980363684c71efe15a5d29f0f581e9aca703a9",
+    "binary:baseline_public_cli": "f6bc6b0f39c046782d7f7a926b4d8f289b56ad618154de62cab37e4e480c36ec",
+    "binary:candidate_public_cli": "745616e2cf3408e5361d1b085d9b483533d240cdc0e78bcd864c6fc45cf461a0",
+    "binary:baseline_diag_cli": "f37b795b6b8a9a3263396a2c38482c9fd5b75f9c3e43184f086eb8d30c6ae80b",
+    "binary:candidate_diag_cli": "8a336ac5d8ecfc3c2991b4567f3317bfd7a162d516e161e53935fa9a0b98ef3d",
+    "binary:baseline_public_probe": "09b273ed375f7180bf7755c0e4bebeb84da0d8f8345b2bf3f33c298b802da2cd",
+    "binary:candidate_public_probe": "0ec519add3e8a5f731fce2822b37cc25cf22b62482c91913cbf1d1a65df1b809",
+    "binary:baseline_diag_probe": "37d490ec0f210c5a12f84cbee324675bfa27b6e61f54e146fef5641465899932",
+    "binary:candidate_diag_probe": "f712148bdeb22170dca639464028bb7a0824738b59d549b7dbb8dee32e3d3762",
+    "binary:proof_probe": "2e71c874b9897c80abfddf8c76e58a944d326224878dcf5895167bd14808a869"
+  }
+}

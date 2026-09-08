@@ -1,0 +1,122 @@
+{
+  "n1-full": {
+    "workers": 1,
+    "batch": 64,
+    "max_steps": 10000000,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 result=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\nworkers_started=0 workers_used=1 peak=1 batches=1523 rewrites=15202 overlap=0 stale=0\nproof_waves=1523 proof_single=82 proof_partial=0 proof_prejoin=0 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=828 proof_ge16=291 proof_ge32=37 proof_ge64=1\n",
+    "stderr": ""
+  },
+  "n2-full": {
+    "workers": 2,
+    "batch": 64,
+    "max_steps": 10000000,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 result=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\nworkers_started=1 workers_used=2 peak=1 batches=1523 rewrites=15202 overlap=0 stale=0\nproof_waves=1523 proof_single=82 proof_partial=754 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=828 proof_ge16=291 proof_ge32=37 proof_ge64=1\n",
+    "stderr": ""
+  },
+  "n4-full": {
+    "workers": 4,
+    "batch": 64,
+    "max_steps": 10000000,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 result=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\nworkers_started=3 workers_used=4 peak=3 batches=1523 rewrites=15202 overlap=4235 stale=0\nproof_waves=1523 proof_single=82 proof_partial=1161 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=2\nproof_ge8=828 proof_ge16=291 proof_ge32=37 proof_ge64=1\n",
+    "stderr": ""
+  },
+  "n8-full": {
+    "workers": 8,
+    "batch": 64,
+    "max_steps": 10000000,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=73996 result=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\nworkers_started=7 workers_used=8 peak=6 batches=1523 rewrites=15202 overlap=5644 stale=0\nproof_waves=1523 proof_single=82 proof_partial=1361 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=6\nproof_ge8=828 proof_ge16=291 proof_ge32=37 proof_ge64=1\n",
+    "stderr": ""
+  },
+  "before-first-wave": {
+    "workers": 4,
+    "batch": 64,
+    "max_steps": 73,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=73 result=\nworkers_started=3 workers_used=0 peak=0 batches=0 rewrites=0 overlap=0 stale=0\nproof_waves=0 proof_single=0 proof_partial=0 proof_prejoin=0 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave1-n4": {
+    "workers": 4,
+    "batch": 64,
+    "max_steps": 74,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=74 result=\nworkers_started=3 workers_used=1 peak=1 batches=1 rewrites=1 overlap=0 stale=0\nproof_waves=1 proof_single=1 proof_partial=1 proof_prejoin=0 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave2-n4": {
+    "workers": 4,
+    "batch": 64,
+    "max_steps": 75,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=75 result=\nworkers_started=3 workers_used=2 peak=1 batches=1 rewrites=2 overlap=0 stale=0\nproof_waves=1 proof_single=0 proof_partial=1 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave3-n4": {
+    "workers": 4,
+    "batch": 64,
+    "max_steps": 76,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=76 result=\nworkers_started=3 workers_used=3 peak=2 batches=1 rewrites=3 overlap=1 stale=0\nproof_waves=1 proof_single=0 proof_partial=1 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave4-n4": {
+    "workers": 4,
+    "batch": 64,
+    "max_steps": 77,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=77 result=\nworkers_started=3 workers_used=4 peak=2 batches=1 rewrites=4 overlap=1 stale=0\nproof_waves=1 proof_single=0 proof_partial=0 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave5-n4": {
+    "workers": 4,
+    "batch": 64,
+    "max_steps": 78,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=78 result=\nworkers_started=3 workers_used=4 peak=2 batches=1 rewrites=5 overlap=1 stale=0\nproof_waves=1 proof_single=0 proof_partial=1 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave7-n8": {
+    "workers": 8,
+    "batch": 64,
+    "max_steps": 80,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=80 result=\nworkers_started=7 workers_used=7 peak=2 batches=1 rewrites=7 overlap=1 stale=0\nproof_waves=1 proof_single=0 proof_partial=1 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave8-n8": {
+    "workers": 8,
+    "batch": 64,
+    "max_steps": 81,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=81 result=\nworkers_started=7 workers_used=8 peak=1 batches=1 rewrites=8 overlap=0 stale=0\nproof_waves=1 proof_single=0 proof_partial=0 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=1 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "wave9-n8": {
+    "workers": 8,
+    "batch": 64,
+    "max_steps": 82,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_STEP_LIMIT valid=true steps=82 result=\nworkers_started=7 workers_used=8 peak=2 batches=1 rewrites=9 overlap=1 stale=0\nproof_waves=1 proof_single=0 proof_partial=1 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=0\nproof_ge8=1 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "late-n4-batch2": {
+    "workers": 4,
+    "batch": 2,
+    "max_steps": 10000000,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=74614 result=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\nworkers_started=3 workers_used=2 peak=1 batches=8038 rewrites=14225 overlap=0 stale=0\nproof_waves=8038 proof_single=1851 proof_partial=8038 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=2\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  },
+  "late-n8-batch2": {
+    "workers": 8,
+    "batch": 2,
+    "max_steps": 10000000,
+    "returncode": 0,
+    "stdout": "status=DELTA_REDUCTION_DONE valid=true steps=74614 result=[16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16]\nworkers_started=7 workers_used=2 peak=2 batches=8038 rewrites=14225 overlap=234 stale=0\nproof_waves=8038 proof_single=1851 proof_partial=8038 proof_prejoin=1 proof_exact_violations=0 proof_late_inactive=6\nproof_ge8=0 proof_ge16=0 proof_ge32=0 proof_ge64=0\n",
+    "stderr": ""
+  }
+}
