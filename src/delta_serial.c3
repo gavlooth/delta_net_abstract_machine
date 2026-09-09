@@ -59,6 +59,10 @@ alias DeltaCancellationProbe = fn bool(void*);
 // Optional execution-owned capacity admission. It reserves only arena storage;
 // the Delta interaction rules and the standalone reference path stay unchanged.
 alias DeltaArenaCapacityReserve = fn DeltaReductionStatus(Net*, usz, usz, usz, void*);
+// Core rules admit peak auxiliary/template bytes separately from arena pages
+// and practical leaf staging. Settlement follows temporary frees and mutation,
+// including failed rewrites; callbacks must be supplied together or left null.
+alias DeltaCorePayloadAdmission = fn DeltaReductionStatus(Net*, usz, void*);
 struct DeltaReductionConfig
 {
  ulong max_steps;
@@ -86,6 +90,9 @@ struct DeltaReductionConfig
  void* cancellation_context;
  DeltaArenaCapacityReserve reserve_arenas;
  void* arena_reservation_context;
+ DeltaCorePayloadAdmission reserve_core_payload;
+ DeltaCorePayloadAdmission settle_core_payload;
+ void* core_payload_context;
 }
 
 struct DeltaRuleCounters
@@ -248,6 +255,38 @@ fn bool delta_serial_reserve(Net* net, DeltaReductionConfig* config,
   return false;
  }
  return true;
+}
+
+fn bool delta_serial_reserve_core_payload(Net* net, DeltaReductionConfig* config,
+ DeltaReductionResult* result, usz bytes) @private
+{
+ if (!config.reserve_core_payload && !config.settle_core_payload) return true;
+ if (!config.reserve_core_payload || !config.settle_core_payload)
+ {
+  delta_serial_error(result, DELTA_REDUCTION_RULE_ERROR,
+   "Delta core payload admission requires both reserve and settlement callbacks");
+  return false;
+ }
+ DeltaReductionStatus status = config.reserve_core_payload(
+  net, bytes, config.core_payload_context);
+ if (status == DELTA_REDUCTION_DONE) return true;
+ delta_serial_error(result, status, "Could not admit Delta core rewrite payload");
+ return false;
+}
+
+fn bool delta_serial_settle_core_payload(Net* net, DeltaReductionConfig* config,
+ DeltaReductionResult* result, usz bytes) @private
+{
+ if (!config.settle_core_payload) return true;
+ DeltaReductionStatus status = config.settle_core_payload(
+  net, bytes, config.core_payload_context);
+ if (status == DELTA_REDUCTION_DONE) return true;
+ // Cleanup failure cannot replace an earlier allocation/rule diagnostic.
+ if (result.status == DELTA_REDUCTION_DONE || result.status == DELTA_REDUCTION_BLOCKED)
+ {
+  delta_serial_error(result, status, "Could not settle Delta core rewrite payload");
+ }
+ return false;
 }
 
 fn bool delta_serial_trusted(DeltaReductionConfig* config) @private
@@ -470,6 +509,11 @@ fn int delta_serial_merge(Net* net, NetRef b_ref,
   }
  }
  if (!delta_serial_reserve(net, config, result, scratch, 0, 0, 0, bytes)) return -1;
+ if (!delta_serial_reserve_core_payload(net, config, result, bytes)) return -1;
+ int action = 1;
+ {
+ // The return is outside this scope so settlement failure changes the action.
+ defer if (!delta_serial_settle_core_payload(net, config, result, bytes)) action = -1;
  NetRef[]? pending_combined = alloc::new_array_try(mem, NetRef, (sz)count);
  if (catch pending_combined)
  {
@@ -511,7 +555,8 @@ fn int delta_serial_merge(Net* net, NetRef b_ref,
  (void)destroy_node_record(net, b_ref);
  result.steps++;
  result.counters.unpaired_merge++;
- return 1;
+ }
+ return action;
 }
 
 // Decay deletes only erased branches; shrinking retains the original allocation
@@ -534,6 +579,10 @@ fn int delta_serial_decay(Net* net, NetRef reference,
   && net.ports.get_ref(rep.auxiliaries[0]).slot.properties.value.delta_level == 0;
  if (!erased && rep.auxiliaries.len && !trivial) return 0;
  if (!delta_serial_reserve(net, config, result, scratch, 0, 0, 0, 0)) return -1;
+ if (!delta_serial_reserve_core_payload(net, config, result, 0)) return -1;
+ int action = 1;
+ {
+ defer if (!delta_serial_settle_core_payload(net, config, result, 0)) action = -1;
  usz kept = 0;
  foreach (port : rep.auxiliaries)
  {
@@ -574,7 +623,8 @@ fn int delta_serial_decay(Net* net, NetRef reference,
  }
  result.steps++;
  result.counters.unpaired_decay++;
- return 1;
+ }
+ return action;
 }
 
 // Return 1 only after a real core rewrite, 0 when no core rule applies, -1 on
@@ -673,6 +723,11 @@ fn int delta_serial_pair(Net* net, NetRef reference,
   }
  }
  if (!delta_serial_reserve(net, config, result, scratch, nodes, ports, wires, payload)) return -1;
+ if (!delta_serial_reserve_core_payload(net, config, result, payload)) return -1;
+ int action = 1;
+ {
+ // Callee defers free Cartesian templates before this outer settlement runs.
+ defer if (!delta_serial_settle_core_payload(net, config, result, payload)) action = -1;
  NetRef wire = net.ports.get_ref(principal).wire_id;
  if (replication)
  {
@@ -733,10 +788,11 @@ fn int delta_serial_pair(Net* net, NetRef reference,
  }
  else
  {
-  return 0;
+  action = 0;
  }
- result.steps++;
- return 1;
+ if (action) result.steps++;
+ }
+ return action;
 }
 
 fn bool delta_serial_retained(Net* net, DeltaSerialWalk* walk, NetRef port) @private
@@ -789,6 +845,10 @@ fn int delta_serial_collect(Net* net, DeltaSerialWalk* walk,
   if (a != b) cuts++;
  }
  if (!delta_serial_reserve(net, config, result, walk.bytes, cuts, 0, 0, 0)) return -1;
+ if (!delta_serial_reserve_core_payload(net, config, result, 0)) return -1;
+ int action = 1;
+ {
+ defer if (!delta_serial_settle_core_payload(net, config, result, 0)) action = -1;
  for (SlotId id = 0; id < net.wires.next_id; id++)
  {
   if (!net.wires.contains_id(id)) continue;
@@ -826,7 +886,8 @@ fn int delta_serial_collect(Net* net, DeltaSerialWalk* walk,
  result.steps++;
  result.counters.reachability_erasure++;
  result.counters.erased_nodes += dead;
- return 1;
+ }
+ return action;
 }
 
 fn bool delta_serial_canonical(Net* net) @private
@@ -903,6 +964,10 @@ fn int delta_serial_practical_erase(Net* net, NetRef root_interface,
     || opponent.agent.practical.auxiliaries[0] != peer) { continue; }
    if (!delta_serial_reserve(net, config, result, scratch,
     0, 0, 0, 0)) { return -1; }
+   if (!delta_serial_reserve_core_payload(net, config, result, 0)) return -1;
+   int action = 1;
+   {
+   defer if (!delta_serial_settle_core_payload(net, config, result, 0)) action = -1;
    splice(net, opponent.agent.practical.principal, peer);
    if (!destroy_node(net, port.node_id))
    {
@@ -911,7 +976,8 @@ fn int delta_serial_practical_erase(Net* net, NetRef root_interface,
    }
    result.steps++;
    result.counters.practical++;
-   return 1;
+   }
+   return action;
   }
   bool leaf_boundary = is_practical_agent_type(opponent.type)
    || opponent.type == REPLICATOR && opponent.agent.replicator.observable;

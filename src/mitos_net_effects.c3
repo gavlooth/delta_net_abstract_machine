@@ -212,19 +212,33 @@ struct DeltaNetEffectPlan
  DeltaNetStage stage;
  DeltaNetEffectWire[] wires;
  usz used;
+ usz wire_list_bytes;
 }
 fn bool DeltaNetEffectPlan.init(&self, DeltaNetRuntime* runtime, usz capacity)
 {
  *self = {};
+ if (capacity > (usz)sz::max / (usz)DeltaNetEffectWire::size)
+ { delta_net_fail(runtime, "Effect wire-list capacity overflow"); return false; }
  if (!self.stage.init(runtime, capacity)) { return false; }
+ bool initialized = false;
+ defer { if (!initialized) { self.deinit(); } }
+ usz bytes = capacity * (usz)DeltaNetEffectWire::size;
+ if (runtime.execution && !runtime.execution.reserve_reservation_budget(bytes))
+ { delta_net_fail(runtime, "Could not admit effect wire list"); return false; }
+ self.wire_list_bytes = runtime.execution ? bytes : 0;
  DeltaNetEffectWire[]? allocation = alloc::new_array_try(runtime.allocator, DeltaNetEffectWire, (sz)capacity);
- if (catch allocation) { self.stage.deinit(); delta_net_fail(runtime, "Could not stage effect wires"); return false; }
+ if (catch allocation) { delta_net_fail(runtime, "Could not stage effect wires"); return false; }
  self.wires = allocation;
+ initialized = true;
  return true;
 }
 fn void DeltaNetEffectPlan.deinit(&self)
 {
  alloc::free(self.stage.runtime.allocator, self.wires);
+ self.wires = {};
+ if (self.stage.runtime.execution && self.wire_list_bytes)
+ { self.stage.runtime.execution.release_reservation_budget(self.wire_list_bytes); }
+ self.wire_list_bytes = 0;
  self.stage.deinit();
 }
 fn void DeltaNetEffectPlan.take(&self, NetRef from, NetRef to)
@@ -362,7 +376,7 @@ fn DeltaLeafResult delta_net_effect_budget(usz size)
  usz capacity = 64 + size * 8;
  return { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF,
   .nodes = capacity, .ports = capacity * 4, .wires = capacity * 4,
-  .payload_bytes = capacity * ((usz)DeltaNetEffectWire::size + 8 * (usz)NetRef::size) };
+  .payload_bytes = capacity * 8 * (usz)NetRef::size };
 }
 fn bool delta_net_effect_plan(DeltaNetEffectPlan* plan, DeltaNetRuntime* runtime, DeltaLeafResult budget)
 {
@@ -653,6 +667,16 @@ fn bool delta_net_effect_claim_affine_captures(
 		delta_net_fail(runtime, "Empty affine capture graph");
 		return false;
 	}
+ usz scratch_bytes = (port_capacity + node_capacity * 2) * (usz)NetRef::size;
+ if (runtime.execution && !runtime.execution.reserve_reservation_budget(scratch_bytes))
+ {
+  delta_net_fail(runtime, "Could not admit affine capture scratch");
+  return false;
+ }
+ defer
+ {
+  if (runtime.execution) { runtime.execution.release_reservation_budget(scratch_bytes); }
+ }
 	NetRef[]? pending_allocation =
 		alloc::new_array_try(runtime.allocator, NetRef, (sz)port_capacity);
 	if (catch pending_allocation)

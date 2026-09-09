@@ -884,6 +884,15 @@ Evidence: `.agents/evidence/gp/baseline/`, `contracts/GP-B-corrected.md`,
 the C01/C02/C03/C04 proof files and `gp-c05-c06-final-handoff.txt`.
 Direct recovery restored omitted graph semantics and passed full 189-test assurance;
 the subsequent native-binding accounting fix passed full 190-test assurance.
+The subsequent C07/C08 publication/admission checkpoint passes full 212-test
+assurance plus differential and mandatory stateful campaigns. Nested stages now
+settle shared credit without premature refunds; core auxiliary allocation has
+execution-owned admission/settlement; failed retirement preserves published
+replacements. Effect-plan and affine-capture scratch is admitted before allocation.
+Evidence: `.agents/evidence/gp/main-publication-core-admission-assurance.txt` and
+`main-publication-admission-proof.txt`. C07/C08 remain open for complete producer
+coverage, including CPU-wave payload-refund timing; the refreshed D01 mutation
+inventory is a handoff, not notification implementation or acceptance.
 See `.agents/SESSION_REPORT.md` for chronological checkpoints and qualifications.
 
 ### Preservation boundary and verified starting point

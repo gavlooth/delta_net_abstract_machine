@@ -2848,3 +2848,111 @@ fn void mixed_unary_and_beta_waves_preserve_resumable_collector_wires() @test
 	run_shared_collector_rewrites(false, 6, 5, true);
 	run_shared_collector_rewrites(false, 6, 6, true);
 }
+
+fn void effect_wire_list_requires_exact_temporary_admission() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program("main() of I64:\n 42\nend\n", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ DeltaNetStage warm;
+ assert(warm.init(&execution.runtime, 1));
+ warm.deinit();
+ usz available = (usz)execution.metadata_available_bytes.load();
+ usz original_limit = execution.config.max_metadata_bytes;
+ usz occupied = original_limit - available;
+ usz temporary = 9 * (usz)DeltaNetRetirementRecord::size
+  + (usz)NetRef::size + (usz)DeltaNetEffectWire::size;
+ execution.config.max_metadata_bytes = occupied + temporary - 1;
+ DeltaNetEffectPlan plan;
+ assert(!plan.init(&execution.runtime, 1));
+ assert(execution.retirement_slots_reserved == 0);
+ assert(execution.metadata_available_bytes.load() == temporary - 1);
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.failed = false;
+ execution.config.max_metadata_bytes++;
+ assert(plan.init(&execution.runtime, 1));
+ assert(execution.metadata_available_bytes.load() == 0);
+ assert(!execution.reserve_reservation_budget(1));
+ plan.deinit();
+ assert(execution.metadata_available_bytes.load() == temporary);
+ assert(execution.retirement_slots_reserved == 0);
+ assert(execution.observation_allowed());
+ execution.config.max_metadata_bytes = original_limit;
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(execution.deinit());
+}
+
+fn void affine_capture_scratch_requires_admission_before_traversal() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program(
+  "effect Cells of T:\n create(initial of T) of Cell of T\n read(cell of Cell of T) of T\n"
+  "write(cell of Cell of T, value of T) of Unit\n freeze(cell of Cell of T) of T\nend\n"
+  "main() of I64 effect Cells of I64:\n cell := Cells.create(42)\n Cells.freeze(cell)\nend\n", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ ulong step_limit = execution.config.max_steps;
+ NetRef input = delta_net_abstract_machine::INVALID_NET_REF;
+ usz authority_index;
+ while (input == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)
+ {
+  foreach (entry : execution.runtime.effects.aliases)
+  {
+   if (!entry.live || execution.runtime.effects.authorities[entry.authority].kind != NET_AUTH_CELL)
+   { continue; }
+   input = delta_net_abstract_machine::delta_net_peer(&execution.net,
+    delta_net_abstract_machine::delta_net_principal(&execution.net, entry.node));
+   authority_index = entry.authority;
+   if (input != delta_net_abstract_machine::INVALID_NET_REF) { break; }
+  }
+  if (input != delta_net_abstract_machine::INVALID_NET_REF) { break; }
+  execution.config.max_steps = execution.steps + 1;
+  assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+ }
+ execution.config.max_steps = step_limit;
+ assert(input != delta_net_abstract_machine::INVALID_NET_REF);
+ usz nodes = execution.net.nodes.live_count;
+ usz ports = execution.net.ports.live_count;
+ assert(nodes < delta_net_abstract_machine::DELTA_NET_EFFECT_ALIAS_LIMIT
+  && ports < delta_net_abstract_machine::DELTA_NET_EFFECT_ALIAS_LIMIT);
+ usz bytes = (ports + nodes * 2) * (usz)NetRef::size;
+ usz original_limit = execution.config.max_metadata_bytes;
+ usz occupied = original_limit - (usz)execution.metadata_available_bytes.load();
+ execution.config.max_metadata_bytes = occupied + bytes - 1;
+ uint[delta_net_abstract_machine::DELTA_NET_EFFECT_LIMIT] owners;
+ bool conflict;
+ assert(!delta_net_abstract_machine::delta_net_effect_claim_affine_captures(
+  &execution.runtime, input, owners[..], 1, &conflict));
+ assert(owners[authority_index] == 0);
+ assert(execution.metadata_available_bytes.load() == bytes - 1);
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.failed = false;
+ execution.config.max_metadata_bytes++;
+ assert(delta_net_abstract_machine::delta_net_effect_claim_affine_captures(
+  &execution.runtime, input, owners[..], 1, &conflict));
+ assert(!conflict && owners[authority_index] == 1);
+ assert(execution.metadata_available_bytes.load() == bytes);
+ assert(execution.observation_allowed());
+ execution.config.max_metadata_bytes = original_limit;
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(execution.deinit());
+}

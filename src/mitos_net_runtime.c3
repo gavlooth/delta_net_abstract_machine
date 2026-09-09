@@ -195,23 +195,32 @@ fn NetRef delta_net_tail_first_fan(DeltaNetRuntime* runtime, NetRef function,
 // receives the composed auxiliary delta exactly as the core merge rule would;
 // no worker mutates or retains this external continuation state.
 fn bool delta_net_compact_tail_carriers(DeltaNetRuntime* runtime, NetRef function,
- bool commit)
+ bool commit, DeltaNetStage* stage = null)
 {
  NetRef[DELTA_NET_MAX_ASSIGNMENTS] carriers @noinit;
  usz count = 0;
  if (delta_net_tail_first_fan(runtime, function, carriers[..], &count) == INVALID_NET_REF)
  { return false; }
  if (count < 2) { return true; }
+ if (commit && (!stage || stage.runtime != runtime || stage.committed)) return false;
+ Net* net = runtime.net;
  int128 delta = 0;
  foreach (reference : carriers[:(sz)count])
  {
-  Replicator* carrier = &runtime.net.nodes.get_ref(reference).agent.replicator;
+  // Compaction mutates every carrier, including the survivor. Refuse the
+  // entire chain before transferring a port if any owner is claimed.
+  if (net.nodes.state_of(reference) != SLOT_STATE_LIVE) return false;
+  Replicator* carrier = &net.nodes.get_ref(reference).agent.replicator;
+  if (net.ports.state_of(carrier.principal) != SLOT_STATE_LIVE
+   || net.ports.state_of(carrier.auxiliaries[0]) != SLOT_STATE_LIVE
+   || net.wires.state_of(net.ports.get_ref(carrier.principal).wire_id) != SLOT_STATE_LIVE
+   || net.wires.state_of(net.ports.get_ref(carrier.auxiliaries[0]).wire_id) != SLOT_STATE_LIVE)
+  { return false; }
   delta += (int128)runtime.net.ports.get_ref(carrier.auxiliaries[0])
    .slot.properties.value.delta_level;
   if (delta < (int128)long::min || delta > (int128)long::max) { return false; }
  }
  if (!commit) { return true; }
- Net* net = runtime.net;
  for (usz index = 0; index + 1 < count; index++)
  {
   NetRef outer_ref = carriers[(sz)index];
@@ -231,11 +240,11 @@ fn bool delta_net_compact_tail_carriers(DeltaNetRuntime* runtime, NetRef functio
   transferred.slot.properties.value.delta_level = (long)combined;
   inner.auxiliaries[0] = outer_aux;
   outer.auxiliaries[0] = inner_aux;
-  NetRef bridge = net.ports.get_ref(inner_aux).wire_id;
-  net.wires.erase(bridge);
-  net.ports.erase(inner_aux);
-  net.ports.erase(outer_principal);
-  (void)destroy_node_record(net, outer_ref);
+  net.ports.get_ref(inner_aux).node_id = outer_ref;
+  // The swapped auxiliary and the outer principal are the exact internal
+  // bridge. Whole-node retirement disconnects it and frees its sole owner;
+  // the transferred external connector and inner principal stay untouched.
+  if (!delta_net_destroy_checked(runtime, stage, outer_ref)) return false;
  }
  return true;
 }
@@ -311,7 +320,7 @@ fn bool delta_net_tail_assignments_equal(DeltaNetRuntime* runtime, NetRef functi
 }
 
 
-fn bool delta_net_drop_tail_assertion(DeltaNetRuntime* runtime, NetRef function)
+fn bool delta_net_drop_tail_assertion(DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef function)
 {
  Net* net = runtime.net;
  NetRef operation_ref = delta_net_tail_assertion_body(runtime, function);
@@ -329,23 +338,24 @@ fn bool delta_net_drop_tail_assertion(DeltaNetRuntime* runtime, NetRef function)
  Replicator* value = &net.nodes.get_ref(value_ref).agent.replicator;
  NetRef assignment_port = delta_net_peer(net, operation.auxiliaries[0]);
  splice(net, box.principal, operation.auxiliaries[1]);
+ bool cleanup_ok = true;
  while (assignment_port != value.auxiliaries[0])
  {
   NetRef wrapper_ref = net.ports.get_ref(assignment_port).node_id;
   NetRef next = delta_net_peer(net,
    net.nodes.get_ref(wrapper_ref).agent.practical.auxiliaries[0]);
-  if (!delta_net_destroy_checked(runtime, null, wrapper_ref)) return false;
+  if (!delta_net_destroy_checked(runtime, stage, wrapper_ref)) cleanup_ok = false;
   assignment_port = next;
  }
- if (!delta_net_destroy_checked(runtime, null, operation_ref)) return false;
- if (!delta_net_destroy_checked(runtime, null, value_ref)) return false;
- if (!delta_net_destroy_checked(runtime, null, handler_ref)) return false;
- if (!delta_net_destroy_checked(runtime, null, second_ref)) return false;
- if (!delta_net_destroy_checked(runtime, null, first_ref)) return false;
+ if (!delta_net_destroy_checked(runtime, stage, operation_ref)) cleanup_ok = false;
+ if (!delta_net_destroy_checked(runtime, stage, value_ref)) cleanup_ok = false;
+ if (!delta_net_destroy_checked(runtime, stage, handler_ref)) cleanup_ok = false;
+ if (!delta_net_destroy_checked(runtime, stage, second_ref)) cleanup_ok = false;
+ if (!delta_net_destroy_checked(runtime, stage, first_ref)) cleanup_ok = false;
  foreach (carrier : carriers[:(sz)carrier_count])
- { if (!delta_net_destroy_checked(runtime, null, carrier)) return false; }
- if (!delta_net_destroy_checked(runtime, null, function)) return false;
- return true;
+ { if (!delta_net_destroy_checked(runtime, stage, carrier)) cleanup_ok = false; }
+ if (!delta_net_destroy_checked(runtime, stage, function)) cleanup_ok = false;
+ return cleanup_ok;
 }
 
 fn NetRef delta_net_reusable_tail_continuation(DeltaNetRuntime* runtime,
@@ -805,13 +815,13 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  sz tail_demand_count = tagged_tail_continuation != INVALID_NET_REF
   ? delta_net_operation_demands(net, operation, tail_demands[..]) : 0;
  if (tail_demand_count < 0) { tail_demand_count = 0; }
- if (!net.wires.try_reserve(applications + (usz)signature.type_variables.len + 1))
+ if (!delta_net_stage_precharge_growth(&stage, 0, 0,
+   applications + (usz)signature.type_variables.len + 1)
+  || !net.wires.try_reserve(applications + (usz)signature.type_variables.len + 1))
  { return delta_net_rule_error(runtime, "could not reserve Function application wires", span); }
  if (reused_tail_continuation != INVALID_NET_REF
-  && !delta_net_compact_tail_carriers(runtime, reused_tail_continuation, true))
+  && !delta_net_compact_tail_carriers(runtime, reused_tail_continuation, true, &stage))
  { return delta_net_rule_error(runtime, "prepared tail continuation changed before commit", span); }
- foreach (redundant : redundant_tail_contracts[:redundant_tail_contract_count])
- { (void)delta_net_drop_tail_assertion(runtime, redundant); }
  for (usz index = 1; index < applications; index++)
  { connect(net, net.nodes.get_ref(calls[index - 1]).agent.fan.left, net.nodes.get_ref(calls[index]).agent.fan.principal); }
  foreach (index, type_value : type_values[:signature.type_variables.len])
@@ -829,32 +839,32 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   }
   else { (void)delta_net_move_port(net, operation.auxiliaries[index], target); }
  }
+ for (usz index = 1; index < (usz)box.auxiliaries.len; index++)
+ { (void)delta_net_move_port(net, box.auxiliaries[index], arguments[index - 1]); }
  stage.committed = true;
  if (reused_tail_continuation != INVALID_NET_REF)
  {
   NetRef reused_assertion = delta_net_tail_assertion_body(runtime, reused_tail_continuation);
   net.nodes.get_ref(reused_assertion).agent.practical.semantic_id = span;
  }
+ bool cleanup_ok = true;
+ foreach (redundant : redundant_tail_contracts[:redundant_tail_contract_count])
+ { if (!delta_net_drop_tail_assertion(runtime, &stage, redundant)) cleanup_ok = false; }
  foreach (tail_demand : tail_demands[:tail_demand_count])
  {
   PracticalAgent* demand = &net.nodes.get_ref(tail_demand).agent.practical;
   splice(net, demand.principal, demand.auxiliaries[0]);
-  if (!delta_net_destroy_checked(runtime, &stage, tail_demand))
-  { return delta_net_rule_error(runtime, "Tail demand cleanup failed"); }
+  if (!delta_net_destroy_checked(runtime, &stage, tail_demand)) cleanup_ok = false;
  }
- for (usz index = 1; index < (usz)box.auxiliaries.len; index++)
- { (void)delta_net_move_port(net, box.auxiliaries[index], arguments[index - 1]); }
  while (wrapped != function)
  {
   NetRef next = delta_net_value_at(net, net.nodes.get_ref(wrapped).agent.practical.auxiliaries[0]);
-  if (!delta_net_destroy_checked(runtime, &stage, wrapped))
-  { return delta_net_rule_error(runtime, "Wrapped continuation cleanup failed"); }
+  if (!delta_net_destroy_checked(runtime, &stage, wrapped)) cleanup_ok = false;
   wrapped = next;
  }
- if (!delta_net_destroy_checked(runtime, &stage, function))
- { return delta_net_rule_error(runtime, "Function cleanup failed"); }
- if (!delta_net_destroy_checked(runtime, &stage, reference))
- { return delta_net_rule_error(runtime, "Application cleanup failed"); }
+ if (!delta_net_destroy_checked(runtime, &stage, function)) cleanup_ok = false;
+ if (!delta_net_destroy_checked(runtime, &stage, reference)) cleanup_ok = false;
+ if (!cleanup_ok) { return delta_net_rule_error(runtime, "Application cleanup failed"); }
  return result;
 }
 
@@ -914,9 +924,9 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
  foreach (index, port : operation.auxiliaries)
  { (void)delta_net_move_port(net, port, next.auxiliaries[index + 1]); }
  (void)delta_net_move_port(net, operation.principal, next.principal);
- if (!delta_net_destroy_checked(runtime, null, reference))
- { return delta_net_rule_error(runtime, "Operation cleanup failed"); }
  stage.committed = true;
+ if (!delta_net_destroy_checked(runtime, &stage, reference))
+ { return delta_net_rule_error(runtime, "Operation cleanup failed"); }
  return result;
 }
 
@@ -1012,7 +1022,9 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
     net.nodes.get_ref(assertion).agent.practical.auxiliaries[0], provenance[..]))
   { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  }
- if (!net.wires.try_reserve(1)) { return delta_net_rule_error(runtime, "could not reserve match return wire", span); }
+ if (!delta_net_stage_precharge_growth(&stage, 0, 0, 1)
+  || !net.wires.try_reserve(1))
+ { return delta_net_rule_error(runtime, "could not reserve match return wire", span); }
  (void)delta_net_move_port(net, operation.principal, next.principal);
  (void)delta_net_move_port(net, operation.auxiliaries[selected + 1], next.auxiliaries[0]);
  if (wildcard && arity)
@@ -1021,15 +1033,6 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  {
   foreach (index, port : input.agent.practical.auxiliaries)
   { (void)delta_net_move_port(net, port, next.auxiliaries[index + 1]); }
-  while (wrapped != value)
-  {
-   NetRef inner = delta_net_value_at(net, net.nodes.get_ref(wrapped).agent.practical.auxiliaries[0]);
-   if (!delta_net_destroy_checked(runtime, &stage, wrapped))
-   { return delta_net_rule_error(runtime, "Wrapped value cleanup failed"); }
-   wrapped = inner;
-  }
-  if (!delta_net_destroy_checked(runtime, null, value))
-  { return delta_net_rule_error(runtime, "Value cleanup failed"); }
  }
  if (return_function != INVALID_NET_REF)
  {
@@ -1042,16 +1045,32 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  for (usz index = 0; index < (usz)metadata.arity; index++)
  {
   NetRef eraser = stage.nodes[index + 1];
-  if (delta_net_peer(net, operation.auxiliaries[index]) == INVALID_NET_REF)
-  {
-   if (!delta_net_destroy_checked(runtime, &stage, eraser))
-   { return delta_net_rule_error(runtime, "Eraser cleanup failed"); }
-  }
-  else { (void)delta_net_move_port(net, operation.auxiliaries[index], net.nodes.get_ref(eraser).agent.eraser.principal); }
+  if ((index != 0 || wildcard) && delta_net_peer(net, operation.auxiliaries[index]) != INVALID_NET_REF)
+  { (void)delta_net_move_port(net, operation.auxiliaries[index], net.nodes.get_ref(eraser).agent.eraser.principal); }
  }
- if (!delta_net_destroy_checked(runtime, null, reference))
- { return delta_net_rule_error(runtime, "Match cleanup failed"); }
+ // The replacement is fully wired before any retirement can fail. Cleanup
+ // owns only consumed inputs and unused helpers, never the published subnet.
  stage.committed = true;
+ bool cleanup_ok = true;
+ if (!wildcard)
+ {
+  while (wrapped != value)
+  {
+   NetRef inner = delta_net_value_at(net, net.nodes.get_ref(wrapped).agent.practical.auxiliaries[0]);
+   if (!delta_net_destroy_checked(runtime, &stage, wrapped)) cleanup_ok = false;
+   wrapped = inner;
+  }
+  if (!delta_net_destroy_checked(runtime, &stage, value)) cleanup_ok = false;
+ }
+ for (usz index = 0; index < (usz)metadata.arity; index++)
+ {
+  NetRef eraser = stage.nodes[index + 1];
+  if (delta_net_peer(net, net.nodes.get_ref(eraser).agent.eraser.principal) == INVALID_NET_REF
+   && !delta_net_destroy_checked(runtime, &stage, eraser))
+  { cleanup_ok = false; }
+ }
+ if (!delta_net_destroy_checked(runtime, &stage, reference)) cleanup_ok = false;
+ if (!cleanup_ok) { return delta_net_rule_error(runtime, "Match cleanup failed"); }
  return result;
 }
 
@@ -1520,7 +1539,10 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
   .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite,
   .trusted_prepare = &delta_net_prepare_leaf,
   .reserve_arenas = &delta_net_reserve_execution_arenas,
-  .arena_reservation_context = self };
+  .arena_reservation_context = self,
+  .reserve_core_payload = &delta_net_reserve_execution_core_payload,
+  .settle_core_payload = &delta_net_settle_execution_core_payload,
+  .core_payload_context = self };
 	// Failed-retirement capacity is grown only by Stage.init before mutation.
 	if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
 	{ delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
@@ -1548,7 +1570,8 @@ fn DeltaReductionStatus delta_net_reserve_execution_arenas(
 ) @private
 {
  DeltaNetExecution* execution = (DeltaNetExecution*)context;
- if (!execution || !execution.initialized || net != &execution.net)
+ if (!execution || !execution.initialized || net != &execution.net
+  || execution.runtime.failed)
  { return DELTA_REDUCTION_RULE_ERROR; }
  usz growth = delta_net_arena_growth_bytes(net, nodes, ports, wires);
  if (growth == usz::max || !execution.try_charge_metadata(growth))
@@ -1568,6 +1591,41 @@ fn DeltaReductionStatus delta_net_reserve_execution_arenas(
   execution.published_graph_bytes += retained;
  }
  return reserved ? DELTA_REDUCTION_DONE : DELTA_REDUCTION_ALLOCATION_FAILED;
+}
+
+fn DeltaReductionStatus delta_net_reserve_execution_core_payload(
+ Net* net, usz bytes, void* context
+) @private
+{
+ DeltaNetExecution* execution = (DeltaNetExecution*)context;
+ if (!execution || !execution.initialized || net != &execution.net
+  || execution.runtime.failed || execution.failed_stage_reservation_active)
+ { return DELTA_REDUCTION_RULE_ERROR; }
+ // The atomic execution ledger is authoritative even while native workers
+ // publish charges. Arena pages and practical Stage payloads have other owners.
+ return execution.reserve_stage_graph_budget(bytes)
+  ? DELTA_REDUCTION_DONE : DELTA_REDUCTION_METADATA_LIMIT;
+}
+
+fn DeltaReductionStatus delta_net_settle_execution_core_payload(
+ Net* net, usz bytes, void* context
+) @private
+{
+ DeltaNetExecution* execution = (DeltaNetExecution*)context;
+ if (!execution || !execution.initialized || net != &execution.net)
+ { return DELTA_REDUCTION_RULE_ERROR; }
+ if (execution.release_stage_graph_budget_reconciled(bytes))
+ { return DELTA_REDUCTION_DONE; }
+ // Ordinary allocation/rule failure settles here after local cleanup. Only a
+ // genuine settlement failure transfers its still-charged credit to the
+ // existing execution failure owner, preserving any pending reservation handles.
+ assert(bytes <= usz::max - execution.failed_stage_reservation.graph_bytes);
+ execution.failed_stage_reservation.graph_bytes += bytes;
+ execution.failed_stage_reservation_active = true;
+ // Preserve any earlier runtime diagnostic and make every subsequent arena
+ // admission fail, including allocation-free CPU waves and serial fallback.
+ delta_net_fail(&execution.runtime, "Could not settle Delta core rewrite payload");
+ return DELTA_REDUCTION_METADATA_LIMIT;
 }
 
 fn bool DeltaNetExecution.initialize_metadata_budget(&self)
@@ -1708,22 +1766,26 @@ fn bool DeltaNetExecution.release_stage_graph_budget_reconciled(&self, usz bytes
 {
 	usz current;
 	if (!replicator_net_owned_bytes(&self.net, &current)) return false;
+	// Nested stages and core payloads admit against one ledger but retain
+	// separate local credits. Growth can belong to another active owner.
 	if (current > self.published_graph_bytes
-		&& current - self.published_graph_bytes > bytes) return false;
+		&& current - self.published_graph_bytes > self.staged_graph_bytes) return false;
 	assert(self.staged_graph_bytes >= bytes, "staged graph budget accounting underflow");
 	self.staged_graph_bytes -= bytes;
 	self.metadata_dynamic_bytes.sub((ulong)bytes);
 	if (current >= self.published_graph_bytes)
 	{
-		self.metadata_available_bytes.add(
-			(ulong)(bytes - (current - self.published_graph_bytes)));
+		usz growth = current - self.published_graph_bytes;
+		usz retained = growth < bytes ? growth : bytes;
+		self.published_graph_bytes += retained;
+		self.metadata_available_bytes.add((ulong)(bytes - retained));
 	}
 	else
 	{
 		self.metadata_available_bytes.add(
 			(ulong)bytes + (ulong)(self.published_graph_bytes - current));
+		self.published_graph_bytes = current;
 	}
-	self.published_graph_bytes = current;
 	return true;
 }
 
@@ -2142,7 +2204,8 @@ fn bool delta_net_stage_reservation_release(
 		{ reservation.wire_binding = {}; }
 		else { ok = false; }
 	}
-	if (ok && reservation.graph_bytes)
+	if (ok && (reservation.graph_bytes
+		|| reservation == &execution.failed_stage_reservation))
 	{
 		if (execution.release_stage_graph_budget_reconciled(reservation.graph_bytes))
 		{ reservation.graph_bytes = 0; }

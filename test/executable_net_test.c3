@@ -209,6 +209,105 @@ end
  assert(execution.deinit());
 }
 
+fn void foreach_payload_admission_abort_preserves_live_operands() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program(`main():
+ ignored := forEach(arrayOf(I64, 1, 2), do(item of I64): item + 1 end)
+ 42
+end
+`, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ ulong step_limit = execution.config.max_steps;
+ NetRef operation = delta_net_abstract_machine::INVALID_NET_REF;
+ DeltaLeafResult budget;
+ while (operation == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)
+ {
+  for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+  {
+   if (!execution.net.nodes.contains_id(id)) { continue; }
+   NetRef reference = execution.net.nodes.generation_ref(id);
+   Node* node = execution.net.nodes.get_ref(reference);
+   if (node.type != NET_OPERATION_AGENT
+    || execution.runtime.image.operations[node.agent.practical.descriptor].kind != NET_FOR_EACH)
+   { continue; }
+   budget = delta_net_abstract_machine::delta_net_for_each_begin(&execution.runtime, reference, false);
+   if (budget.status == DELTA_LEAF_REWRITE) { operation = reference; break; }
+   assert(!execution.runtime.failed);
+  }
+  if (operation != delta_net_abstract_machine::INVALID_NET_REF) { break; }
+  execution.config.max_steps = execution.steps + 1;
+  assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+ }
+ execution.config.max_steps = step_limit;
+ assert(operation != delta_net_abstract_machine::INVALID_NET_REF);
+ // Match reducer capacity admission, then isolate the leaf's payload budget.
+ assert(execution.net.nodes.try_reserve(budget.nodes));
+ assert(execution.net.ports.try_reserve(budget.ports));
+ assert(execution.net.wires.try_reserve(budget.wires));
+ assert(execution.reconcile_graph_budget());
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ DeltaNetStage warm;
+ assert(warm.init(&execution.runtime, budget.nodes));
+ warm.deinit();
+ ulong available_before = execution.metadata_available_bytes.load();
+ assert(warm.init(&execution.runtime, budget.nodes));
+ usz stage_charge = (usz)(available_before - execution.metadata_available_bytes.load());
+ warm.deinit();
+ assert(execution.metadata_available_bytes.load() == available_before);
+ usz graph_before;
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_before));
+ usz nodes_before = execution.net.nodes.live_count;
+ usz ports_before = execution.net.ports.live_count;
+ usz wires_before = execution.net.wires.live_count;
+ usz reservations_before = execution.reservation_metadata_committed;
+ ulong dynamic_before = execution.metadata_dynamic_bytes.load();
+ PracticalAgent* operands = &execution.net.nodes.get_ref(operation).agent.practical;
+ NetRef array_peer = delta_net_abstract_machine::delta_net_peer(&execution.net, operands.auxiliaries[0]);
+ NetRef callback_peer = delta_net_abstract_machine::delta_net_peer(&execution.net, operands.auxiliaries[1]);
+ usz original_limit = execution.config.max_metadata_bytes;
+ usz occupied = original_limit - (usz)execution.metadata_available_bytes.load();
+ execution.config.max_metadata_bytes = occupied + stage_charge + budget.payload_bytes - 1;
+ DeltaLeafResult rejected = delta_net_abstract_machine::delta_net_for_each_begin(&execution.runtime, operation, true);
+ assert(rejected.status == DELTA_LEAF_ERROR && execution.runtime.failed);
+ assert(execution.net.nodes.contains_ref(operation));
+ assert(execution.net.nodes.live_count == nodes_before);
+ assert(execution.net.ports.live_count == ports_before);
+ assert(execution.net.wires.live_count == wires_before);
+ assert(delta_net_abstract_machine::delta_net_peer(&execution.net, operands.auxiliaries[0]) == array_peer);
+ assert(delta_net_abstract_machine::delta_net_peer(&execution.net, operands.auxiliaries[1]) == callback_peer);
+ usz graph_after;
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
+ assert(graph_after == graph_before);
+ assert(execution.reservation_metadata_committed == reservations_before);
+ assert(execution.metadata_dynamic_bytes.load() == dynamic_before);
+ assert(execution.retirement_slots_reserved == 0 && execution.failed_stage_retirements_len == 0);
+ assert(execution.staged_graph_bytes == 0 && execution.observation_allowed());
+ assert(execution.metadata_available_bytes.load() == stage_charge + budget.payload_bytes - 1);
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.failed = false;
+ execution.config.max_metadata_bytes++;
+ DeltaLeafResult admitted = delta_net_abstract_machine::delta_net_for_each_begin(&execution.runtime, operation, true);
+ assert(admitted.status == DELTA_LEAF_REWRITE && !execution.runtime.failed);
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
+ assert(execution.published_graph_bytes == graph_after);
+ execution.config.max_metadata_bytes = original_limit;
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(execution.deinit());
+}
+
 fn void source_calls_compute_by_fan_substitution() @test
 {
  assert_net_result("double(value of I64) of I64:\n value + value\nend\nmain() of I64:\n double(21)\nend\n", "42");
@@ -481,6 +580,384 @@ fn void stage_node_list_credit_is_separate_from_retained_graph_settlement() @tes
 	assert(execution.drive() == DELTA_REDUCTION_DONE);
 	assert(execution.formatted == "42");
 	assert(execution.deinit());
+}
+
+fn void finish_retirement_failure_preserves_publication_boundary() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program(
+  "main() of I64:\n  42 + 1\nend\n", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ for (uint phase = 0; phase < 2; phase++)
+ {
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  ulong step_limit = execution.config.max_steps;
+  NetRef operation = delta_net_abstract_machine::INVALID_NET_REF;
+  NetRef value = delta_net_abstract_machine::INVALID_NET_REF;
+  while (operation == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)
+  {
+   for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+   {
+    if (!execution.net.nodes.contains_id(id)) { continue; }
+    Node* node = execution.net.nodes.get_ref_id(id);
+    if (node.type != NET_OPERATION_AGENT
+     || execution.runtime.image.operations[node.agent.practical.descriptor].kind != NET_PRIMITIVE)
+    { continue; }
+    NetRef candidate = delta_net_abstract_machine::delta_net_value_at(
+     &execution.net, node.agent.practical.auxiliaries[0]);
+    if (candidate == delta_net_abstract_machine::INVALID_NET_REF
+     || execution.net.nodes.get_ref(candidate).type != I64_AGENT) { continue; }
+    operation = execution.net.nodes.generation_ref(id);
+    value = candidate;
+    break;
+   }
+   if (operation != delta_net_abstract_machine::INVALID_NET_REF) { break; }
+   execution.config.max_steps = execution.steps + 1;
+   assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+  }
+  execution.config.max_steps = step_limit;
+  assert(operation != delta_net_abstract_machine::INVALID_NET_REF);
+  DeltaNetFinish finish;
+  assert(delta_net_abstract_machine::delta_net_prepare_finish(&execution.runtime, operation, &finish));
+  NetRef call = finish.call;
+  NetRef principal = execution.net.nodes.get_ref(operation).agent.practical.principal;
+  NetRef peer = delta_net_abstract_machine::delta_net_peer(&execution.net, principal);
+  NetRef claimed = phase == 0 ? finish.erasers[0] : operation;
+  assert(execution.net.nodes.claim(claimed));
+  assert(!delta_net_abstract_machine::delta_net_commit_finish(&finish, value));
+  assert(execution.failed_stage_retirements_len == 1);
+  assert(!execution.observation_allowed());
+  if (phase == 0)
+  {
+   assert(!execution.net.nodes.contains_ref(call));
+   assert(delta_net_abstract_machine::delta_net_peer(&execution.net, principal) == peer);
+  }
+  else
+  {
+   assert(execution.net.nodes.contains_ref(call));
+   assert(delta_net_abstract_machine::delta_net_peer(&execution.net,
+    execution.net.nodes.get_ref(call).agent.practical.principal) == peer);
+  }
+  assert(execution.net.nodes.release_claim(claimed));
+  assert(execution.retry_failed_stage_retirements());
+  execution.runtime.diagnostic.deinit();
+  execution.runtime.failed = false;
+  assert(delta_net_abstract_machine::validate_net(&execution.net));
+  assert(execution.drive() == DELTA_REDUCTION_DONE);
+  assert(execution.formatted == (phase == 0 ? "43" : "42"));
+  assert(execution.deinit());
+ }
+}
+
+fn void value_sharing_cleanup_attempts_both_consumed_owners() @test
+{
+ String[3] sources = {
+  "main():\n shared := 21\n shared + shared\nend\n",
+  "main():\n at(arrayOf(I64, 7, 42), 1)\nend\n",
+  "main():\n shared := spread(1, 2)\n gather(shared + shared)\nend\n",
+ };
+ String[3] expected = { "42", "42", "[2, 4]" };
+ foreach (scenario, source : sources)
+ {
+  mitos::MitosParseResult parsed = mitos::parse_program(source, mem);
+  defer parsed.deinit();
+  assert(parsed.ok());
+  mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+  defer lowered.deinit();
+  assert(lowered.ok());
+  DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+   &lowered.program, &parsed.program, mem);
+  defer compiled.deinit();
+  assert(compiled.ok());
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  ulong step_limit = execution.config.max_steps;
+  NetRef value = delta_net_abstract_machine::INVALID_NET_REF;
+  NetRef sharing = delta_net_abstract_machine::INVALID_NET_REF;
+  while (value == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)
+  {
+   for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+   {
+    if (!execution.net.nodes.contains_id(id)) { continue; }
+    Node* node = execution.net.nodes.get_ref_id(id);
+    if (scenario == 0 && (node.type != I64_AGENT || node.agent.practical.payload != 21)
+     || scenario == 1 && (node.type != I64_AGENT || node.agent.practical.payload != 7)
+     || scenario == 2 && (node.type != REPLICATOR || !node.agent.replicator.observable))
+    { continue; }
+    NetRef reference = execution.net.nodes.generation_ref(id);
+    NetRef peer = delta_net_abstract_machine::delta_net_peer(&execution.net,
+     delta_net_abstract_machine::delta_net_principal(&execution.net, reference));
+    if (peer == delta_net_abstract_machine::INVALID_NET_REF) { continue; }
+    Port* port = execution.net.ports.get_ref(peer);
+    if (port.slot.type != PRINCIPAL || !execution.net.nodes.contains_ref(port.node_id)) { continue; }
+    Node* other = execution.net.nodes.get_ref(port.node_id);
+    if (scenario == 1 ? other.type != ERASER
+     : other.type != REPLICATOR || other.agent.replicator.observable || other.agent.replicator.auxiliaries.len < 2)
+    { continue; }
+    value = reference;
+    sharing = port.node_id;
+    break;
+   }
+   if (value != delta_net_abstract_machine::INVALID_NET_REF) { break; }
+   execution.config.max_steps = execution.steps + 1;
+   assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+  }
+  execution.config.max_steps = step_limit;
+  assert(value != delta_net_abstract_machine::INVALID_NET_REF);
+  NetRef[16] boundaries;
+  usz boundary_count = 0;
+  NetRef[] ports = scenario == 1 ? execution.net.nodes.get_ref(value).agent.practical.auxiliaries
+   : execution.net.nodes.get_ref(sharing).agent.replicator.auxiliaries;
+  foreach (port : ports)
+  {
+   assert(boundary_count < boundaries.len);
+   boundaries[boundary_count++] = delta_net_abstract_machine::delta_net_peer(&execution.net, port);
+  }
+  assert(execution.net.nodes.claim(value));
+  assert(execution.net.nodes.claim(sharing));
+  DeltaLeafResult failed = scenario == 0
+   ? delta_net_abstract_machine::delta_net_share_rule(&execution.runtime, value, sharing, 0, true)
+   : scenario == 1
+    ? delta_net_abstract_machine::delta_net_erase_rule(&execution.runtime, value, sharing, true)
+    : delta_net_abstract_machine::delta_net_observable_share(&execution.runtime, value, sharing, true);
+  assert(failed.status == DELTA_LEAF_ERROR && execution.runtime.failed);
+  assert(execution.failed_stage_retirements_len == 2 && !execution.observation_allowed());
+  foreach (boundary : boundaries[:boundary_count])
+  {
+   NetRef peer = delta_net_abstract_machine::delta_net_peer(&execution.net, boundary);
+   assert(peer != delta_net_abstract_machine::INVALID_NET_REF);
+   NetRef replacement = execution.net.ports.get_ref(peer).node_id;
+   assert(replacement != value && replacement != sharing && execution.net.nodes.contains_ref(replacement));
+  }
+  assert(!execution.retry_failed_stage_retirements());
+  assert(execution.net.nodes.release_claim(value));
+  assert(execution.net.nodes.release_claim(sharing));
+  assert(execution.retry_failed_stage_retirements());
+  assert(!execution.net.nodes.contains_ref(value) && !execution.net.nodes.contains_ref(sharing));
+  execution.runtime.diagnostic.deinit();
+  execution.runtime.failed = false;
+  assert(delta_net_abstract_machine::validate_net(&execution.net));
+  assert(execution.drive() == DELTA_REDUCTION_DONE);
+  assert(execution.formatted == expected[scenario]);
+  assert(execution.deinit());
+ }
+}
+
+fn void collect_cleanup_claims(Net* net, NetRef value, bool spreads,
+ NetRef[] owners, usz* used) @private
+{
+ Node* node = net.nodes.get_ref(value);
+ NetRef[] children;
+ if (node.type == NET_BRANCH_AGENT) { children = node.agent.practical.auxiliaries; }
+ else if (spreads && node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
+ else { return; }
+ assert(*used < owners.len);
+ owners[(*used)++] = value;
+ foreach (aux : children)
+ {
+  collect_cleanup_claims(net, delta_net_abstract_machine::delta_net_value_at(net, aux),
+   spreads, owners, used);
+ }
+}
+
+fn void nested_value_cleanup_failure_preserves_all_published_owners() @test
+{
+ String[4] sources = {
+  "main():\n gather(spread(spread(1, 2), spread(3, 4)))\nend\n",
+  "main():\n at(arrayOf(I64, 40, 42, 44), 1)\nend\n",
+  "main():\n gather(spread(1, 2) + 40)\nend\n",
+  "type Pair:\n left of I64\n right of I64\nend\nmain():\n shared := spread(1, 2)\n gather(Pair(shared, shared + 10))\nend\n",
+ };
+ String[4] expected = { "[1, 2, 3, 4]", "42", "[41, 42]", "[Pair(1, 11), Pair(2, 12)]" };
+ DeltaNetOperationKind[4] kinds = { NET_GATHER, NET_ARRAY_AT, NET_PRIMITIVE, NET_CONSTRUCT };
+ foreach (scenario, source : sources)
+ {
+  mitos::MitosParseResult parsed = mitos::parse_program(source, mem);
+  defer parsed.deinit();
+  assert(parsed.ok());
+  mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+  defer lowered.deinit();
+  assert(lowered.ok());
+  DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+   &lowered.program, &parsed.program, mem);
+  defer compiled.deinit();
+  assert(compiled.ok());
+  DeltaNetExecution execution;
+  assert(execution.init(&lowered.program, &compiled.image, mem));
+  ulong step_limit = execution.config.max_steps;
+  NetRef operation = delta_net_abstract_machine::INVALID_NET_REF;
+  while (operation == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)
+  {
+   for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+   {
+    if (!execution.net.nodes.contains_id(id)) { continue; }
+    Node* node = execution.net.nodes.get_ref_id(id);
+    if (node.type != NET_OPERATION_AGENT
+     || execution.runtime.image.operations[node.agent.practical.descriptor].kind != kinds[scenario])
+    { continue; }
+    NetRef reference = execution.net.nodes.generation_ref(id);
+    DeltaLeafResult ready = delta_net_abstract_machine::delta_net_data_operation(
+     &execution.runtime, reference, false);
+    assert(!execution.runtime.failed);
+    if (ready.status != DELTA_LEAF_REWRITE) { continue; }
+    if (scenario == 2 || scenario == 3)
+    {
+     NetRef input = delta_net_abstract_machine::delta_net_value_at(
+      &execution.net, node.agent.practical.auxiliaries[0]);
+     NetRef bare = delta_net_abstract_machine::delta_net_unwrap(&execution.net, input);
+     if (scenario == 2 && execution.net.nodes.get_ref(bare).type != REPLICATOR) { continue; }
+     // Exercise aggregate cleanup, not the preceding spread-lift rewrite.
+     if (scenario == 3)
+     {
+      bool fields_only = input != bare;
+      foreach (aux : node.agent.practical.auxiliaries[:2])
+      {
+       NetRef field = delta_net_abstract_machine::delta_net_unwrap(&execution.net,
+        delta_net_abstract_machine::delta_net_value_at(&execution.net, aux));
+       if (execution.net.nodes.get_ref(field).type == REPLICATOR) { fields_only = false; }
+      }
+      if (!fields_only) { continue; }
+     }
+    }
+    operation = reference;
+    break;
+   }
+   if (operation != delta_net_abstract_machine::INVALID_NET_REF) { break; }
+   execution.config.max_steps = execution.steps + 1;
+   assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+  }
+  execution.config.max_steps = step_limit;
+  assert(operation != delta_net_abstract_machine::INVALID_NET_REF);
+  PracticalAgent* original = &execution.net.nodes.get_ref(operation).agent.practical;
+  NetRef continuation = delta_net_abstract_machine::delta_net_peer(&execution.net, original.principal);
+  NetRef[64] owners;
+  usz used = 1;
+  owners[0] = operation;
+  if (scenario == 3)
+  {
+   foreach (aux : original.auxiliaries[:2])
+   {
+    collect_cleanup_claims(&execution.net,
+     delta_net_abstract_machine::delta_net_value_at(&execution.net, aux), false, owners[..], &used);
+   }
+  }
+  else
+  {
+   NetRef input = delta_net_abstract_machine::delta_net_value_at(&execution.net, original.auxiliaries[0]);
+   collect_cleanup_claims(&execution.net, input, scenario == 0, owners[..], &used);
+   if (scenario != 0)
+   { owners[used++] = delta_net_abstract_machine::delta_net_unwrap(&execution.net, input); }
+  }
+  assert(used > 1);
+  foreach (owner : owners[:used]) { assert(execution.net.nodes.claim(owner)); }
+  DeltaLeafResult failed = delta_net_abstract_machine::delta_net_data_operation(
+   &execution.runtime, operation, true);
+  assert(failed.status == DELTA_LEAF_ERROR && execution.runtime.failed);
+  assert(execution.failed_stage_retirements_len == used);
+  assert(!execution.observation_allowed());
+  NetRef replacement_port = delta_net_abstract_machine::delta_net_peer(&execution.net, continuation);
+  assert(replacement_port != delta_net_abstract_machine::INVALID_NET_REF);
+  NetRef replacement = execution.net.ports.get_ref(replacement_port).node_id;
+  assert(replacement != operation && execution.net.nodes.contains_ref(replacement));
+  foreach (owner : owners[:used]) { assert(execution.net.nodes.contains_ref(owner)); }
+  assert(execution.net.nodes.release_claim(operation));
+  assert(!execution.retry_failed_stage_retirements());
+  assert(!execution.observation_allowed());
+  foreach (owner : owners[1:used - 1]) { assert(execution.net.nodes.release_claim(owner)); }
+  assert(execution.retry_failed_stage_retirements());
+  foreach (owner : owners[:used]) { assert(!execution.net.nodes.contains_ref(owner)); }
+  assert(execution.net.nodes.contains_ref(replacement));
+  assert(execution.failed_stage_retirements_len == 0 && execution.observation_allowed());
+  execution.runtime.diagnostic.deinit();
+  execution.runtime.failed = false;
+  assert(delta_net_abstract_machine::validate_net(&execution.net));
+  assert(execution.drive() == DELTA_REDUCTION_DONE);
+  assert(execution.formatted == expected[scenario]);
+  assert(execution.deinit());
+ }
+}
+
+fn void function_lift_cleanup_failure_keeps_capture_replacement_live() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program(
+  "main():\n shared := spread(1, 2)\n action := do(delta): shared + delta end\n gather(action(40))\nend\n", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ ulong step_limit = execution.config.max_steps;
+ NetRef function = delta_net_abstract_machine::INVALID_NET_REF;
+ while (function == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)
+ {
+  for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+  {
+   if (!execution.net.nodes.contains_id(id)) { continue; }
+   Node* node = execution.net.nodes.get_ref_id(id);
+   if (node.type != NET_FUNCTION_AGENT) { continue; }
+   NetRef reference = execution.net.nodes.generation_ref(id);
+   DeltaLeafResult ready = delta_net_abstract_machine::delta_net_function_lift(
+    &execution.runtime, reference, false);
+   assert(!execution.runtime.failed);
+   if (ready.status != DELTA_LEAF_REWRITE) { continue; }
+   function = reference;
+   break;
+  }
+  if (function != delta_net_abstract_machine::INVALID_NET_REF) { break; }
+  execution.config.max_steps = execution.steps + 1;
+  assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+ }
+ execution.config.max_steps = step_limit;
+ assert(function != delta_net_abstract_machine::INVALID_NET_REF);
+ PracticalAgent* original = &execution.net.nodes.get_ref(function).agent.practical;
+ NetRef continuation = delta_net_abstract_machine::delta_net_peer(&execution.net, original.principal);
+ NetRef[64] owners;
+ usz used = 1;
+ owners[0] = function;
+ foreach (aux : original.auxiliaries[1..])
+ {
+  NetRef input = delta_net_abstract_machine::delta_net_value_at(&execution.net, aux);
+  NetRef bare = delta_net_abstract_machine::delta_net_unwrap(&execution.net, input);
+  if (execution.net.nodes.get_ref(bare).type != REPLICATOR) { continue; }
+  collect_cleanup_claims(&execution.net, input, false, owners[..], &used);
+  owners[used++] = bare;
+  break;
+ }
+ assert(used > 1);
+ foreach (owner : owners[:used]) { assert(execution.net.nodes.claim(owner)); }
+ DeltaLeafResult failed = delta_net_abstract_machine::delta_net_function_lift(
+  &execution.runtime, function, true);
+ assert(failed.status == DELTA_LEAF_ERROR && execution.runtime.failed);
+ assert(execution.failed_stage_retirements_len == used && !execution.observation_allowed());
+ NetRef replacement_port = delta_net_abstract_machine::delta_net_peer(&execution.net, continuation);
+ assert(replacement_port != delta_net_abstract_machine::INVALID_NET_REF);
+ NetRef replacement = execution.net.ports.get_ref(replacement_port).node_id;
+ assert(execution.net.nodes.get_ref(replacement).type == REPLICATOR);
+ assert(!execution.retry_failed_stage_retirements());
+ foreach (owner : owners[:used]) { assert(execution.net.nodes.release_claim(owner)); }
+ assert(execution.retry_failed_stage_retirements());
+ foreach (owner : owners[:used]) { assert(!execution.net.nodes.contains_ref(owner)); }
+ assert(execution.net.nodes.contains_ref(replacement));
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.failed = false;
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "[41, 42]");
+ assert(execution.deinit());
 }
 
 fn void effect_empty_eraser_retirement_failure_precedes_wire_moves() @test

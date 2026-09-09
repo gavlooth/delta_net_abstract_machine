@@ -449,3 +449,439 @@ fn void stable_slot_c08_stage_init_failure_releases_transferred_reservation() @t
 	assert(execution.retirement_slots_reserved == reserved_slots);
 	assert(execution.metadata_available_bytes.load() == available);
 }
+
+fn void stable_slot_c08_published_rules_survive_failed_operand_retirement() @test
+{
+	String[3] sources = {
+		`type Box of T:
+  value of T
+end
+classify(value of Box of T) of I64:
+  42
+end
+main():
+  classify(Box(0))
+end
+`,
+		`enum Choice:
+  Pair(left of I64, rght of I64)
+  Empty
+end
+main():
+  match Pair(20, 22):
+    Pair(left, rght): left + rght
+    Empty: 0
+  end
+end
+`,
+		`main():
+  ignored := forEach(arrayOf(I64, 1, 2), do(item of I64): item + 1 end)
+  42
+end
+`,
+	};
+	foreach (scenario, source : sources)
+	{
+		MitosParseResult parsed = mitos::parse_program(source, mem);
+		defer parsed.deinit();
+		assert(parsed.ok());
+		mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+		defer lowered.deinit();
+		assert(lowered.ok());
+		DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+		defer compiled.deinit();
+		assert(compiled.ok());
+		DeltaNetExecution execution;
+		assert(execution.init(&lowered.program, &compiled.image, mem));
+		defer execution.deinit();
+		ulong step_limit = execution.config.max_steps;
+		NetRef operation = INVALID_NET_REF;
+		while (operation == INVALID_NET_REF && execution.steps < step_limit)
+		{
+			for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+			{
+				if (!execution.net.nodes.contains_id(id)) { continue; }
+				NetRef reference = execution.net.nodes.generation_ref(id);
+				Node* node = execution.net.nodes.get_ref(reference);
+				if (node.type != NET_OPERATION_AGENT
+					|| execution.runtime.image.operations[node.agent.practical.descriptor].kind
+						!= (scenario == 0 ? NET_GENERIC_CALL : scenario == 1 ? NET_MATCH : NET_FOR_EACH))
+				{ continue; }
+				DeltaLeafResult probe = scenario == 0
+					? delta_net_generic_rule(&execution.runtime, reference, false)
+					: scenario == 1 ? delta_net_match_rule(&execution.runtime, reference, false)
+					: delta_net_for_each_begin(&execution.runtime, reference, false);
+				assert(!execution.runtime.failed);
+				if (probe.status == DELTA_LEAF_REWRITE) { operation = reference; break; }
+			}
+			if (operation != INVALID_NET_REF) { break; }
+			execution.config.max_steps = execution.steps + 1;
+			assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+		}
+		execution.config.max_steps = step_limit;
+		assert(operation != INVALID_NET_REF);
+		PracticalAgent* original = &execution.net.nodes.get_ref(operation).agent.practical;
+		NetRef consumer = delta_net_peer(&execution.net, original.principal);
+		assert(consumer != INVALID_NET_REF);
+		// Generic cleanup retires its dispatch operation. Match and forEach
+		// first retire a destructured operand, before the final operation.
+		NetRef claimed = scenario == 0 ? operation : delta_net_unwrap(
+			&execution.net, delta_net_value_at(&execution.net, original.auxiliaries[0]));
+		assert(execution.net.nodes.claim(claimed));
+		DeltaLeafResult failed = scenario == 0
+			? delta_net_generic_rule(&execution.runtime, operation, true)
+			: scenario == 1 ? delta_net_match_rule(&execution.runtime, operation, true)
+			: delta_net_for_each_begin(&execution.runtime, operation, true);
+		bool retained = execution.failed_stage_retirements_len == 1
+			&& execution.failed_stage_retirements[0].reference == claimed;
+		bool observation_blocked = !execution.observation_allowed();
+		NetRef replacement_port = delta_net_peer(&execution.net, consumer);
+		NetRef replacement = replacement_port != INVALID_NET_REF
+			? execution.net.ports.get_ref(replacement_port).node_id : INVALID_NET_REF;
+		bool published = replacement != INVALID_NET_REF && replacement != operation
+			&& execution.net.nodes.contains_ref(replacement);
+		// Release the injected competing owner before any failing assertion.
+		assert(execution.net.nodes.release_claim(claimed));
+		assert(execution.retry_failed_stage_retirements());
+		assert(failed.status == DELTA_LEAF_ERROR && execution.runtime.failed);
+		assert(retained && observation_blocked && published,
+			"Retirement failure must retain its owner without rolling back the published subnet");
+		assert(!execution.net.nodes.contains_ref(claimed));
+		assert(execution.observation_allowed());
+		execution.runtime.diagnostic.deinit();
+		execution.runtime.failed = false;
+		assert(validate_net(&execution.net));
+		assert(execution.drive() == DELTA_REDUCTION_DONE);
+		assert(execution.formatted == "42");
+	}
+}
+
+fn void stable_slot_c08_check_nested_settlement(
+	bool parent_first, bool parent_committed, bool child_committed,
+	bool insufficient = false
+)
+{
+	MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	NetObservationLease lease;
+	execution.net.begin_observation_lease(&lease);
+	defer execution.net.end_observation_lease(&lease);
+	// Isolate payload ownership from retained arena-page growth.
+	assert(execution.config.reserve_arenas(
+		&execution.net, 2, 12, 0, execution.config.arena_reservation_context
+	) == DELTA_REDUCTION_DONE);
+	usz graph_before;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_before));
+	DeltaNetStage parent;
+	DeltaNetStage child;
+	assert(parent.init(&execution.runtime, 1));
+	assert(child.init(&execution.runtime, 1));
+	usz parent_bytes = 7 * (usz)NetRef::size;
+	usz child_bytes = 3 * (usz)NetRef::size;
+	assert(parent.precharge_leaf({ .payload_bytes = parent_bytes }));
+	assert(child.precharge_leaf({
+		.payload_bytes = child_bytes - (insufficient ? (usz)1 : (usz)0),
+	}));
+	NetRef parent_node = parent.keep(delta_net_new_replicator(
+		&execution.runtime, 7, CHILD, 0, false, 0, &parent));
+	NetRef child_node = child.keep(delta_net_new_replicator(
+		&execution.runtime, 3, CHILD, 0, false, 0, &child));
+	assert(parent_node != INVALID_NET_REF && child_node != INVALID_NET_REF);
+	usz current;
+	assert(replicator_net_owned_bytes(&execution.net, &current));
+	assert(current == graph_before + parent_bytes + child_bytes);
+	if (insufficient)
+	{
+		ulong available = execution.metadata_available_bytes.load();
+		ulong dynamic = execution.metadata_dynamic_bytes.load();
+		usz staged = execution.staged_graph_bytes;
+		usz published = execution.published_graph_bytes;
+		assert(!execution.release_stage_graph_budget_reconciled(child_bytes - 1),
+			"Growth above aggregate admission must not borrow available quota at settlement");
+		assert(execution.metadata_available_bytes.load() == available
+			&& execution.metadata_dynamic_bytes.load() == dynamic
+			&& execution.staged_graph_bytes == staged
+			&& execution.published_graph_bytes == published);
+		assert(child.precharge_leaf({ .payload_bytes = 1 }));
+	}
+	parent.committed = parent_committed;
+	child.committed = child_committed;
+	DeltaNetStage* first = parent_first ? &parent : &child;
+	DeltaNetStage* last = parent_first ? &child : &parent;
+	first.deinit();
+	assert(first.cleanup_ok && !execution.runtime.failed);
+	assert(execution.staged_graph_bytes == (parent_first ? child_bytes : parent_bytes),
+		"Settling one stage must preserve the other stage's admission");
+	assert(replicator_net_owned_bytes(&execution.net, &current));
+	assert(execution.published_graph_bytes <= current
+		&& current - execution.published_graph_bytes <= execution.staged_graph_bytes);
+	last.deinit();
+	assert(last.cleanup_ok && !execution.runtime.failed);
+	assert(execution.staged_graph_bytes == 0 && !execution.failed_stage_reservation_active);
+	assert(replicator_net_owned_bytes(&execution.net, &current));
+	assert(current == graph_before
+		+ (parent_committed ? parent_bytes : (usz)0)
+		+ (child_committed ? child_bytes : (usz)0));
+	assert(execution.published_graph_bytes == current);
+	usz host = execution.host.retained_static_bytes_unlocked();
+	assert(execution.metadata_available_bytes.load() + execution.metadata_dynamic_bytes.load()
+		== (ulong)(execution.config.max_metadata_bytes - current - host),
+		"Nested commit and abort must conserve the exact final available credit");
+	if (parent_committed) assert(delta_net_destroy_checked(&execution.runtime, null, parent_node));
+	if (child_committed) assert(delta_net_destroy_checked(&execution.runtime, null, child_node));
+}
+
+fn void stable_slot_c08_nested_stage_settlement_conserves_credit_in_either_order() @test
+{
+	for (usz scenario = 0; scenario < 8; scenario++)
+	{
+		stable_slot_c08_check_nested_settlement(
+			(scenario & 1) != 0, (scenario & 2) != 0, (scenario & 4) != 0
+		);
+	}
+}
+
+fn void stable_slot_c08_nested_stage_settlement_refuses_unadmitted_growth() @test
+{
+	stable_slot_c08_check_nested_settlement(false, true, true, true);
+}
+
+fn void stable_slot_c08_tail_compaction_preflights_claims_and_preserves_connectors() @test
+{
+	MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	NetObservationLease lease;
+	execution.net.begin_observation_lease(&lease);
+	defer execution.net.end_observation_lease(&lease);
+	Net* net = &execution.net;
+	DeltaNetStage setup;
+	assert(setup.init(&execution.runtime, 5));
+	assert(setup.precharge_leaf({ .payload_bytes = 4 * (usz)NetRef::size }));
+	NetRef function = setup.keep(delta_net_new_agent(&execution.runtime,
+		NET_FUNCTION_AGENT, 1, 0, 0, execution.runtime.image.continuation_signature, &setup));
+	NetRef fan = setup.keep(delta_net_new_fan(&execution.runtime, PARENT, &setup));
+	NetRef[3] carriers;
+	long[3] deltas = { 4, -7, 5 };
+	foreach (index, &reference : carriers)
+	{
+		*reference = setup.keep(delta_net_new_replicator(
+			&execution.runtime, 1, CHILD, (ulong)index + 10, false, 0, &setup));
+		assert(*reference != INVALID_NET_REF);
+		net.ports.get_ref(net.nodes.get_ref(*reference).agent.replicator.auxiliaries[0])
+			.slot.properties.value.delta_level = deltas[index];
+	}
+	assert(function != INVALID_NET_REF && fan != INVALID_NET_REF);
+	assert(delta_net_stage_precharge_growth(&setup, 0, 0, 4));
+	assert(net.wires.try_reserve(4));
+	NetRef external = net.nodes.get_ref(function).agent.practical.auxiliaries[0];
+	NetRef transferred = net.nodes.get_ref(carriers[0]).agent.replicator.auxiliaries[0];
+	NetRef survivor_principal = net.nodes.get_ref(carriers[2]).agent.replicator.principal;
+	NetRef body = net.nodes.get_ref(fan).agent.fan.principal;
+	NetRef external_wire = connect(net, external, transferred);
+	for (usz index = 0; index < 2; index++)
+	{
+		connect(net, net.nodes.get_ref(carriers[index]).agent.replicator.principal,
+			net.nodes.get_ref(carriers[index + 1]).agent.replicator.auxiliaries[0]);
+	}
+	NetRef body_wire = connect(net, survivor_principal, body);
+	setup.committed = true;
+	setup.deinit();
+	assert(setup.cleanup_ok);
+	DeltaNetStage stage;
+	assert(stage.init(&execution.runtime, 0));
+	usz payload = net.node_payload_bytes;
+	usz ports = net.ports.len();
+	usz wires = net.wires.len();
+	// The later carrier must be checked before even the first is destroyed.
+	foreach (claimed : carriers)
+	{
+		assert(net.nodes.claim(claimed));
+		bool compacted = delta_net_compact_tail_carriers(&execution.runtime, function, true, &stage);
+		assert(net.nodes.release_claim(claimed));
+		assert(!compacted);
+		assert(net.node_payload_bytes == payload && net.ports.len() == ports && net.wires.len() == wires);
+		NetRef[3] unchanged;
+		usz count;
+		assert(delta_net_tail_first_fan(&execution.runtime, function, unchanged[..], &count) == fan);
+		assert(count == 3);
+		foreach (index, reference : unchanged) assert(reference == carriers[index]);
+	}
+	assert(!delta_net_compact_tail_carriers(&execution.runtime, function, true),
+		"Mutation requires the caller's active cleanup owner");
+	assert(delta_net_compact_tail_carriers(&execution.runtime, function, true, &stage));
+	assert(!net.nodes.contains_ref(carriers[0]) && !net.nodes.contains_ref(carriers[1]));
+	Replicator* survivor = &net.nodes.get_ref(carriers[2]).agent.replicator;
+	assert(survivor.auxiliaries[0] == transferred && survivor.principal == survivor_principal);
+	assert(survivor.delta_level == 12);
+	assert(net.ports.get_ref(transferred).node_id == carriers[2]
+		&& net.ports.get_ref(transferred).slot.properties.value.delta_level == 2);
+	assert(delta_net_peer(net, external) == transferred && delta_net_peer(net, body) == survivor_principal);
+	assert(net.ports.get_ref(external).wire_id == external_wire
+		&& net.ports.get_ref(body).wire_id == body_wire);
+	assert(net.node_payload_bytes == payload - 2 * (usz)NetRef::size);
+	assert(delta_net_destroy_checked(&execution.runtime, &stage, function));
+	assert(delta_net_destroy_checked(&execution.runtime, &stage, carriers[2]));
+	assert(delta_net_destroy_checked(&execution.runtime, &stage, fan));
+	stage.committed = true;
+	stage.deinit();
+	assert(stage.cleanup_ok && !execution.runtime.failed);
+	assert(execution.reconcile_graph_budget());
+}
+
+fn void stable_slot_c08_core_replication_admits_payload_without_page_growth() @test
+{
+	MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	NetObservationLease lease;
+	execution.net.begin_observation_lease(&lease);
+	defer execution.net.end_observation_lease(&lease);
+	Net* net = &execution.net;
+	DeltaNetStage setup;
+	assert(setup.init(&execution.runtime, 4));
+	usz original_payload = 2 * (usz)NetRef::size;
+	assert(setup.precharge_leaf({ .payload_bytes = original_payload }));
+	NetRef replicator = setup.keep(delta_net_new_replicator(
+		&execution.runtime, 2, CHILD, 3, false, 0, &setup));
+	NetRef fan = setup.keep(delta_net_new_fan(&execution.runtime, PARENT, &setup));
+	NetRef first_eraser = setup.keep(delta_net_new_eraser(&execution.runtime, CHILD, &setup));
+	NetRef second_eraser = setup.keep(delta_net_new_eraser(&execution.runtime, CHILD, &setup));
+	assert(replicator != INVALID_NET_REF && fan != INVALID_NET_REF
+		&& first_eraser != INVALID_NET_REF && second_eraser != INVALID_NET_REF);
+	// Unknown pairing keeps this a principal replication rather than an
+	// unpaired-erasure shortcut. The closed subnet has no loose endpoints.
+	net.nodes.get_ref(replicator).agent.replicator.status = UNKNOWN;
+	Replicator* rep = &net.nodes.get_ref(replicator).agent.replicator;
+	Fan* original_fan = &net.nodes.get_ref(fan).agent.fan;
+	NetRef[8] endpoints = {
+		rep.principal, original_fan.principal, rep.auxiliaries[0],
+		net.nodes.get_ref(first_eraser).agent.eraser.principal,
+		rep.auxiliaries[1], net.nodes.get_ref(second_eraser).agent.eraser.principal,
+		original_fan.left, original_fan.right,
+	};
+	assert(delta_net_stage_precharge_growth(&setup, 0, 0, 4));
+	assert(net.wires.try_reserve(4));
+	for (usz index = 0; index < endpoints.len; index += 2)
+	{ connect(net, endpoints[index], endpoints[index + 1]); }
+	setup.committed = true;
+	setup.deinit();
+	assert(setup.cleanup_ok && validate_net(net));
+	// Reserve the core rule's complete peak arena footprint first. Only its
+	// two auxiliary arrays may need admission during the actual rewrite.
+	assert(execution.config.reserve_arenas(
+		net, 4, 8, 4, execution.config.arena_reservation_context
+	) == DELTA_REDUCTION_DONE);
+	assert(delta_net_arena_growth_bytes(net, 4, 8, 4) == 0);
+	usz graph_before;
+	assert(replicator_net_owned_bytes(net, &graph_before));
+	usz payload_before = net.node_payload_bytes;
+	usz nodes_before = net.nodes.len();
+	usz ports_before = net.ports.len();
+	usz wires_before = net.wires.len();
+	SlotId next_node = net.nodes.next_id;
+	SlotId next_port = net.ports.next_id;
+	SlotId next_wire = net.wires.next_id;
+	Port[8] ports;
+	foreach (index, endpoint : endpoints) { ports[index] = *net.ports.get_ref(endpoint); }
+	ulong available = execution.metadata_available_bytes.load();
+	ulong dynamic = execution.metadata_dynamic_bytes.load();
+	usz admission = 2 * original_payload;
+	assert(available > admission);
+	// A competing metadata owner leaves exactly one byte less than the
+	// conservative payload peak, without reducing the graph-only size limit.
+	usz competing = (usz)available - admission + 1;
+	assert(execution.try_charge_metadata(competing));
+	defer execution.release_metadata_charge(competing);
+	assert(execution.metadata_available_bytes.load() == admission - 1);
+	DeltaReductionResult refused;
+	assert(delta_serial_pair(net, replicator, &execution.config, &refused, 0) == -1);
+	assert(refused.status == DELTA_REDUCTION_METADATA_LIMIT && refused.steps == 0);
+	assert(net.nodes.contains_ref(replicator) && net.nodes.contains_ref(fan)
+		&& net.nodes.contains_ref(first_eraser) && net.nodes.contains_ref(second_eraser));
+	assert(net.nodes.next_id == next_node && net.ports.next_id == next_port
+		&& net.wires.next_id == next_wire);
+	assert(net.nodes.len() == nodes_before && net.ports.len() == ports_before
+		&& net.wires.len() == wires_before && net.node_payload_bytes == payload_before);
+	foreach (index, endpoint : endpoints)
+	{
+		assert(net.ports.contains_ref(endpoint) && net.wires.contains_ref(ports[index].wire_id));
+		Port* current = net.ports.get_ref(endpoint);
+		assert(current.node_id == ports[index].node_id
+			&& current.wire_id == ports[index].wire_id
+			&& current.slot.type == ports[index].slot.type
+			&& current.polarity == ports[index].polarity);
+		assert(delta_net_peer(net, endpoint) == endpoints[index ^ 1]);
+	}
+	usz graph_after;
+	assert(replicator_net_owned_bytes(net, &graph_after) && graph_after == graph_before);
+	assert(execution.published_graph_bytes == graph_before && execution.staged_graph_bytes == 0);
+	assert(execution.metadata_available_bytes.load() == admission - 1
+		&& execution.metadata_dynamic_bytes.load() == dynamic + competing);
+	assert(validate_net(net));
+	execution.release_metadata_charge(1);
+	competing--;
+	assert(execution.metadata_available_bytes.load() == admission);
+	DeltaReductionResult accepted;
+	assert(delta_serial_pair(net, replicator, &execution.config, &accepted, 0) == 1);
+	assert(accepted.steps == 1 && accepted.counters.fan_replication == 1);
+	assert(!net.nodes.contains_ref(replicator) && !net.nodes.contains_ref(fan)
+		&& !net.ports.contains_ref(endpoints[0]) && !net.ports.contains_ref(endpoints[1])
+		&& !net.wires.contains_ref(ports[0].wire_id));
+	NetRef left_copy = net.ports.get_ref(endpoints[6]).node_id;
+	NetRef right_copy = net.ports.get_ref(endpoints[7]).node_id;
+	assert(left_copy != right_copy && net.nodes.get_ref(left_copy).type == REPLICATOR
+		&& net.nodes.get_ref(right_copy).type == REPLICATOR);
+	assert(net.nodes.get_ref(left_copy).agent.replicator.auxiliaries.len == 2
+		&& net.nodes.get_ref(right_copy).agent.replicator.auxiliaries.len == 2);
+	for (usz index = 2; index < endpoints.len; index++)
+	{
+		assert(net.ports.contains_ref(endpoints[index])
+			&& net.ports.get_ref(endpoints[index]).wire_id == ports[index].wire_id
+			&& delta_net_peer(net, endpoints[index]) == endpoints[index ^ 1]);
+	}
+	assert(validate_net(net));
+	assert(net.node_payload_bytes == payload_before + original_payload);
+	assert(replicator_net_owned_bytes(net, &graph_after)
+		&& graph_after == graph_before + original_payload,
+		"Core replication must grow only auxiliary payload, not retained arena pages");
+	assert(execution.published_graph_bytes == graph_after && execution.staged_graph_bytes == 0
+		&& execution.observation_allowed() && !execution.runtime.failed);
+	assert(execution.metadata_dynamic_bytes.load() == dynamic + competing
+		&& execution.metadata_available_bytes.load() == admission - original_payload,
+		"Settlement must retain the new arrays and return only the unused peak admission");
+	execution.release_metadata_charge(competing);
+	competing = 0;
+	usz host = execution.host.retained_static_bytes_unlocked();
+	assert(execution.metadata_available_bytes.load() == available - original_payload);
+	assert(execution.metadata_available_bytes.load() + execution.metadata_dynamic_bytes.load()
+		== (ulong)(execution.config.max_metadata_bytes - graph_after - host));
+}

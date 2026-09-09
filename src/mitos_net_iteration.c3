@@ -35,18 +35,6 @@ fn DeltaLeafResult delta_net_iteration_reservation(usz nodes, usz ports, usz wir
   .payload_bytes = (nodes + ports + scratch) * (usz)NetRef::size };
 }
 
-fn bool delta_net_iteration_destroy(
-	DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef reference
-)
-{
-	if (destroy_node(runtime.net, reference)) return true;
-	if (!stage.record_failed_retirement(
-		reference, DELTA_RETIREMENT_STORAGE_PENDING))
-	{
-		delta_net_fail(runtime, "Could not retain failed staged node cleanup");
-	}
-	return false;
-}
 
 fn DeltaLeafResult delta_net_for_each_begin(DeltaNetRuntime* runtime, NetRef operation, bool commit)
 {
@@ -104,24 +92,25 @@ fn DeltaLeafResult delta_net_for_each_begin(DeltaNetRuntime* runtime, NetRef ope
  DeltaNetStage stage;
  if (!stage.init(runtime, result.nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
- NetRef unit = stage.keep(delta_net_new_agent(runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_UNIT));
- NetRef next = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 5, 0, 0, runtime.image.for_each_next));
- NetRef ignored = stage.keep(delta_net_new_agent(runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_UNIT));
+ if (!stage.precharge_leaf(result) || !net.ports.try_reserve(result.ports)
+  || !net.wires.try_reserve(result.wires))
+ { return delta_net_rule_error(runtime, "Could not reserve forEach cursor graph", op.span); }
+ NetRef unit = stage.keep(delta_net_new_agent(runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_UNIT, 0, 0, &stage));
+ NetRef next = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 5, 0, 0, runtime.image.for_each_next, &stage));
+ NetRef ignored = stage.keep(delta_net_new_agent(runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_UNIT, 0, 0, &stage));
  if (unit == INVALID_NET_REF || next == INVALID_NET_REF || ignored == INVALID_NET_REF)
  { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  delta_net_iteration_metadata(net, next, p, op.span);
  usz cursor_start = stage.used;
  for (usz i = 0; i < count; i++)
  {
-  if (stage.keep(delta_net_new_agent(runtime, NET_ITERATION_CURSOR_AGENT, 2, 0, (long)(count - i))) == INVALID_NET_REF)
+  if (stage.keep(delta_net_new_agent(runtime, NET_ITERATION_CURSOR_AGENT, 2, 0, (long)(count - i), 0, &stage)) == INVALID_NET_REF)
   { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  }
  NetRef[DELTA_NET_MAX_ASSIGNMENTS] wrappers;
  if (assignment_count && delta_net_stage_wrappers(&stage, assignments[:assignment_count],
   (uint)mitos::TYPE_ID_UNIT, wrappers[:assignment_count]) == INVALID_NET_REF)
  { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
- if (!net.wires.try_reserve(result.wires))
- { return delta_net_rule_error(runtime, "Could not reserve forEach cursor wires", op.span); }
  // Everything fallible is staged. Transfer the array once; later transitions
  // touch only the current cons and never copy its remaining array/tail.
  NetRef tail = delta_net_connect_wrappers(net, wrappers[:assignment_count], unit);
@@ -140,17 +129,17 @@ fn DeltaLeafResult delta_net_for_each_begin(DeltaNetRuntime* runtime, NetRef ope
  (void)delta_net_move_port(net, p.auxiliaries[2], step.auxiliaries[3]);
  (void)delta_net_move_port(net, p.auxiliaries[3], step.auxiliaries[4]);
  (void)delta_net_move_port(net, p.principal, step.principal);
+ stage.committed = true;
+ bool cleanup_ok = true;
  while (input != bare)
  {
   NetRef following = delta_net_value_at(net, net.nodes.get_ref(input).agent.practical.auxiliaries[0]);
-  if (!delta_net_iteration_destroy(runtime, &stage, input))
-  { return delta_net_rule_error(runtime, "Could not clean up forEach input"); }
+  if (!delta_net_destroy_checked(runtime, &stage, input)) cleanup_ok = false;
   input = following;
  }
- if (!delta_net_iteration_destroy(runtime, &stage, bare)
-  || !delta_net_iteration_destroy(runtime, &stage, operation))
- { return delta_net_rule_error(runtime, "Could not clean up forEach operands"); }
- stage.committed = true;
+ if (!delta_net_destroy_checked(runtime, &stage, bare)) cleanup_ok = false;
+ if (!delta_net_destroy_checked(runtime, &stage, operation)) cleanup_ok = false;
+ if (!cleanup_ok) { return delta_net_rule_error(runtime, "Could not clean up forEach operands"); }
  return result;
 }
 
@@ -195,20 +184,21 @@ fn DeltaLeafResult delta_net_for_each_next(DeltaNetRuntime* runtime, NetRef oper
  DeltaNetStage stage;
  if (!stage.init(runtime, result.nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
- NetRef next = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 5, 0, 0, p.descriptor));
+ if (!stage.precharge_leaf(result) || !net.ports.try_reserve(result.ports)
+  || !net.wires.try_reserve(result.wires))
+ { return delta_net_rule_error(runtime, "Could not reserve forEach transition graph", span); }
+ NetRef next = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 5, 0, 0, p.descriptor, &stage));
  NetRef call = delta_net_stage_call(runtime, &stage, callable);
  NetRef share = stage.keep(last
-  ? delta_net_new_agent(runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_UNIT)
-  : delta_net_new_replicator(runtime, 2));
- NetRef eraser = stage.keep(delta_net_new_eraser(runtime));
+  ? delta_net_new_agent(runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_UNIT, 0, 0, &stage)
+  : delta_net_new_replicator(runtime, 2, CHILD, 0, false, 0, &stage));
+ NetRef eraser = stage.keep(delta_net_new_eraser(runtime, CHILD, &stage));
  if (next == INVALID_NET_REF || call == INVALID_NET_REF || share == INVALID_NET_REF || eraser == INVALID_NET_REF)
  { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  NetRef continuation = delta_net_stage_continuation(runtime, &stage, next, 2, 4);
  if (continuation == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  delta_net_iteration_metadata(net, next, p, span);
  delta_net_iteration_metadata(net, call, p, span);
- if (!net.wires.try_reserve(result.wires))
- { return delta_net_rule_error(runtime, "Could not reserve forEach transition wires", span); }
  PracticalAgent* step = &net.nodes.get_ref(next).agent.practical;
  PracticalAgent* invocation = &net.nodes.get_ref(call).agent.practical;
  if (last)
@@ -230,10 +220,10 @@ fn DeltaLeafResult delta_net_for_each_next(DeltaNetRuntime* runtime, NetRef oper
  (void)delta_net_move_port(net, p.auxiliaries[4], invocation.auxiliaries[3]);
  connect(net, delta_net_principal(net, continuation), invocation.auxiliaries[2]);
  (void)delta_net_move_port(net, p.principal, invocation.principal);
- if (!delta_net_iteration_destroy(runtime, &stage, bare)
-  || !delta_net_iteration_destroy(runtime, &stage, operation))
- { return delta_net_rule_error(runtime, "Could not clean up forEach cursor"); }
  stage.committed = true;
+ bool cleanup_ok = delta_net_destroy_checked(runtime, &stage, bare);
+ if (!delta_net_destroy_checked(runtime, &stage, operation)) cleanup_ok = false;
+ if (!cleanup_ok) { return delta_net_rule_error(runtime, "Could not clean up forEach cursor"); }
  return result;
 }
 
@@ -275,8 +265,11 @@ fn DeltaLeafResult delta_net_join_begin(DeltaNetRuntime* runtime, NetRef operati
  DeltaNetStage stage;
  if (!stage.init(runtime, result.nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
- NetRef collector = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, count + 3, 0, 0, op.target));
- NetRef scope_share = stage.keep(delta_net_new_replicator(runtime, count + 1));
+ if (!stage.precharge_leaf(result) || !net.ports.try_reserve(result.ports)
+  || !net.wires.try_reserve(result.wires))
+ { return delta_net_rule_error(runtime, "Could not reserve sibling join graph", op.span); }
+ NetRef collector = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, count + 3, 0, 0, op.target, &stage));
+ NetRef scope_share = stage.keep(delta_net_new_replicator(runtime, count + 1, CHILD, 0, false, 0, &stage));
  if (collector == INVALID_NET_REF || scope_share == INVALID_NET_REF)
  { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)count * 2);
@@ -295,8 +288,6 @@ fn DeltaLeafResult delta_net_join_begin(DeltaNetRuntime* runtime, NetRef operati
   net.nodes.get_ref(calls[i * 2]).agent.practical.occurrence_order = i;
  }
  delta_net_iteration_metadata(net, collector, p, op.span);
- if (!net.wires.try_reserve(result.wires))
- { return delta_net_rule_error(runtime, "Could not reserve sibling join wires", op.span); }
  PracticalAgent* joined = &net.nodes.get_ref(collector).agent.practical;
  Replicator* scopes = &net.nodes.get_ref(scope_share).agent.replicator;
  (void)delta_net_move_port(net, p.auxiliaries[count + 2], scopes.principal);
@@ -312,9 +303,9 @@ fn DeltaLeafResult delta_net_join_begin(DeltaNetRuntime* runtime, NetRef operati
  (void)delta_net_move_port(net, p.auxiliaries[count + 1], joined.auxiliaries[count + 1]);
  connect(net, scopes.auxiliaries[count], joined.auxiliaries[count + 2]);
  (void)delta_net_move_port(net, p.principal, joined.principal);
- if (!delta_net_iteration_destroy(runtime, &stage, operation))
- { return delta_net_rule_error(runtime, "Could not clean up join operation"); }
  stage.committed = true;
+ if (!delta_net_destroy_checked(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up join operation"); }
  return result;
 }
 
@@ -357,11 +348,14 @@ fn DeltaLeafResult delta_net_auto_join(DeltaNetRuntime* runtime, NetRef operatio
  DeltaNetStage stage;
  if (!stage.init(runtime, result.nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
- NetRef next = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, count + 3, 0, (long)cursor + 1, p.descriptor));
+ if (!stage.precharge_leaf(result) || !net.ports.try_reserve(result.ports)
+  || !net.wires.try_reserve(result.wires))
+ { return delta_net_rule_error(runtime, "Could not reserve automatic join graph", op.span); }
+ NetRef next = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, count + 3, 0, (long)cursor + 1, p.descriptor, &stage));
  NetRef call = delta_net_stage_call(runtime, &stage, delta_net_unwrap(net, thunk));
  if (next == INVALID_NET_REF || call == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  NetRef continuation = delta_net_stage_continuation(runtime, &stage, next, cursor, count + 2);
- if (continuation == INVALID_NET_REF || !net.wires.try_reserve(result.wires))
+ if (continuation == INVALID_NET_REF)
  { return delta_net_rule_error(runtime, "Could not reserve automatic join continuation", op.span); }
  delta_net_iteration_metadata(net, next, p, op.span);
  delta_net_iteration_metadata(net, call, p, op.span);
@@ -376,9 +370,9 @@ fn DeltaLeafResult delta_net_auto_join(DeltaNetRuntime* runtime, NetRef operatio
  connect(net, delta_net_principal(net, continuation), invoke.auxiliaries[1]);
  (void)delta_net_move_port(net, p.auxiliaries[count + 2], invoke.auxiliaries[2]);
  (void)delta_net_move_port(net, p.principal, invoke.principal);
- if (!delta_net_iteration_destroy(runtime, &stage, operation))
- { return delta_net_rule_error(runtime, "Could not clean up automatic join operation"); }
  stage.committed = true;
+ if (!delta_net_destroy_checked(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up automatic join operation"); }
  return result;
 }
 
@@ -411,6 +405,8 @@ fn DeltaLeafResult delta_net_join_wait(DeltaNetRuntime* runtime, NetRef operatio
  DeltaNetStage stage;
  if (!stage.init(runtime, 1)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result) || !net.ports.try_reserve(result.ports))
+ { return delta_net_rule_error(runtime, "Could not reserve join result graph", op.span); }
  NetRef call = delta_net_stage_call(runtime, &stage, delta_net_unwrap(net, function));
  if (call == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  delta_net_iteration_metadata(net, call, p, op.span);
@@ -421,9 +417,9 @@ fn DeltaLeafResult delta_net_join_wait(DeltaNetRuntime* runtime, NetRef operatio
  (void)delta_net_move_port(net, p.auxiliaries[count + 1], invocation.auxiliaries[count + 1]);
  (void)delta_net_move_port(net, p.auxiliaries[count + 2], invocation.auxiliaries[count + 2]);
  (void)delta_net_move_port(net, p.principal, invocation.principal);
- if (!delta_net_iteration_destroy(runtime, &stage, operation))
- { return delta_net_rule_error(runtime, "Could not clean up join result operation"); }
  stage.committed = true;
+ if (!delta_net_destroy_checked(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up join result operation"); }
  return result;
 }
 

@@ -3739,3 +3739,83 @@ Signature: openai-codex/gpt-6-astra
   performance gates are not accepted by this checkpoint.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 15:41 +03:00 — Task-agent publication and core-admission checkpoint
+
+- Objective/workspace: continue the approved GP implementation in
+  `/home/heefoo/Documents/code/c3-experiments/mito`, using task agents as requested.
+  GP-C07/C08 remain active; this is a verified ownership/admission increment, not
+  completion of the 76-package roadmap.
+- Delegation: the scout provider refused both initial read-only jobs at its usage
+  limit. Task agents then implemented disjoint runtime/iteration, value-retirement,
+  nested settlement/tail-carrier, and core-payload/test slices. Another task agent
+  refreshed the existing D01 mutation inventory. Main owned integration, effect
+  scratch admission, debugging and all serialized builds/tests. Agents ran no
+  competing validation.
+- Changes: iteration and finish producers admit graph/payload/temporary storage
+  before allocation. Empty finish erasers retire before external wiring changes.
+  Generic, match, call, iteration, sharing, erasure, gather, array selection,
+  aggregate construction and lifting preserve published replacements if consumed
+  owner cleanup fails, attempting and retaining every outstanding retirement.
+  Nested completion separates graph publication from fallible disposal.
+- Nested stages now settle against aggregate outstanding admission while retaining
+  each stage's local ownership; unused credit is not refunded for still-live graph
+  bytes. Tail-carrier compaction preflights claims and uses checked whole-node
+  retirement after ownership transfer, preserving connector identity and levels.
+- Effect-plan wire lists and affine-capture worklists/visited tables now reserve
+  temporary metadata before allocation and return it after actual free. Removed
+  effect-wire scratch from the separate retained-payload estimate to avoid charging
+  the same allocation twice. No quota was increased.
+- Added optional serial core payload admission/settlement callbacks. Merge and
+  replication debit the shared execution ledger before allocating auxiliary/
+  template storage; settlement occurs after mutation and temporary cleanup,
+  including failed allocation paths. Zero-credit core disposal reconciles freed
+  payload. Genuine settlement failure retains the owner and fails the runtime
+  closed. Standalone null callbacks remain supported; Delta interaction rules,
+  StableSlotArena layout/generations and explicit no-GC reclamation are preserved.
+- Negative evidence: the first symbolic CPU4 smoke exposed a nested settlement
+  comparing 48 local bytes against growth also covered by its parent's 112 bytes.
+  After that repair, full assurance exposed existing stateful iteration and State
+  handler failures: GDB observed 240 graph-growth bytes against 160 stage credits.
+  The page-only reducer callback had not admitted core auxiliary payload.
+  The failing suite then stalled and its verified child was stopped with SIGTERM;
+  this run is not passing evidence. Preserved debugger observations and failed
+  output: `main-nested-settlement-debug.txt` and
+  `main-core-payload-prefixed-assurance-failure.txt` under `.agents/evidence/gp/`.
+- Fixture corrections did not weaken validation: use a real discarded array
+  element rather than a compiler-eliminated unused literal; declare all four
+  canonical Cells operations; fix reserved-word/global-qualification syntax.
+  Existing State regressions failed before core admission and pass afterward.
+- Final verification: `scripts/run-assurance.sh`, supervised as
+  `gp-publication-assurance`, exited zero: **212/212 tests, zero failed/skipped**,
+  differential campaign and all mandatory stateful families (`arithmetic`,
+  `effect_abort`, `effect_multi`, `effect_parallel`, `storage_string`,
+  `storage_record`) passed. Full captured output:
+  `.agents/evidence/gp/main-publication-core-admission-assurance.txt`.
+- Selected Memcheck commands used `--error-exitcode=99 --leak-check=full
+  --show-leak-kinds=definite,indirect --errors-for-leak-kinds=definite,indirect`.
+  The nested value-cleanup regression passed with 152,403 allocations/frees;
+  the final `stable_slot_c08_` filter passed all 12 with 704,324 allocations/frees.
+  Both runs reported zero errors and zero bytes/blocks at exit. These are selected
+  lifetime checks, not an exhaustive race campaign.
+- Public execution: Cells returned 84 on serial/CPU4/Vulkan; iteration CPU4
+  printed first/second/third then 23; symbolic serial/CPU4 returned the maintained
+  SymbolicResult. After the core fix, State returned `StateResult(6, 5)` on serial,
+  CPU4, JIT and actual Vulkan, and symbolic CPU4 passed again. Commands/results:
+  `.agents/evidence/gp/main-publication-admission-proof.txt`.
+- Cleanup/documentation: no temporary source diagnostics, test-filter bypasses or
+  throwaway programs remain. Updated canonical progress evidence and the existing
+  symbol-based D01 inventory; it explicitly distinguishes private/local stage
+  ownership from complete publication and does not claim notifications exist.
+- Coverage: 100% of this increment's named regression/smoke checks pass. Roadmap
+  acceptance remains **20/76 packages (26.3%)**, not measured source/test coverage;
+  C07/C08 and all later packages remain open. No CPU scaling or Vulkan performance
+  acceptance is claimed.
+- Remaining/next: complete producer/admission coverage, particularly zero-payload
+  CPU-wave retirement refund timing and the scheduler's speculative administrative
+  failure boundary. D01 still records transitive metadata and indexed-import
+  retirement gaps; resolve them before enabling D02 incremental notifications.
+  No restart or unavailable backend blocks this checkpoint. Preserve the described
+  changes as separate Jujutsu history; continue from the verified source.
+
+Signature: openai-codex/gpt-6-astra
