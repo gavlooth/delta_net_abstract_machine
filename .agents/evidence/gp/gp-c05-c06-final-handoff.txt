@@ -84,11 +84,10 @@ already-owned execution queue; no existing queue is overwritten.
 
 New regression:
   `committed_stage_failed_retirement_is_handed_off_before_free` : PASS
-  - exercises a committed Stage with a pending retirement record;
   - asserts the execution owner receives it, observation remains blocked, retry drains it, and
     observation is re-enabled;
+  - asserts `execution.deinit()` refuses while the pending owner record remains;
   - also forces zero metadata budget before Stage initialization and asserts Stage allocation
     fails atomically with unchanged graph ownership.
-
 Remaining proof gap is narrowed to direct generic queue exhaustion and a parked-reader retry
 fault injection. No claim is made for those two scenarios.
