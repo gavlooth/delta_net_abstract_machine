@@ -476,11 +476,11 @@ indexed reconciliation an immediate host D02 implementation slice.
 
 ## Explicit unresolved coverage / release blockers
 
-1. No GP-D change record/version/waiter protocol is implemented. This is an
-   evidence-backed family inventory, not D01 acceptance or D08 differential proof.
-   Every family above still needs an instrumented boundary and an exact old/new
-   footprint (including discarded and surviving boundary ports) before enabling
-   incremental discovery. Variable arity cannot be replaced by a fixed small cap.
+1. No GP-D change record/version/waiter protocol is implemented. The source-owner
+   inventory is completed by the closure appendix below; this is not D02
+   implementation or D08 differential proof. Every family still needs an
+   instrumented boundary and exact old/new footprint before enabling incremental
+   discovery. Variable arity cannot be replaced by a fixed small cap.
 2. Nested/local stage flags and eraser publication are not a single outer commit
    protocol. The Cell post-plan root/authority transitions, disconnected host result
    construction, finish callers, cleanup failure and retirement retry must be
@@ -508,12 +508,10 @@ indexed reconciliation an immediate host D02 implementation slice.
    exists. Arbitrary embedding writes outside these inspected APIs and mapped
    metadata clients are not certified. Such a newly admitted mutation is a release
    blocker, not a cache exception or license for a steady-state full scan.
-6. Current CPU core settlement and host formatted/workspace ownership are mapped
-   above. Host assurance and proof outputs belong to
-   `main-host-credit-assurance.txt` and `main-host-credit-proof.txt` in this evidence
-   directory; this refresh runs no validation and makes no C07/C08 acceptance
-   decision. Indexed HOST admission gaps are not evidence that those host fixes
-   are absent, and host test counts are not evidence that indexed gaps are closed.
+6. Host arena admission and retained lifetimes are accepted at `6f6f1d3e`;
+   `main-dispatch-exit-proof.txt` and the admission matrix state their actual
+   scope. Indexed HOST/type-registry ownership remains H/D work. Neither host
+   test counts nor this source-only inventory close indexed implementation gaps.
 
 ## D01 inventory coverage versus implementation
 
@@ -521,11 +519,12 @@ The named D01 families are covered at mutation-family/source-owner level: wiring
 node kind/value and direct record writes, templates, sharing/erasure, handlers,
 suspension, native completion and indexed import. Registry/dispatch identity,
 storage attachment and native invalidation readers/writers are also distinguished.
-This covers the inventory/handoff obligation, **not** an exhaustive instrumented
-path proof or a checkbox decision. Canonical D01's “uninstrumented mutation path
-is a release blocker” overlaps D02's implementation boundary: whether that
-wording must be discharged before marking D01 is an explicit acceptance ambiguity
-for the milestone owner, not permission to narrow inventory to host-only paths.
+This covers D01's inventory obligation, not instrumented-path completeness.
+The release blocker applies before admitting incremental discovery: no mapped
+family may be silently omitted from D02/D07/D08 or retained as a cache exception.
+It does not invert the order by demanding D02 implementation before its D01
+inventory. The closure appendix makes each remaining implementation obligation
+explicit; it does not narrow D01 to host-only paths.
 
 D02 notifications and exact publication footprints, D04 subscriptions, D07
 metadata versions/invalidation and D08 differential obligations remain
@@ -552,3 +551,71 @@ and metadata ownership; a dirty bit/global epoch is not exact affected-work
 delivery. D08 compares stable-boundary obligations before D09 removes steady-state
 oracle scans. The indexed lease/import boundary remains the separately gated H
 producer described above, not another nested host stage to enable ahead of H.
+
+## Source-owner closure appendix — 2026-09-09
+
+Two task agents independently checked host and metadata/indexed coverage.
+Their raw findings are `gp-d01-host-coverage.txt` and
+`gp-d01-metadata-coverage.txt` beside this file. Main integrates them below.
+No source edits, build or test were performed for this inventory-only pass.
+The core file is **`src/reductions.c3`**; singular `reduction.c3` and separate
+replication/annihilation files named in the initial assignment do not exist.
+
+### Additional exact producers and consumers
+
+| Surface | Exact source closure | Publication/footprint obligation |
+|---|---|---|
+| Port cloning and teardown | `clone_port` delegates to `clone_port_value`; `clone_ports` allocates/account-charges an N-reference vector and clones N ports. `Net.free` owns final live-node payload/storage disposal and all arena teardown. | Record cloned port births under the outer rule, not once per wrapper. Whole-execution teardown revokes the owner; it is not another runnable rewrite. |
+| Core surviving-port transfers | `fan_eraser_reduction`, `replicator_eraser_reduction`, `practical_eraser_reduction` and surplus branches of `practical_pair_consume` wrap existing branch ports in new erasers. `replicator_fan_reduction` and `replicator_replicator_reduction` reuse old auxiliary ports as new principals, clone/connect the variable-arity grid, and change owner/slot/polarity/Delta-level roles. | Preserve the old and new generation-bearing owner references of surviving ports, even though port generation is unchanged. Include new nodes/cloned ports, deleted principal ports/wires, each changed slot property and old/new auxiliary membership. Cardinalities derive from actual arities, including the Cartesian product, not a fixed small record cap. |
+| Canonicalization and eraser index | `delta_serial_pair` is the decay-first dispatch owner; the final `delta_serial_run` pairing certification writes `replicator.status = UNPAIRED` without rewiring. `delta_serial_erasers_seed` and practical-erase swap removal rebuild/maintain the eraser index. | Status changes need a mutation stamp. Reseeding, positions and swap removal are rebuildable index work, not logical graph publication. |
+| CPU wave | `delta_cpu_job`, `delta_cpu_claim`, `delta_cpu_conflict`, `delta_cpu_release`, `delta_cpu_commit`, `delta_cpu_wave`, and frontier/refresh/prepared/push form the observed path. Worker stores change wire endpoints/back-references; joined cleanup erases dead wires/internal ports and calls record-only `destroy_node_record`. | Claims and job discovery are not publication. Successful wave publication follows join, claim release, erasure/retirement and payload settlement under coordinator ownership. Shared incident wires conflict; sharing only an untouched boundary owner is distinct. |
+| Reserved constructors | `delta_net_stage_spend_node`/`spend_port`, staged agent/eraser/fan/replicator constructors, `discard_partial_node`, and `delta_net_stage_connect` write arena records directly. Precharge-growth/leaf helpers own their credit. | Birth/spend/back-reference writes remain private until the enclosing rule publishes. Partial-constructor erasure produces no runnable birth. A copied slot reservation is not an independent notification owner. |
+| Finish protocol | `delta_net_prepare_finish`, `delta_net_discard_finish`, `delta_net_commit_finish`, private `delta_net_publish_finish` and `delta_net_retire_finish` split preparation, moves and cleanup. Empty erasers can be retired before external moves. | The function named publish is not the stable notification boundary. Include final result/activation/continuation/scope moves, discarded branches, operation retirement and deferred stage settlement in the enclosing rule's outcome. |
+| Practical same-generation fields | Call assertion/continuation `semantic_id` and payload, `delta_net_compact_tail_carriers` owner/position/composed Delta offsets, `delta_net_stage_identity` offset, template slot copies, branch `type_id`, effect/occurrence/source ordering, replicator status/Delta copies and unary-identity splice all have existing direct stores. | Node/port versions must cover value/kind/vector/slot changes, not only wiring or slot reuse. Origin/order allocators are distinct semantic metadata; later subscriptions track actual dependencies rather than invalidating every preparation on any counter change. |
+| Cell and handler post-plan work | `delta_net_cell_rule` installs holder/root/connectivity after `plan.commit`, marks a frozen authority USED and releases its holder; `delta_net_cell_release_holder` can convert the existing node to an eraser. Perform/thaw authorize before commit and explicitly erase that authorization on failure; read/write/freeze have different ownership paths. `delta_net_request_resume` finishes, clears the request and advances ordered commits. | Publish only after these post-plan operations and checked destruction/deferred settlement. Preserve in-place node/port identities and authority/request states; do not collapse asymmetric abort paths into a generic rollback. |
+| Storage layout ownership | `StorageRuntime.init/free`, `register_layout`, `runtime_owns_layout`, `allocate_shared_bytes` and the `register_type_registry` wrapper close the layout-table surface. Layout entries carry runtime identity, slot ID and generation; accepted registration installs `type_layouts[type_id]` and the immutable descriptor. | Same-descriptor re-registration returns the existing handle; contradictory re-registration fails `STORAGE_INVALID_LAYOUT` and is **not** a new publication. Control-byte accounting is not a semantic version. `register_type_registry` has only definition/test callers currently; future embedding wiring is not certified. |
+| Storage consumers | `storage_metadata`, `byte_length`, `copy_all`, `retained_bytes`, and transient acquire/drop read guards feed host argument snapshots, share/erase policy, storage attachment/copy, validation and footprint accounting. | Job-owned copied bytes are not writes to storage. Subscription dimensions include record/owner identity, policy and content publication; read guards/accounting counters alone are not semantic versions. |
+| Native binding and service gates | `DeltaHostService.register_handler`, `delta_host_binding`, `delta_host_prepare`, `delta_host_operation_valid`, `delta_host_conflicts`, `delta_host_next_job`, `delta_host_invoke`, snapshot/has_work and retained-byte accounting close enrollment and worker scheduling. | Enrollment is pre-start activation seeding. Binding lookup revalidates program identity/effect epoch/descriptor; it is not a cached grant. Queued/running/retained/complete/cancel transitions and availability broadcasts are service progress, with ordered/nonreentrant/resource conflicts preserved. Host callbacks never mutate graph arenas; pump/result materialization/request resume owns graph publication. |
+| Authority/alias/request closure | `delta_net_request_find/peek/argument/count`, `delta_net_effect_control_valid`, alias/bucket/authority/slot/free-alias helpers, authorize/share/erase, affine-capture/live-Cell checks, console-operation classification, effect budget/control-byte helpers and handler `next_origin++` are accounted for. | Alias insertion/removal, authority state, active/submitted/cancelled requests, request sequence and ordered commits require distinct metadata versions. Control byte/budget queries are accounting; table lookups are readers. A graph SlotRef generation does not version an alias table or handler scope. |
+| Registry and code lifetime | `clone_runtime_type_descriptor/registry`, execution `metadata.types` clone/install/deinit, `TypeRegistry.deinit`, `TypeDescriptor.deinit`, clone pattern/layout helpers, method/build/dispatch-result destructors, `net_native_scan` and `NetNativeContext.deinit` identify persistent versus temporary owners. | Execution registry adoption/retirement is persistent metadata, not graph payload credit. Initialization scan and native-code teardown belong to activation/code eligibility. Transient dispatch binding/format buffers are neither registry publication nor code invalidation. |
+| Indexed closure | `delta_vk_export`, encode graph/strings/pending requests, export authorities/resource-lease validation, type/generic failure staging, `DeltaVulkanSession.init/deinit`, create/free/validate/reduce/reference/cancel, and the existing import/authority/type owners cover the lease boundary. | Request boundary words, next-origin, ordered-commit/authority flags, registry replacement, text ownership and host resource releases publish only at the validated fenced import boundary. Diagnostic-only staged registries do not install. Device IDs are not host SlotRefs. All ownership/peak/version integration stays H-gated. |
+
+### Owner decisions needed by D02 implementation
+
+1. A successful host rule's notification boundary is **after** its nested stage
+   and finish destructors, checked retirements, Cell/handler post-plan changes,
+   and accounting settlement. The coordinator must not deliver while any
+   participant can still write the batch. Stage flags and `net_publish_eraser`
+   remain local ownership/index operations, not scheduler delivery.
+2. A CPU stale-claim failure occurs before `pool.available.broadcast`:
+   `delta_cpu_wave` releases claims and settles without starting graph writers.
+   It therefore has no successful graph mutation to publish. A failure after
+   an executed/joined wave is different: retain exact invalidation/retirement
+   information and the ordered failure, never label it a rolled-back private abort.
+3. Cell root capacity/credit is precharged and reserved **before** `plan.commit`;
+   the current post-plan root/holder installation has no separate recoverable
+   allocation branch. Notification storage must also be admitted before that
+   irreversible boundary. Later cleanup failure cannot undo the published
+   effect; retain its owner/failure without issuing runnable-success notification.
+4. Private birth-and-abort is not runnable work. A failure after touching an old
+   published boundary is not equivalent to that case. Metadata publication that
+   genuinely survives graph abort (e.g. type interning) retains its independent
+   version/publication obligation.
+5. Notification capacity must cover actual live/high-water and variable-arity
+   touched references; admit all new backing before mutation, including any
+   old-plus-new replacement peak. No allocation, silent drop or fallible capacity
+   repair is permitted after the mutation has become irreversible. Generation
+   stamps, touched-record versions, boundary connectivity and owner lifetime are
+   separate checks.
+6. D02–D08 implement and verify the mapped host notification/metadata consumers.
+   H implements the existing indexed ownership/reconciliation boundary after its
+   C/D/E prerequisites. One agent's raw final sentence inverted that dependency;
+   **D02 is not blocked on H**. Unsupported arbitrary embedding pointer writes
+   are not certified; newly admitting one requires adding it to this coverage
+   and notification contract, not a steady-state scan exception.
+
+**D01 acceptance:** source-owner inventory complete with these explicit
+implementation/release obligations. D02 stable notification records, D04
+subscriptions, D07 metadata invalidation and D08 differential completeness remain
+unimplemented. No incremental scheduler or indexed capability is enabled by this
+inventory acceptance.

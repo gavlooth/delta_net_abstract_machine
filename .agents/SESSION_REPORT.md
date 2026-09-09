@@ -3987,3 +3987,48 @@ Signature: openai-codex/gpt-6-astra
   no claim that the inventory itself implements notifications.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 19:21 +03:00 — D01 source-owner inventory closure
+
+- Objective/workspace: continue the existing GP roadmap in the Mitos repository
+  with task subagents; resolve precise producer/reader coverage before D02.
+- Investigation: the two scout attempts failed immediately on provider
+  availability. General task fallbacks `D01HostTask` and `D01MetadataTask`
+  completed read-only source traces, with explicit no-VCS/no-validation/no-edits
+  constraints. Main archived their findings in
+  `.agents/evidence/gp/gp-d01-{host,metadata}-coverage.txt` and integrated the
+  existing `gp-d01-mutation-inventory.md`, rather than creating a competing plan.
+- Added source-owner closure: surviving-port core transfers and Cartesian
+  replication; clone/reservation constructor wrappers; serial status-only
+  certification; CPU claim/commit/join/retirement; finish-protocol/deferred stage
+  ownership; practical payload/slot/order writes; Cell/handler post-plan changes;
+  storage layout registration/readers/lifecycle; native enrollment/eligibility/
+  completion; alias/authority/request readers and writers; registry/native-code
+  lifetime; indexed encoding/export/diagnostic/session boundaries.
+- Adjudicated raw-agent overstatements against source: `delta_cpu_wave` claims
+  before waking any worker, so stale-claim refusal has no new graph publication.
+  Cell root credit/capacity is reserved before `plan.commit`; notification
+  capacity must be admitted there too, not patched in after commit. Equal layout
+  re-registration returns the existing handle; contradictory registration fails
+  and publishes nothing. Corrected the raw handoff's inverted dependency:
+  indexed H work depends on C/D/E proofs; D02 does not depend on implementing H.
+  Correct core filename is `src/reductions.c3`.
+- Decision/coverage: D01 inventory acceptance is **23/76 roadmap packages (30.3%)**,
+  not executable notification coverage or source-line coverage. Uninstrumented
+  paths remain a release blocker before incremental discovery; no host/indexed
+  family is silently exempted. D02/D04/D07/D08 remain the implementation and
+  differential-proof obligations. Persistent registry/indexed ownership remains
+  explicitly tracked; arbitrary unsupported embedding writes are not certified.
+- Changes/verification: existing inventory, canonical roadmap and GP-B's
+  subsequent-status pointer updated. No runtime code changed, no tests/builds
+  run for this source-only investigation. Tool source excerpts and saved task
+  outputs are the investigation evidence; the last runtime proof remains the
+  229-test `6f6f1d3e` checkpoint.
+- Next: implement admitted, execution-owned exact change records and outer
+  stable-boundary publication. Preserve private-abort versus failed-publication
+  distinctions, same-generation connectivity/value stamps, variable arity,
+  joined-worker retirement and non-lossy delivery. Keep the independent serial
+  reference and existing scheduler unchanged until the later discovery gate.
+  No runtime/backend capability, scaling or performance claim is added.
+
+Signature: openai-codex/gpt-6-astra

@@ -876,8 +876,9 @@ or handwritten leaf-only benchmark may substitute for that result.
 
 Status: **implementation in progress**. GP-A and GP-B specification deliverables
 are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
-GP-D through GP-J are not implemented or accepted. The checked packages below do
-not imply whole-process heap accounting, CPU scaling or Vulkan performance acceptance.
+GP-D01's source-owner inventory is accepted; GP-D02 through GP-J remain
+unimplemented/unaccepted. Checked packages do not imply whole-process heap
+accounting, CPU scaling or Vulkan performance acceptance.
 
 Evidence: `.agents/evidence/gp/baseline/`, `contracts/GP-B-corrected.md`,
 the C01/C02/C03/C04 proof files and `gp-c05-c06-final-handoff.txt`.
@@ -895,8 +896,9 @@ Evidence: `main-host-credit-proof.txt`, `main-host-exit-proof.txt`,
 `.agents/evidence/gp/`; producer scope and exclusions are explicit in
 `gp-c07-c08-admission-matrix.txt`. Persistent runtime type-registry ownership and
 indexed host/device integration remain the recorded D/H obligations, not an
-implied global-memory pass. The expanded D01 mutation inventory is a handoff,
-not notification implementation or acceptance. The CLI was recovered from
+implied global-memory pass. D01's inventory and source-owner closure appendix
+cover the named host/metadata/indexed families and explicit release obligations,
+not notification implementation or optimized discovery acceptance. The CLI was recovered from
 preserved Jujutsu history after an out-of-scope subagent Git operation; final
 assurance and public smokes used the restored executable.
 See `.agents/SESSION_REPORT.md` for chronological evidence and qualifications.
@@ -1095,7 +1097,7 @@ practical mutation boundaries and scheduler-owned metadata. Depends: GP-B;
 use GP-C accounting before enabling additional persistent metadata.
 Exit: single-lane optimized discovery agrees with the independent reference.
 
-- [ ] **GP-D01 — Inventory all readiness-changing mutations.** Cover wiring,
+- [x] **GP-D01 — Inventory all readiness-changing mutations.** Cover wiring,
   node kind/value changes, templates, sharing, erasure, handlers, suspension,
   native completion and indexed import. Check: direct raw writes are included;
   an uninstrumented mutation path is a release blocker, not a cache exception.

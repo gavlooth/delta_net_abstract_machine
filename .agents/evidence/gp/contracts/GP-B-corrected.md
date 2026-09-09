@@ -151,8 +151,11 @@ implementation. That acceptance is specification acceptance, not evidence that
 all described scheduling, global credit, or fairness mechanisms are implemented.
 
 The current canonical package status is recorded in `docs/DELTA_RUNTIME_PLAN.md`.
-C01 through C06 have separately recorded implementation checkpoints and executable
-proofs under `.agents/evidence/gp/`; C07/C08 global admission and producer coverage
-remain open. The direct recovery checkpoint `fb87f3a1` restored accidental
-semantic omissions and passed 189-test assurance. These records make no CPU
-scaling or Vulkan performance acceptance claim and do not change user scope.
+C01 through C08 now have separate implementation checkpoints and executable
+host-arena proofs under `.agents/evidence/gp/`. The earlier recovery checkpoint
+`fb87f3a1` restored accidental semantic omissions and passed 189-test assurance;
+the host-exit checkpoint `6f6f1d3e` passed 229-test assurance plus the producer,
+identity and lifecycle witnesses in `main-dispatch-exit-proof.txt`. Persistent
+type-registry and indexed backend ownership remain the explicit D/H obligations.
+Neither specification nor host-arena acceptance proves CPU scaling, Vulkan
+performance or a change in user scope.
