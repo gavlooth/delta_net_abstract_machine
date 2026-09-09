@@ -352,7 +352,8 @@ fn DeltaLeafResult delta_net_handle_rule(DeltaNetRuntime* runtime, NetRef operat
  connect(net, split.auxiliaries[1], invoke.auxiliaries[2]);
  plan.take(p.principal, invoke.principal);
  plan.commit();
- destroy_node(net, operation);
+	if (!delta_net_destroy_checked(runtime, null, operation))
+	{ return delta_net_rule_error(runtime, "Committed effect cleanup failed"); }
  return result;
 }
 
@@ -392,7 +393,8 @@ fn DeltaLeafResult delta_net_handler_return_rule(DeltaNetRuntime* runtime, NetRe
  for (usz i = 1; i < 4; i++) { if (!plan.erase(p.auxiliaries[i])) { return delta_net_rule_error(runtime, runtime.diagnostic.message); } }
  plan.take(p.principal, invoke.principal);
  plan.commit();
- destroy_node(net, operation);
+	if (!delta_net_destroy_checked(runtime, null, operation))
+	{ return delta_net_rule_error(runtime, "Committed handler cleanup failed"); }
  return result;
 }
 
@@ -494,7 +496,8 @@ fn DeltaLeafResult delta_net_perform_rule(DeltaNetRuntime* runtime, NetRef opera
   .multi = clause.multi, .holder = INVALID_NET_REF, .result_type = clause.result, .scope_identity = h.effect_epoch }))
  { return delta_net_rule_error(runtime, "Could not register continuation authority", op.span); }
  plan.commit();
- destroy_node(net, operation);
+	if (!delta_net_destroy_checked(runtime, null, operation))
+	{ return delta_net_rule_error(runtime, "Committed continuation cleanup failed"); }
  return result;
 }
 
@@ -792,7 +795,8 @@ fn DeltaLeafResult delta_net_resume_rule(DeltaNetRuntime* runtime, NetRef operat
  if (abort || !authority.multi) { authority.state = NET_AUTH_USED; }
  if (abort) { authority.aborted = true; }
  plan.commit();
- destroy_node(net, operation);
+	if (!delta_net_destroy_checked(runtime, null, operation))
+	{ return delta_net_rule_error(runtime, "Committed effect cleanup failed"); }
  return result;
 }
 
@@ -963,7 +967,8 @@ fn DeltaLeafResult delta_net_cell_rule(DeltaNetRuntime* runtime, NetRef operatio
  plan.commit();
  if (ordinal == 3) { delta_net_cell_release_holder(runtime, authority); }
  runtime.effects.ordered_commits++;
- destroy_node(net, operation);
+	if (!delta_net_destroy_checked(runtime, null, operation))
+	{ return delta_net_rule_error(runtime, "Committed ordered effect cleanup failed"); }
  return result;
 }
 
@@ -1080,11 +1085,11 @@ fn bool delta_net_request_resume(DeltaNetRuntime* runtime, DeltaNetRequestToken 
  if (!delta_net_assert_type(runtime, delta_net_runtime_type(runtime, value), request.result_type, request.span)) { return false; }
  DeltaNetFinish finish;
  if (!delta_net_prepare_finish(runtime, request.operation_node, &finish)) { return false; }
- (void)delta_net_commit_finish(&finish, value);
+ bool committed = delta_net_commit_finish(&finish, value);
  *request = {};
  runtime.effects.request_count--;
  runtime.effects.ordered_commits++;
- return true;
+ return committed;
 }
 
 fn bool delta_net_request_cancel(DeltaNetRuntime* runtime, DeltaNetRequestToken token)

@@ -848,7 +848,11 @@ fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* valu
   if (node == INVALID_NET_REF) { return node; }
   if (!delta_net_authorize(runtime, node, { .kind = NET_AUTH_RESOURCE, .state = NET_AUTH_LIVE,
    .result_type = value.type_id, .resource_slot = value.resource.slot }))
-  { destroy_node(runtime.net, node); return INVALID_NET_REF; }
+  {
+   if (!delta_net_destroy_checked(runtime, null, node))
+   { return INVALID_NET_REF; }
+   return INVALID_NET_REF;
+  }
   service.resources[value.resource.slot].leases++;
   return node;
  }

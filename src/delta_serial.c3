@@ -888,7 +888,11 @@ fn int delta_serial_practical_erase(Net* net, NetRef root_interface,
    if (!delta_serial_reserve(net, config, result, scratch,
     0, 0, 0, 0)) { return -1; }
    splice(net, opponent.agent.practical.principal, peer);
-   destroy_node(net, port.node_id);
+   if (!destroy_node(net, port.node_id))
+   {
+    delta_serial_error(result, DELTA_REDUCTION_RULE_ERROR, "Serial node cleanup failed");
+    return -1;
+   }
    result.steps++;
    result.counters.practical++;
    return 1;

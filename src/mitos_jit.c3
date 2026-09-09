@@ -281,9 +281,10 @@ fn DeltaLeafResult delta_net_native_rewrite(Net* net, NetRef incoming, bool comm
  DeltaNetFinish finish;
  if (!delta_net_abstract_machine::delta_net_prepare_finish(runtime, reference, &finish))
  { return delta_net_abstract_machine::delta_net_rule_error(runtime, runtime.diagnostic.message); }
- (void)delta_net_abstract_machine::delta_net_commit_finish(&finish, value);
+ bool committed = delta_net_abstract_machine::delta_net_commit_finish(&finish, value);
  stage.committed = true;
  native.native_rewrites++;
  native.native_instructions++;
- return result;
+ return committed ? result
+  : delta_net_abstract_machine::delta_net_rule_error(runtime, runtime.diagnostic.message);
 }

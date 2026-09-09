@@ -647,10 +647,25 @@ fn bool delta_net_commit_finish(DeltaNetFinish* finish, NetRef value)
  (void)delta_net_move_port(net, p.auxiliaries[arity + 1], call.auxiliaries[2]);
  foreach (i, eraser : finish.erasers)
  {
-  if (delta_net_peer(net, p.auxiliaries[i]) == INVALID_NET_REF) { destroy_node(net, eraser); }
-  else { (void)delta_net_move_port(net, p.auxiliaries[i], net.nodes.get_ref(eraser).agent.eraser.principal); }
+  if (delta_net_peer(net, p.auxiliaries[i]) == INVALID_NET_REF)
+  {
+   if (!delta_net_destroy_checked(runtime, &finish.stage, eraser))
+   {
+    delta_net_discard_finish(finish);
+    return false;
+   }
+  }
+  else
+  {
+   (void)delta_net_move_port(net, p.auxiliaries[i],
+    net.nodes.get_ref(eraser).agent.eraser.principal);
+  }
  }
- destroy_node(net, finish.operation);
+ if (!delta_net_destroy_checked(runtime, null, finish.operation))
+ {
+  delta_net_discard_finish(finish);
+  return false;
+ }
  finish.stage.committed = true;
  delta_net_discard_finish(finish);
  return true;
@@ -1067,8 +1082,10 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   p.owns_text = false;
   p.text = "";
  }
- destroy_node(net, value);
- destroy_node(net, sharing);
+ if (!delta_net_destroy_checked(runtime, null, value))
+ { return delta_net_rule_error(runtime, "Shared value cleanup failed"); }
+ if (!delta_net_destroy_checked(runtime, null, sharing))
+ { return delta_net_rule_error(runtime, "Shared replicator cleanup failed"); }
  stage.committed = true;
  return result;
 }
@@ -1097,8 +1114,10 @@ fn DeltaLeafResult delta_net_erase_rule(DeltaNetRuntime* runtime, NetRef value, 
  foreach (i, aux : p.auxiliaries)
  { (void)delta_net_move_port(net, aux, net.nodes.get_ref(stage.nodes[i]).agent.eraser.principal); }
  delta_net_effect_erase(runtime, value);
- destroy_node(net, value);
- destroy_node(net, eraser);
+ if (!delta_net_destroy_checked(runtime, null, value))
+ { return delta_net_rule_error(runtime, "Erased value cleanup failed"); }
+ if (!delta_net_destroy_checked(runtime, null, eraser))
+ { return delta_net_rule_error(runtime, "Erased eraser cleanup failed"); }
  stage.committed = true;
  return result;
 }
@@ -1481,10 +1500,12 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  while (discarded != spread)
  {
   NetRef next = delta_net_value_at(net, net.nodes.get_ref(discarded).agent.practical.auxiliaries[0]);
-  destroy_node(net, discarded);
+  if (!delta_net_destroy_checked(runtime, &stage, discarded))
+  { return delta_net_rule_error(runtime, "Lift discarded-value cleanup failed"); }
   discarded = next;
  }
- destroy_node(net, spread);
+ if (!delta_net_destroy_checked(runtime, &stage, spread))
+ { return delta_net_rule_error(runtime, "Lift spread cleanup failed"); }
  runtime.next_origin++;
  stage.committed = true;
  finished = true;
@@ -1534,11 +1555,13 @@ fn bool delta_net_container_leaves(Net* net, NetRef value, usz* count, usz depth
  }
  return true;
 }
-
-fn void delta_net_retire_containers(Net* net, NetRef value, NetRef[] erasers, usz* used, usz depth = 0)
+fn bool delta_net_retire_containers(
+ DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef value, NetRef[] erasers, usz* used, usz depth = 0
+)
 {
- if (value == INVALID_NET_REF) { return; }
+ if (value == INVALID_NET_REF) { return true; }
  assert(depth < DELTA_NET_MAX_READ_DEPTH);
+ Net* net = runtime.net;
  Node* node = net.nodes.get_ref(value);
  NetRef[] children;
  if (node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
@@ -1551,14 +1574,18 @@ fn void delta_net_retire_containers(Net* net, NetRef value, NetRef[] erasers, us
    assert(*used < erasers.len);
    (void)delta_net_move_port(net, input, net.nodes.get_ref(erasers[(*used)++]).agent.eraser.principal);
   }
-  return;
+  return true;
  }
  foreach (aux : children)
  {
   NetRef child = delta_net_value_at(net, aux);
-  if (child != INVALID_NET_REF) { delta_net_retire_containers(net, child, erasers, used, depth + 1); }
+  if (child != INVALID_NET_REF
+   && !delta_net_retire_containers(runtime, stage, child, erasers, used, depth + 1))
+  { return false; }
  }
- destroy_node(net, value);
+ if (!delta_net_destroy_checked(runtime, stage, value))
+ { return false; }
+ return true;
 }
 
 fn mitos::TypeId delta_net_runtime_type(DeltaNetRuntime* runtime, NetRef value, uint span = 0, usz depth = 0)
@@ -1888,8 +1915,13 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
   foreach (i, leaf : leaves)
   { (void)delta_net_move_port(net, delta_net_peer(net, delta_net_principal(net, leaf)), array.auxiliaries[i]); }
   usz used = 0;
-  delta_net_retire_containers(net, input, stage.nodes[erasers_start:discard_count], &used);
-  for (usz i = used; i < discard_count; i++) { destroy_node(net, stage.nodes[erasers_start + i]); }
+  if (!delta_net_retire_containers(runtime, &stage, input, stage.nodes[erasers_start:discard_count], &used))
+  { return delta_net_rule_error(runtime, "Gather container cleanup failed"); }
+  for (usz i = used; i < discard_count; i++)
+  {
+   if (!delta_net_destroy_checked(runtime, &stage, stage.nodes[erasers_start + i]))
+   { return delta_net_rule_error(runtime, "Gather eraser cleanup failed"); }
+  }
  }
  else if (op.kind == NET_ARRAY_AT)
  {
@@ -1901,15 +1933,21 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
    if (delta_net_peer(net, aux) != INVALID_NET_REF)
    { (void)delta_net_move_port(net, aux, net.nodes.get_ref(stage.nodes[erasers_start + used++]).agent.eraser.principal); }
   }
-  for (usz i = used; i < discard_count; i++) { destroy_node(net, stage.nodes[erasers_start + i]); }
+  for (usz i = used; i < discard_count; i++)
+  {
+   if (!delta_net_destroy_checked(runtime, &stage, stage.nodes[erasers_start + i]))
+   { return delta_net_rule_error(runtime, "Array eraser cleanup failed"); }
+  }
   NetRef discarded = input;
   while (discarded != bare)
   {
    NetRef next = delta_net_value_at(net, net.nodes.get_ref(discarded).agent.practical.auxiliaries[0]);
-   destroy_node(net, discarded);
+   if (!delta_net_destroy_checked(runtime, &stage, discarded))
+   { return delta_net_rule_error(runtime, "Array discarded-value cleanup failed"); }
    discarded = next;
   }
-  destroy_node(net, bare);
+  if (!delta_net_destroy_checked(runtime, &stage, bare))
+  { return delta_net_rule_error(runtime, "Array value cleanup failed"); }
  }
  else if (selected == INVALID_NET_REF && result_arity)
  {
@@ -1922,7 +1960,8 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
    while (root != field)
    {
     NetRef next = delta_net_value_at(net, net.nodes.get_ref(root).agent.practical.auxiliaries[0]);
-    destroy_node(net, root);
+    if (!delta_net_destroy_checked(runtime, &stage, root))
+    { return delta_net_rule_error(runtime, "Aggregate field cleanup failed"); }
     if (next == INVALID_NET_REF) { break; }
     root = next;
    }
@@ -1958,7 +1997,8 @@ fn DeltaLeafResult delta_net_value_rule(Net* net, NetRef incoming, bool commit, 
     {
      NetRef sharing = other.node_id;
      splice(net, opponent.agent.replicator.principal, opponent.agent.replicator.auxiliaries[0]);
-     destroy_node(net, sharing);
+     if (!delta_net_destroy_checked(runtime, null, sharing))
+     { return delta_net_rule_error(runtime, "Sharing cleanup failed"); }
     }
     return { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF };
    }
@@ -2046,9 +2086,8 @@ fn DeltaLeafResult delta_net_observable_share(DeltaNetRuntime* runtime, NetRef v
    { net.ports.get_ref(aux).slot.properties.value.delta_level = net.ports.get_ref(rep.auxiliaries[j]).slot.properties.value.delta_level; }
   }
  }
- if (!net.wires.try_reserve(result.wires)) { return delta_net_rule_error(runtime, "Could not reserve observable sharing wires"); }
- foreach (i, aux : source.auxiliaries)
- {
+foreach (i, aux : source.auxiliaries)
+{
   NetRef child = stage.nodes[count + (usz)i];
   (void)delta_net_move_port(net, aux, delta_net_principal(net, child));
   if (count)
@@ -2059,8 +2098,10 @@ fn DeltaLeafResult delta_net_observable_share(DeltaNetRuntime* runtime, NetRef v
  }
  for (usz i = 0; i < count; i++)
  { (void)delta_net_move_port(net, rep.auxiliaries[i], net.nodes.get_ref(stage.nodes[i]).agent.replicator.principal); }
- destroy_node(net, value);
- destroy_node(net, sharing);
+ if (!delta_net_destroy_checked(runtime, &stage, value))
+ { return delta_net_rule_error(runtime, "Observable value cleanup failed"); }
+ if (!delta_net_destroy_checked(runtime, &stage, sharing))
+ { return delta_net_rule_error(runtime, "Observable sharing cleanup failed"); }
  stage.committed = true;
  return result;
 }
@@ -2295,12 +2336,15 @@ fn DeltaLeafResult delta_net_function_lift(DeltaNetRuntime* runtime, NetRef func
  while (discarded != spread)
  {
   NetRef next = delta_net_value_at(net, net.nodes.get_ref(discarded).agent.practical.auxiliaries[0]);
-  destroy_node(net, discarded);
+  if (!delta_net_destroy_checked(runtime, &stage, discarded))
+  { return delta_net_rule_error(runtime, "Function discarded-value cleanup failed"); }
   discarded = next;
  }
- destroy_node(net, spread);
+ if (!delta_net_destroy_checked(runtime, &stage, spread))
+ { return delta_net_rule_error(runtime, "Function spread cleanup failed"); }
  (void)delta_net_move_port(net, p.principal, net.nodes.get_ref(output).agent.replicator.principal);
- destroy_node(net, function);
+ if (!delta_net_destroy_checked(runtime, &stage, function))
+ { return delta_net_rule_error(runtime, "Function cleanup failed"); }
  runtime.next_origin += identities;
  stage.committed = true;
  return result;

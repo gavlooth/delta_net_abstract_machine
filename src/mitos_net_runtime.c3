@@ -332,16 +332,17 @@ fn bool delta_net_drop_tail_assertion(DeltaNetRuntime* runtime, NetRef function)
   NetRef wrapper_ref = net.ports.get_ref(assignment_port).node_id;
   NetRef next = delta_net_peer(net,
    net.nodes.get_ref(wrapper_ref).agent.practical.auxiliaries[0]);
-  destroy_node(net, wrapper_ref);
+  if (!delta_net_destroy_checked(runtime, null, wrapper_ref)) return false;
   assignment_port = next;
  }
- destroy_node(net, operation_ref);
- destroy_node(net, value_ref);
- destroy_node(net, handler_ref);
- destroy_node(net, second_ref);
- destroy_node(net, first_ref);
- foreach (carrier : carriers[:(sz)carrier_count]) destroy_node(net, carrier);
- destroy_node(net, function);
+ if (!delta_net_destroy_checked(runtime, null, operation_ref)) return false;
+ if (!delta_net_destroy_checked(runtime, null, value_ref)) return false;
+ if (!delta_net_destroy_checked(runtime, null, handler_ref)) return false;
+ if (!delta_net_destroy_checked(runtime, null, second_ref)) return false;
+ if (!delta_net_destroy_checked(runtime, null, first_ref)) return false;
+ foreach (carrier : carriers[:(sz)carrier_count])
+ { if (!delta_net_destroy_checked(runtime, null, carrier)) return false; }
+ if (!delta_net_destroy_checked(runtime, null, function)) return false;
  return true;
 }
 
@@ -590,7 +591,8 @@ fn DeltaLeafResult delta_net_demand_rule(DeltaNetRuntime* runtime, NetRef refere
  if (commit)
  {
   splice(net, demand.principal, demand.auxiliaries[0]);
-  destroy_node(net, reference);
+  if (!delta_net_destroy_checked(runtime, null, reference))
+  { return delta_net_rule_error(runtime, "Demand cleanup failed"); }
  }
  return { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF, .parallel_prepare = true };
 }
@@ -827,18 +829,22 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  {
   PracticalAgent* demand = &net.nodes.get_ref(tail_demand).agent.practical;
   splice(net, demand.principal, demand.auxiliaries[0]);
-  destroy_node(net, tail_demand);
+  if (!delta_net_destroy_checked(runtime, &stage, tail_demand))
+  { return delta_net_rule_error(runtime, "Tail demand cleanup failed"); }
  }
  for (usz index = 1; index < (usz)box.auxiliaries.len; index++)
  { (void)delta_net_move_port(net, box.auxiliaries[index], arguments[index - 1]); }
  while (wrapped != function)
  {
   NetRef next = delta_net_value_at(net, net.nodes.get_ref(wrapped).agent.practical.auxiliaries[0]);
-  destroy_node(net, wrapped);
+  if (!delta_net_destroy_checked(runtime, &stage, wrapped))
+  { return delta_net_rule_error(runtime, "Wrapped continuation cleanup failed"); }
   wrapped = next;
  }
- destroy_node(net, function);
- destroy_node(net, reference);
+ if (!delta_net_destroy_checked(runtime, null, function))
+ { return delta_net_rule_error(runtime, "Function cleanup failed"); }
+ if (!delta_net_destroy_checked(runtime, null, reference))
+ { return delta_net_rule_error(runtime, "Application cleanup failed"); }
  stage.committed = true;
  return result;
 }
@@ -898,7 +904,8 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
  foreach (index, port : operation.auxiliaries)
  { (void)delta_net_move_port(net, port, next.auxiliaries[index + 1]); }
  (void)delta_net_move_port(net, operation.principal, next.principal);
- destroy_node(net, reference);
+ if (!delta_net_destroy_checked(runtime, null, reference))
+ { return delta_net_rule_error(runtime, "Operation cleanup failed"); }
  stage.committed = true;
  return result;
 }
@@ -1006,10 +1013,12 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
   while (wrapped != value)
   {
    NetRef inner = delta_net_value_at(net, net.nodes.get_ref(wrapped).agent.practical.auxiliaries[0]);
-   destroy_node(net, wrapped);
+   if (!delta_net_destroy_checked(runtime, &stage, wrapped))
+   { return delta_net_rule_error(runtime, "Wrapped value cleanup failed"); }
    wrapped = inner;
   }
-  destroy_node(net, value);
+  if (!delta_net_destroy_checked(runtime, null, value))
+  { return delta_net_rule_error(runtime, "Value cleanup failed"); }
  }
  if (return_function != INVALID_NET_REF)
  {
@@ -1022,10 +1031,15 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  for (usz index = 0; index < (usz)metadata.arity; index++)
  {
   NetRef eraser = stage.nodes[index + 1];
-  if (delta_net_peer(net, operation.auxiliaries[index]) == INVALID_NET_REF) { destroy_node(net, eraser); }
+  if (delta_net_peer(net, operation.auxiliaries[index]) == INVALID_NET_REF)
+  {
+   if (!delta_net_destroy_checked(runtime, &stage, eraser))
+   { return delta_net_rule_error(runtime, "Eraser cleanup failed"); }
+  }
   else { (void)delta_net_move_port(net, operation.auxiliaries[index], net.nodes.get_ref(eraser).agent.eraser.principal); }
  }
- destroy_node(net, reference);
+ if (!delta_net_destroy_checked(runtime, null, reference))
+ { return delta_net_rule_error(runtime, "Match cleanup failed"); }
  stage.committed = true;
  return result;
 }
@@ -1450,9 +1464,10 @@ struct DeltaNetExecution
 	DeltaNetStageReservation failed_stage_reservation;
 	bool failed_stage_reservation_active;
 	DeltaNetRetirementRecord[] failed_stage_retirements;
+	usz failed_stage_retirements_len;
+	usz failed_stage_retirements_capacity;
 	// Failed stage records remain execution-owned until storage/native cleanup
 	// succeeds; their generation refs are never guessed or silently discarded.
-	usz failed_stage_retirements_len;
 	bool staging_active;
 	// Owns immutable linked kernels/device across host boundaries; no graph lease
 	// survives a reduction. Host workers must stop before this session is freed.
@@ -1955,6 +1970,41 @@ fn bool DeltaNetExecution.retry_failed_stage_cleanup(&self)
 	{ return false; }
 	return self.retry_failed_stage_retirements();
 }
+fn bool DeltaNetExecution.retain_failed_retirement(
+	&self, NetRef reference, DeltaNetRetirementStatus status
+)
+{
+	if (!self.failed_stage_retirements)
+	{
+		usz capacity = 256;
+		DeltaNetRetirementRecord[]? records =
+			alloc::new_array_try(self.allocator, DeltaNetRetirementRecord, (sz)capacity);
+		if (catch records) return false;
+		self.failed_stage_retirements = records;
+		self.failed_stage_retirements_capacity = capacity;
+	}
+	if (self.failed_stage_retirements_len >= self.failed_stage_retirements_capacity)
+	{ return false; }
+	self.failed_stage_retirements[self.failed_stage_retirements_len++] = {
+		.reference = reference, .status = status, .claimed = false,
+	};
+	return true;
+}
+
+fn bool delta_net_destroy_checked(
+	DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef reference
+)
+{
+	if (destroy_node(runtime.net, reference)) return true;
+	bool retained = stage
+		? stage.record_failed_retirement(reference, DELTA_RETIREMENT_STORAGE_PENDING)
+		: runtime.execution
+			&& runtime.execution.retain_failed_retirement(
+				reference, DELTA_RETIREMENT_STORAGE_PENDING);
+	if (!retained) { delta_net_fail(runtime, "Could not retain failed node cleanup"); }
+	return false;
+}
+
 
 fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
 {
