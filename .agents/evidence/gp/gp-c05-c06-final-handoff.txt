@@ -39,13 +39,15 @@ Representative hooks executed sequentially after assurance:
 Actual false-destroy callee and what is asserted
 -------------------------------------------------
 The named stale/storage fault tests exercise `practical_agent_release_storage` through
-`destroy_node_with_claim` -> `destroy_node`. The callee returns false for stale storage or an
-active/busy view. `stale_stored_practical_eraser_preserves_the_complete_redex` asserts interact
-returns false, all node/port/wire/interface counts and next IDs are unchanged, both ports/wire
-remain byte-for-byte equivalent, and the stale storage handle is invalid. The busy-view pair
-variant asserts the same first-error preservation for both complete practical nodes, verifies the
-live owner remains valid, and closes the reader only after the failed interaction. These are real
-false destroy paths; they are not synthetic success guards.
+`practical_agent_retire_storage` -> `practical_agent_drop` -> `destroy_node_record` in the
+reduction path (`interact`). The generic checked path uses the same false-returning storage
+callee through `destroy_node_with_claim` -> `destroy_node`. The callee returns false for stale
+storage or an active/busy view. `stale_stored_practical_eraser_preserves_the_complete_redex`
+asserts interact returns false, all node/port/wire/interface counts and next IDs are unchanged,
+both ports/wire remain byte-for-byte equivalent, and the stale storage handle is invalid. The
+busy-view pair variant asserts the same first-error preservation for both complete practical
+nodes, verifies the live owner remains valid, and closes the reader only after the failed
+interaction. These are real false destroy paths; they are not synthetic success guards.
 
 C05/C06 generic retirement implementation fields/symbols
 ----------------------------------------------------------
