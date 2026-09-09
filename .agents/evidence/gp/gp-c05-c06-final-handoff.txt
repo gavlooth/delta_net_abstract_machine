@@ -1,0 +1,73 @@
+C05/C06 final handoff
+=======================
+
+Source checkpoint
+-----------------
+Committed source checkpoint: 6b12186e (C05 C06 propagate retirement failures)
+Parent evidence checkpoint: 901f4d95 (Archive paired foreach timing evidence)
+Working copy after checkpoint: empty commit 8e877818
+
+Executed assurance evidence
+---------------------------
+Command: scripts/run-assurance.sh
+Result: exit 0; process gp-current-assurance ended with `assurance: all checks passed`.
+The run covered build, the complete 181-test C3 regression suite, bounded differential campaign,
+and bounded stateful campaign.
+
+Command: c3c test --test-filter foreach_large_pure_loop_has_bounded_stack_and_preserves_captures
+Result: PASS, 1/1, 214.16s (600s bound).
+Existing timing diagnosis/evidence: .agents/evidence/gp/gp-c06-foreach-timeout-diagnosis.txt
+Existing C03/C04 raw assurance records:
+  .agents/evidence/gp/gp-c03-c04-final-run-assurance-raw.txt
+  .agents/evidence/gp/gp-c03-c04-current-source-cleanup-failure-final-raw.txt
+  .agents/evidence/gp/gp-c03-c04-failclosed-run-assurance-raw.txt
+  .agents/evidence/gp/gp-c03-c04-final-public-smokes-raw.txt
+
+Representative hooks executed sequentially after assurance:
+  bounded_template_ : 3/3 PASS (abort, budget abort, commit/publish)
+  host_cleanup_ignores_mutated_argument_metadata_and_failure_diagnostics_stay_bounded : PASS
+  storage_quota_and_recycled_runtime_aliases_fail_closed : PASS
+  stale_stored_string_drop_preserves_the_handle : PASS
+  stale_stored_practical_eraser_preserves_the_complete_redex : PASS
+  stale_owner_with_busy_view_practical_pair_preserves_both_complete_nodes : PASS
+  destroying_a_stored_array_releases_its_lease_immediately : PASS
+  retired_slots_become_reusable_only_after_erase : PASS
+  array_access_preserves_order_and_checks_both_index_boundaries : PASS
+  foreach_external_suspensions_resume_without_repeating_completed_elements : PASS
+  bounded_reserved_constructor_partial_failures_are_atomic : PASS
+
+Actual false-destroy callee and what is asserted
+-------------------------------------------------
+The named stale/storage fault tests exercise `practical_agent_release_storage` through
+`destroy_node_with_claim` -> `destroy_node`. The callee returns false for stale storage or an
+active/busy view. `stale_stored_practical_eraser_preserves_the_complete_redex` asserts interact
+returns false, all node/port/wire/interface counts and next IDs are unchanged, both ports/wire
+remain byte-for-byte equivalent, and the stale storage handle is invalid. The busy-view pair
+variant asserts the same first-error preservation for both complete practical nodes, verifies the
+live owner remains valid, and closes the reader only after the failed interaction. These are real
+false destroy paths; they are not synthetic success guards.
+
+C05/C06 generic retirement implementation fields/symbols
+----------------------------------------------------------
+- `DeltaNetRetirementStatus`: STORAGE_PENDING / STALE_GENERATION.
+- `DeltaNetRetirementRecord`: exact `NetRef reference`, status, claimed bit.
+- `DeltaNetStage.retirement_records`, `retirement_used`, `cleanup_ok`.
+- `DeltaNetExecution.failed_stage_retirements`, `_len`, `_capacity` (fixed bounded capacity 256).
+- `delta_net_destroy_checked`: preserves first destroy error and records to Stage or execution owner.
+- `DeltaNetStage.deinit`: claims failed node generations and transfers exact records to execution owner.
+- `DeltaNetExecution.retry_failed_stage_retirements`: last-in O(1) drain; rejects stale status and
+  rejects missing exact generation before destroy, so a fresh reused slot cannot be erased.
+- `DeltaNetExecution.observation_allowed` and drive/device guards remain false while pending
+  failed retirement records exist; no new observation/drive can proceed until owner retry succeeds.
+- Stage records are bounded by stage node capacity plus a fixed eight-record slack; execution records
+  are bounded by the fixed 256-record queue. No global sweep or unbounded GC was added.
+
+Explicit proof gap (not claimed complete)
+------------------------------------------
+The named tests above do NOT inject `delta_net_destroy_checked` itself to force a generic Stage
+retirement record, do NOT fill the new execution retirement queue, and do NOT run a parked reader
+through the generic Stage failure/retry queue. They exercise the underlying false callee and stale
+reader/storage ownership at the reduction layer, while the queue implementation is covered by
+source audit and normal assurance only. A dedicated queue-full + stale-generation + parked-reader
+fault-injection test remains open for Main's next concrete work; C05/C06 source changes are
+checkpointed above and must not be described as having those missing proofs.
