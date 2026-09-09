@@ -112,6 +112,151 @@ fn void bounded_template_budget_abort_preserves_graph_and_leases() @test
 	assert(delta_net_abstract_machine::validate_net(&execution.net));
 }
 
+fn void effect_payload_precharge_abort_releases_stage_ownership() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	// Prove the same Stage allocation succeeds before asking for an impossible
+	// payload. Warm its reusable retirement backing before taking the baseline.
+	DeltaNetEffectPlan probe;
+	assert(probe.init(&execution.runtime, 1));
+	probe.deinit();
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_before));
+	usz payload_before = execution.net.node_payload_bytes;
+	usz storage_before;
+	assert(mitos_storage::retained_bytes(&execution.net.storage, &storage_before) == STORAGE_OK);
+	usz committed_before = execution.reservation_metadata_committed;
+	usz staged_before = execution.staged_graph_bytes;
+	usz credits_before = execution.retirement_slots_reserved;
+	usz pending_before = execution.failed_stage_retirements_len;
+	NetRef root_port = execution.net.interfaces.get_ref(execution.root).port;
+	NetRef root_peer = delta_net_abstract_machine::delta_net_peer(&execution.net, root_port);
+	NetRef root_wire = execution.net.ports.get_ref(root_port).wire_id;
+	DeltaNetEffectPlan plan;
+	assert(!delta_net_abstract_machine::delta_net_effect_plan(
+		&plan, &execution.runtime, { .nodes = 1, .wires = 1, .payload_bytes = usz::max }));
+	assert(execution.runtime.failed);
+	assert(execution.retirement_slots_reserved == credits_before);
+	assert(execution.failed_stage_retirements_len == pending_before);
+	assert(execution.reservation_metadata_committed == committed_before);
+	assert(execution.staged_graph_bytes == staged_before);
+	usz graph_after;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_after));
+	usz storage_after;
+	assert(mitos_storage::retained_bytes(&execution.net.storage, &storage_after) == STORAGE_OK);
+	assert(graph_after == graph_before && storage_after == storage_before);
+	assert(execution.net.node_payload_bytes == payload_before);
+	assert(execution.net.ports.get_ref(root_port).wire_id == root_wire);
+	assert(delta_net_abstract_machine::delta_net_peer(&execution.net, root_port) == root_peer);
+	assert(execution.observation_allowed());
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "42");
+	assert(execution.deinit());
+}
+
+fn void effect_empty_eraser_retirement_failure_precedes_wire_moves() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	NetRef root_port = execution.net.interfaces.get_ref(execution.root).port;
+	NetRef root_peer = delta_net_abstract_machine::delta_net_peer(&execution.net, root_port);
+	NetRef root_wire = execution.net.ports.get_ref(root_port).wire_id;
+	NetRef empty_source = delta_net_abstract_machine::delta_net_new_eraser(&execution.runtime, CHILD);
+	assert(empty_source != delta_net_abstract_machine::INVALID_NET_REF);
+	DeltaNetEffectPlan plan;
+	assert(plan.init(&execution.runtime, 3));
+	assert(plan.erase(root_port));
+	assert(plan.erase(delta_net_abstract_machine::INVALID_NET_REF));
+	assert(plan.erase(delta_net_abstract_machine::delta_net_principal(&execution.net, empty_source)));
+	NetRef retired = plan.stage.nodes[1];
+	NetRef claimed = plan.stage.nodes[2];
+	assert(execution.net.nodes.claim(claimed));
+	assert(!plan.commit());
+	assert(!plan.stage.committed);
+	assert(execution.runtime.failed);
+	assert(!execution.net.nodes.contains_ref(retired));
+	assert(execution.net.ports.get_ref(root_port).wire_id == root_wire);
+	assert(delta_net_abstract_machine::delta_net_peer(&execution.net, root_port) == root_peer);
+	plan.deinit();
+	assert(execution.retirement_slots_reserved == 0);
+	assert(execution.failed_stage_retirements_len == 1);
+	assert(!execution.observation_allowed());
+	assert(execution.net.nodes.release_claim(claimed));
+	assert(execution.retry_failed_stage_retirements());
+	assert(execution.failed_stage_retirements_len == 0);
+	assert(delta_net_abstract_machine::delta_net_destroy_checked(&execution.runtime, null, empty_source));
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "42");
+	assert(execution.deinit());
+}
+
+fn void effect_stale_source_is_not_an_empty_eraser_input() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	NetRef source = delta_net_abstract_machine::delta_net_new_eraser(&execution.runtime, CHILD);
+	assert(source != delta_net_abstract_machine::INVALID_NET_REF);
+	NetRef stale = delta_net_abstract_machine::delta_net_principal(&execution.net, source);
+	assert(delta_net_abstract_machine::delta_net_destroy_checked(&execution.runtime, null, source));
+	NetRef root_port = execution.net.interfaces.get_ref(execution.root).port;
+	NetRef root_peer = delta_net_abstract_machine::delta_net_peer(&execution.net, root_port);
+	DeltaNetEffectPlan plan;
+	assert(plan.init(&execution.runtime, 2));
+	assert(plan.erase(root_port));
+	assert(plan.erase(stale));
+	assert(!plan.commit());
+	assert(!plan.stage.committed && execution.runtime.failed);
+	assert(delta_net_abstract_machine::delta_net_peer(&execution.net, root_port) == root_peer);
+	plan.deinit();
+	assert(execution.retirement_slots_reserved == 0);
+	assert(execution.failed_stage_retirements_len == 0);
+	assert(execution.observation_allowed());
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+	assert(execution.deinit());
+}
+
 fn void bounded_template_abort_does_not_publish_staged_eraser() @test
 {
 	mitos::MitosParseResult parsed = mitos::parse_program(

@@ -1518,7 +1518,9 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
  self.config = { .max_steps = 10_000_000, .max_nodes = 2_000_000,
   .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime,
   .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite,
-  .trusted_prepare = &delta_net_prepare_leaf };
+  .trusted_prepare = &delta_net_prepare_leaf,
+  .reserve_arenas = &delta_net_reserve_execution_arenas,
+  .arena_reservation_context = self };
 	// Failed-retirement capacity is grown only by Stage.init before mutation.
 	if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
 	{ delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
@@ -1528,6 +1530,44 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
 	if (!self.initialize_metadata_budget()) { return false; }
 	return delta_net_instantiate(&self.runtime, &image.entry, image.root,
 		self.net.interfaces.get_ref(self.root).port);
+}
+
+fn usz delta_net_arena_growth_bytes(Net* net, usz nodes, usz ports, usz wires) @private
+{
+ usz node_bytes = net.nodes.additional_retained_bytes(nodes);
+ usz port_bytes = net.ports.additional_retained_bytes(ports);
+ usz wire_bytes = net.wires.additional_retained_bytes(wires);
+ if (node_bytes == usz::max || port_bytes == usz::max || wire_bytes == usz::max
+  || port_bytes > usz::max - node_bytes
+  || wire_bytes > usz::max - node_bytes - port_bytes) return usz::max;
+ return node_bytes + port_bytes + wire_bytes;
+}
+
+fn DeltaReductionStatus delta_net_reserve_execution_arenas(
+ Net* net, usz nodes, usz ports, usz wires, void* context
+) @private
+{
+ DeltaNetExecution* execution = (DeltaNetExecution*)context;
+ if (!execution || !execution.initialized || net != &execution.net)
+ { return DELTA_REDUCTION_RULE_ERROR; }
+ usz growth = delta_net_arena_growth_bytes(net, nodes, ports, wires);
+ if (growth == usz::max || !execution.try_charge_metadata(growth))
+ { return DELTA_REDUCTION_METADATA_LIMIT; }
+ bool reserved = net.nodes.try_reserve(nodes) && net.ports.try_reserve(ports)
+  && net.wires.try_reserve(wires);
+ // Capacity can grow partially even when an allocator refuses a later page.
+ // Keep that actual retained growth charged; return only unused admission.
+ usz remaining = delta_net_arena_growth_bytes(net, nodes, ports, wires);
+ assert(remaining <= growth, "arena reservation cannot increase outstanding growth");
+ usz retained = growth - remaining;
+ if (remaining) execution.release_metadata_charge(remaining);
+ if (retained)
+ {
+  execution.metadata_dynamic_bytes.sub((ulong)retained);
+  assert(retained <= usz::max - execution.published_graph_bytes);
+  execution.published_graph_bytes += retained;
+ }
+ return reserved ? DELTA_REDUCTION_DONE : DELTA_REDUCTION_ALLOCATION_FAILED;
 }
 
 fn bool DeltaNetExecution.initialize_metadata_budget(&self)

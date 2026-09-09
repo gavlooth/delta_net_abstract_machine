@@ -3638,3 +3638,46 @@ Signature: openai-codex/gpt-6-astra
   regression complete. Overall plan implementation remains incomplete.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 — Effect-plan rollback and retained graph credit
+
+- User permitted task agents again. One bounded implementation task edited only
+  effect-plan code/tests; Main retained integration and exclusive validation.
+  The read-only inventory scout failed its provider usage limit and supplied no
+  new inventory evidence. No subagent ran validation concurrently with Main.
+- Effect-plan initialization now releases its allocations and retirement credits
+  on every failed admission. Commit preflights source/target generations,
+  occupancy, polarity and retained connections, retires only owned empty erasers
+  before wire moves, and returns failure without publishing a partial plan.
+  All five callers handle failure; postcommit cleanup retains the active stage
+  ownership context and does not reconcile an intermediate graph independently.
+- A real native String-result allocation demonstrated premature payload-credit
+  refund before the produced graph value was released. Stage teardown now frees
+  temporary node-list storage first and settles graph/payload precharges together,
+  retaining failed accounting obligations in the execution owner.
+- Integration exposed previously uncharged reducer arena growth: the captured
+  failure was 24,648 retained bytes against 1,280 stage credits. The reducer
+  reserves pages before leaf commit, so the callback's later growth query can be
+  zero. An optional execution-owned arena-capacity admission callback now debits
+  the published budget before those existing arena reservations. It preserves
+  partial retained capacity on allocation failure and refunds only unused credit.
+  The standalone reference path and Delta interaction rules are unchanged;
+  StableSlotArena remains the existing non-moving, non-GC implementation.
+- New regressions exercise effect payload-admission rollback, claimed empty
+  eraser retirement before wire moves, stale-source rejection, retained native
+  result credit, and exact page-directory growth admission/failure atomicity.
+  Native-result retention failed before the settlement fix and passes afterward.
+- One intermediate integrated run failed on closure/handler routes and then
+  stalled; it was cancelled and is not passing evidence. The missing reducer
+  page charge was diagnosed and fixed before repeating validation.
+- Final `scripts/run-assurance.sh`: 195/195 tests, zero failed/skipped,
+  differential campaign and all mandatory stateful families passed.
+  Complete raw output: `.agents/evidence/gp/main-effect-settlement-assurance.txt`.
+  Fresh public Cells serial/CPU4 output 84/84; symbolic CPU4 output matches the
+  maintained SymbolicResult. Temporary diagnostics were removed.
+- Coverage: these bounded ownership and admission fixes are verified. C07/C08
+  still require complete remaining producer/temporary-credit coverage; no later
+  package or performance gate is accepted by this checkpoint. No GPU changes,
+  quota increases, alternative evaluator, or garbage collector were introduced.
+
+Signature: openai-codex/gpt-6-astra

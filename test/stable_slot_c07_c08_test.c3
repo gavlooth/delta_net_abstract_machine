@@ -294,3 +294,87 @@ fn void stable_slot_c08_completed_execution_conserves_metadata_credit() @test
 	assert(execution.metadata_available_bytes.load() == remaining - dynamic_bytes,
 		"Completed graph ownership and available metadata credit must conserve the configured limit");
 }
+
+fn void stable_slot_c08_native_result_retains_credit_until_graph_release() @test
+{
+	MitosParseResult parsed = mitos::parse_program(
+		"main() of String:\n  \"hello\"\nend\n", mem
+	);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	NetObservationLease lease;
+	execution.net.begin_observation_lease(&lease);
+	defer execution.net.end_observation_lease(&lease);
+	usz graph_before;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_before));
+	ulong available_before = execution.metadata_available_bytes.load();
+	ulong dynamic_before = execution.metadata_dynamic_bytes.load();
+	DeltaHostValue value = {
+		.kind = HOST_STRING, .type_id = mitos::TYPE_ID_STRING,
+		.bytes = (char[])"retained native result"
+	};
+	NetRef result = delta_host_result_node(&execution.host, &value);
+	assert(result != INVALID_NET_REF);
+	usz graph_after;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_after));
+	assert(graph_after > graph_before);
+	assert(execution.metadata_available_bytes.load()
+		+ execution.metadata_dynamic_bytes.load() + (ulong)graph_after
+		== available_before + dynamic_before + (ulong)graph_before,
+		"A returned native graph value must retain its payload credit before publication");
+	assert(delta_net_destroy_checked(&execution.runtime, null, result));
+}
+
+fn void stable_slot_c07_reducer_capacity_admission_is_atomic() @test
+{
+	MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	NetObservationLease lease;
+	execution.net.begin_observation_lease(&lease);
+	defer execution.net.end_observation_lease(&lease);
+	NetRef root_port = execution.net.interfaces.get_ref(execution.root).port;
+	Port* stable_address = execution.net.ports.get_ref(root_port);
+	StableSlotLifecycle{Port} before = execution.net.ports.lifecycle();
+	usz requested = (usz)execution.net.ports.pages.capacity * STABLE_SLOT_PAGE_CAPACITY{Port}
+		- (usz)execution.net.ports.next_id + execution.net.ports.free_count + 1;
+	usz growth = execution.net.ports.additional_retained_bytes(requested);
+	assert(growth > 1);
+	usz limit = execution.config.max_metadata_bytes;
+	ulong available = execution.metadata_available_bytes.load();
+	ulong dynamic = execution.metadata_dynamic_bytes.load();
+	execution.config.max_metadata_bytes = limit - (usz)available + growth - 1;
+	assert(execution.config.reserve_arenas(
+		&execution.net, 0, requested, 0, execution.config.arena_reservation_context
+	) == DELTA_REDUCTION_METADATA_LIMIT);
+	assert(execution.net.ports.lifecycle().retained_bytes == before.retained_bytes);
+	assert(execution.metadata_dynamic_bytes.load() == dynamic);
+	execution.config.max_metadata_bytes = limit;
+	assert(execution.config.reserve_arenas(
+		&execution.net, 0, requested, 0, execution.config.arena_reservation_context
+	) == DELTA_REDUCTION_DONE);
+	StableSlotLifecycle{Port} after = execution.net.ports.lifecycle();
+	assert(after.retained_bytes == before.retained_bytes + growth);
+	assert(after.page_pointer_capacity > before.page_pointer_capacity);
+	assert(execution.metadata_available_bytes.load() == available - growth);
+	assert(execution.metadata_dynamic_bytes.load() == dynamic);
+	assert(execution.net.ports.get_ref(root_port) == stable_address);
+}

@@ -460,28 +460,43 @@ fn void DeltaNetStage.deinit(&self)
 		if (execution) { execution.release_reservation_budget(self.retirement_bytes); }
 		self.retirement_records = {};
 	}
+	// The node list is temporary. Release it before publishing any credit
+	// that a native completion can immediately claim.
+	alloc::free(self.runtime.allocator, self.nodes);
+	self.nodes = {};
+	assert(self.metadata_bytes_precharged <= usz::max - self.graph_bytes_precharged,
+		"staged metadata credit overflow");
+	usz credits = self.graph_bytes_precharged + self.metadata_bytes_precharged;
 	if (self.reservation && self.owns_reservation)
 	{
+		assert(credits <= usz::max - self.reservation.graph_bytes,
+			"staged reservation credit overflow");
+		self.reservation.graph_bytes += credits;
+		self.graph_bytes_precharged = 0;
+		self.metadata_bytes_precharged = 0;
 		self.reservation.graph_committed = self.committed;
 		bool reservations_ok = delta_net_stage_reservation_release(
 			self.runtime, self.reservation
 		);
 		self.cleanup_ok = self.cleanup_ok && reservations_ok;
 	}
-	if (execution && self.metadata_bytes_precharged)
+	else if (execution && credits)
 	{
-		execution.release_stage_graph_budget(self.metadata_bytes_precharged);
+		// Payload and arena growth are one ownership transition. Refunding
+		// payload first would expose credit for still-live native results.
+		bool settled = execution.release_stage_graph_budget_reconciled(credits);
+		if (!settled)
+		{
+			assert(credits <= usz::max - execution.failed_stage_reservation.graph_bytes,
+				"failed staged credit overflow");
+			execution.failed_stage_reservation.graph_bytes += credits;
+			execution.failed_stage_reservation_active = true;
+		}
+		self.cleanup_ok = self.cleanup_ok && settled;
+		self.graph_bytes_precharged = 0;
 		self.metadata_bytes_precharged = 0;
 	}
-	if (execution && self.graph_bytes_precharged)
-	{
-		self.cleanup_ok = self.cleanup_ok
-			&& execution.release_stage_graph_budget_reconciled(
-				self.graph_bytes_precharged);
-		self.graph_bytes_precharged = 0;
-	}
 	if (!self.cleanup_ok) { delta_net_fail(self.runtime, "Could not clean up staged graph"); }
-	alloc::free(self.runtime.allocator, self.nodes);
 }
 fn void delta_net_stage_erase_partial_port(Net* net, NetRef reference)
 {

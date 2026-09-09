@@ -206,7 +206,7 @@ fn void delta_net_effect_erase(DeltaNetRuntime* runtime, NetRef node)
 }
 
 
-struct DeltaNetEffectWire { NetRef from; NetRef to; NetRef retained; }
+struct DeltaNetEffectWire { NetRef from; NetRef to; NetRef retained; bool empty; }
 struct DeltaNetEffectPlan
 {
  DeltaNetStage stage;
@@ -250,41 +250,106 @@ fn bool DeltaNetEffectPlan.erase(&self, NetRef from)
  self.take(from, delta_net_principal(self.stage.runtime.net, eraser));
  return true;
 }
-fn void DeltaNetEffectPlan.commit(&self)
+fn bool DeltaNetEffectPlan.commit(&self)
 {
  Net* net = self.stage.runtime.net;
- foreach (wire : self.wires[:self.used])
+ foreach (index, &wire : self.wires[:self.used])
  {
   Port* source = net.ports.find_ref(wire.from);
-  bool source_empty = !source || source.wire_id == INVALID_NET_REF;
-  if (source_empty)
+  if (!source && wire.from != INVALID_NET_REF)
+  { delta_net_fail(self.stage.runtime, "Effect source wire became stale"); return false; }
+  if (source && source.wire_id != INVALID_NET_REF
+   && (!net.wires.contains_ref(source.wire_id)
+    || delta_net_peer(net, wire.from) == INVALID_NET_REF))
+  { delta_net_fail(self.stage.runtime, "Effect source wire became stale"); return false; }
+  Port* target = net.ports.find_ref(wire.to);
+  if (!target)
+  { delta_net_fail(self.stage.runtime, "Effect eraser target disappeared"); return false; }
+  if (target.wire_id != INVALID_NET_REF
+   && (!net.wires.contains_ref(target.wire_id)
+    || delta_net_peer(net, wire.to) == INVALID_NET_REF))
+  { delta_net_fail(self.stage.runtime, "Effect target wire became stale"); return false; }
+  bool source_connected = source && source.wire_id != INVALID_NET_REF;
+  bool target_connected = target.wire_id != INVALID_NET_REF;
+  // Model earlier moves without publishing them. Cell writes erase the old
+  // content before moving the replacement into that same port.
+  foreach (previous : self.wires[:index])
   {
-   if (!net.ports.contains_ref(wire.to))
-   { delta_net_fail(self.stage.runtime, "Effect eraser target disappeared"); return; }
-   NetRef eraser = net.ports.get_ref(wire.to).node_id;
-   if (!net.nodes.contains_ref(eraser) || net.nodes.get_ref(eraser).type != ERASER)
-   { delta_net_fail(self.stage.runtime, "Effect eraser target is not owned"); return; }
+   if (previous.empty)
+   {
+    if (previous.to == wire.from || previous.to == wire.to || previous.to == wire.retained)
+    { delta_net_fail(self.stage.runtime, "Effect eraser target is not owned"); return false; }
+    continue;
+   }
+   if (previous.from == wire.from) { source_connected = previous.retained != INVALID_NET_REF; }
+   if (previous.to == wire.from
+    || (previous.retained != INVALID_NET_REF && previous.retained == wire.from))
+   { source_connected = true; }
+   if (previous.from == wire.to) { target_connected = previous.retained != INVALID_NET_REF; }
+   if (previous.to == wire.to
+    || (previous.retained != INVALID_NET_REF && previous.retained == wire.to))
+   { target_connected = true; }
+  }
+  wire.empty = !source_connected;
+  if (wire.empty)
+  {
+   NetRef eraser = target.node_id;
+   bool owned;
+   foreach (reference : self.stage.nodes[:self.stage.used])
+   { if (reference == eraser) { owned = true; break; } }
+   if (!owned || !net.nodes.contains_ref(eraser)
+    || net.nodes.get_ref(eraser).type != ERASER
+    || net.nodes.get_ref(eraser).agent.eraser.principal != wire.to
+    || target.wire_id != INVALID_NET_REF || target_connected
+    || wire.retained != INVALID_NET_REF)
+   { delta_net_fail(self.stage.runtime, "Effect eraser target is not owned"); return false; }
+   foreach (previous : self.wires[:index])
+   {
+    if (previous.to == wire.to || previous.from == wire.to || previous.retained == wire.to)
+    { delta_net_fail(self.stage.runtime, "Effect eraser target is not owned"); return false; }
+   }
    continue;
   }
-  if (!net.wires.contains_ref(source.wire_id)
-   || delta_net_peer(net, wire.from) == INVALID_NET_REF)
-  { delta_net_fail(self.stage.runtime, "Effect source wire became stale"); return; }
+  if (!source || wire.from == wire.to || source.polarity != target.polarity || target_connected)
+  { delta_net_fail(self.stage.runtime, "Effect wire move is invalid"); return false; }
+  if (wire.retained != INVALID_NET_REF)
+  {
+   Port* retained = net.ports.find_ref(wire.retained);
+   if (!retained || retained.wire_id != INVALID_NET_REF
+    || retained.polarity == source.polarity)
+   { delta_net_fail(self.stage.runtime, "Effect retained connection is invalid"); return false; }
+   foreach (previous : self.wires[:index])
+   {
+    if (previous.to == wire.retained || previous.retained == wire.retained)
+    { delta_net_fail(self.stage.runtime, "Effect retained connection is invalid"); return false; }
+   }
+  }
+ }
+ // Empty erasers belong exclusively to this stage. Retire them before any
+ // external wire changes, and transfer failed destruction to retirement records
+ // rather than leaving the same generation in the abort-owned node list.
+ foreach (wire : self.wires[:self.used])
+ {
+  if (!wire.empty) { continue; }
+  NetRef eraser = net.ports.get_ref(wire.to).node_id;
+  foreach (index, reference : self.stage.nodes[:self.stage.used])
+  {
+   if (reference != eraser) { continue; }
+   self.stage.nodes[index] = self.stage.nodes[--self.stage.used];
+   break;
+  }
+  if (!delta_net_destroy_checked(self.stage.runtime, &self.stage, eraser))
+  { delta_net_fail(self.stage.runtime, "Could not retire empty effect eraser"); return false; }
  }
  foreach (wire : self.wires[:self.used])
  {
-  Port* source = net.ports.find_ref(wire.from);
-  bool source_empty = !source || source.wire_id == INVALID_NET_REF;
-  if (source_empty)
-  {
-   NetRef eraser = net.ports.get_ref(wire.to).node_id;
-   if (!destroy_node(net, eraser))
-   { delta_net_fail(self.stage.runtime, "Could not retire empty effect eraser"); return; }
-   continue;
-  }
-  (void)delta_net_move_port(net, wire.from, wire.to);
+  if (wire.empty) { continue; }
+  bool moved = delta_net_move_port(net, wire.from, wire.to);
+  assert(moved);
   if (wire.retained != INVALID_NET_REF) { connect(net, wire.retained, wire.from); }
  }
  self.stage.committed = true;
+ return true;
 }
 fn NetRef delta_net_effect_agent(DeltaNetEffectPlan* plan, AgentType kind, usz arity, uint descriptor = 0, uint type_id = 0)
 {
@@ -302,6 +367,8 @@ fn DeltaLeafResult delta_net_effect_budget(usz size)
 fn bool delta_net_effect_plan(DeltaNetEffectPlan* plan, DeltaNetRuntime* runtime, DeltaLeafResult budget)
 {
 	if (!plan.init(runtime, budget.nodes)) return false;
+	bool initialized;
+	defer { if (!initialized) { plan.deinit(); } }
 	if (budget.payload_bytes
 		&& !plan.stage.runtime.execution.reserve_stage_graph_budget(budget.payload_bytes))
 	{ delta_net_fail(runtime, "Could not reserve effect payload"); return false; }
@@ -310,6 +377,7 @@ fn bool delta_net_effect_plan(DeltaNetEffectPlan* plan, DeltaNetRuntime* runtime
 	{ delta_net_fail(runtime, "Could not precharge effect wires"); return false; }
 	if (!runtime.net.wires.try_reserve(budget.wires))
 	{ delta_net_fail(runtime, "Could not reserve effect wires"); return false; }
+	initialized = true;
 	return true;
 }
 
@@ -383,8 +451,8 @@ fn DeltaLeafResult delta_net_handle_rule(DeltaNetRuntime* runtime, NetRef operat
  connect(net, delta_net_principal(net, ignored), ret.auxiliaries[2]);
  connect(net, split.auxiliaries[1], invoke.auxiliaries[2]);
  plan.take(p.principal, invoke.principal);
- plan.commit();
-	if (!delta_net_destroy_checked(runtime, null, operation))
+ if (!plan.commit()) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+	if (!delta_net_destroy_checked(runtime, &plan.stage, operation))
 	{ return delta_net_rule_error(runtime, "Committed effect cleanup failed"); }
  return result;
 }
@@ -424,8 +492,8 @@ fn DeltaLeafResult delta_net_handler_return_rule(DeltaNetRuntime* runtime, NetRe
  { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  for (usz i = 1; i < 4; i++) { if (!plan.erase(p.auxiliaries[i])) { return delta_net_rule_error(runtime, runtime.diagnostic.message); } }
  plan.take(p.principal, invoke.principal);
- plan.commit();
-	if (!delta_net_destroy_checked(runtime, null, operation))
+ if (!plan.commit()) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+	if (!delta_net_destroy_checked(runtime, &plan.stage, operation))
 	{ return delta_net_rule_error(runtime, "Committed handler cleanup failed"); }
  return result;
 }
@@ -527,8 +595,12 @@ fn DeltaLeafResult delta_net_perform_rule(DeltaNetRuntime* runtime, NetRef opera
  if (!delta_net_authorize(runtime, resumption, { .kind = NET_AUTH_RESUME, .state = NET_AUTH_LIVE,
   .multi = clause.multi, .holder = INVALID_NET_REF, .result_type = clause.result, .scope_identity = h.effect_epoch }))
  { return delta_net_rule_error(runtime, "Could not register continuation authority", op.span); }
- plan.commit();
-	if (!delta_net_destroy_checked(runtime, null, operation))
+ if (!plan.commit())
+ {
+  delta_net_effect_erase(runtime, resumption);
+  return delta_net_rule_error(runtime, runtime.diagnostic.message);
+ }
+	if (!delta_net_destroy_checked(runtime, &plan.stage, operation))
 	{ return delta_net_rule_error(runtime, "Committed continuation cleanup failed"); }
  return result;
 }
@@ -824,10 +896,10 @@ fn DeltaLeafResult delta_net_resume_rule(DeltaNetRuntime* runtime, NetRef operat
   if (!plan.erase(p.auxiliaries[i])) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  }
  plan.take(p.principal, invoke.principal);
+ if (!plan.commit()) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  if (abort || !authority.multi) { authority.state = NET_AUTH_USED; }
  if (abort) { authority.aborted = true; }
- plan.commit();
-	if (!delta_net_destroy_checked(runtime, null, operation))
+	if (!delta_net_destroy_checked(runtime, &plan.stage, operation))
 	{ return delta_net_rule_error(runtime, "Committed effect cleanup failed"); }
  return result;
 }
@@ -987,19 +1059,24 @@ fn DeltaLeafResult delta_net_cell_rule(DeltaNetRuntime* runtime, NetRef operatio
  if (!ordinal && (!net.interfaces.try_reserve(1) || !net.ports.try_reserve(1)))
  { return delta_net_rule_error(runtime, "Could not reserve Cell ownership root", op.span); }
  if (!ordinal && !delta_net_authorize(runtime, cell, { .kind = NET_AUTH_CELL, .state = NET_AUTH_LIVE,
-  .holder = holder, .element_type = element, .result_type = cell_type }))
+  .holder = INVALID_NET_REF, .root = INVALID_NET_REF, .element_type = element, .result_type = cell_type }))
  { return delta_net_rule_error(runtime, "Could not register Cell authority", op.span); }
+ if (!plan.commit())
+ {
+  if (!ordinal) { delta_net_effect_erase(runtime, cell); }
+  return delta_net_rule_error(runtime, runtime.diagnostic.message);
+ }
  if (!ordinal)
  {
   authority = delta_net_authority(runtime, cell);
+  authority.holder = holder;
   authority.root = new_interface(net, RESOURCE_ROOT, "");
   connect(net, net.interfaces.get_ref(authority.root).port, delta_net_principal(net, holder));
  }
  if (ordinal == 3) { authority.state = NET_AUTH_USED; }
- plan.commit();
  if (ordinal == 3) { delta_net_cell_release_holder(runtime, authority); }
  runtime.effects.ordered_commits++;
-	if (!delta_net_destroy_checked(runtime, null, operation))
+	if (!delta_net_destroy_checked(runtime, &plan.stage, operation))
 	{ return delta_net_rule_error(runtime, "Committed ordered effect cleanup failed"); }
  return result;
 }

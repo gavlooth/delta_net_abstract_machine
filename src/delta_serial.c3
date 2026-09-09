@@ -56,6 +56,9 @@ alias DeltaLeafRewrite = fn DeltaLeafResult(Net*, NetRef, bool, void*);
 
 alias DeltaLeafPreparation = fn bool(Net*, NetRef, void*);
 alias DeltaCancellationProbe = fn bool(void*);
+// Optional execution-owned capacity admission. It reserves only arena storage;
+// the Delta interaction rules and the standalone reference path stay unchanged.
+alias DeltaArenaCapacityReserve = fn DeltaReductionStatus(Net*, usz, usz, usz, void*);
 struct DeltaReductionConfig
 {
  ulong max_steps;
@@ -81,6 +84,8 @@ struct DeltaReductionConfig
  // concurrently with graph rewrites.
  DeltaCancellationProbe cancelled;
  void* cancellation_context;
+ DeltaArenaCapacityReserve reserve_arenas;
+ void* arena_reservation_context;
 }
 
 struct DeltaRuleCounters
@@ -224,6 +229,17 @@ fn bool delta_serial_reserve(Net* net, DeltaReductionConfig* config,
  {
   delta_serial_error(result, DELTA_REDUCTION_METADATA_LIMIT, "Delta graph and metadata byte budget exhausted");
   return false;
+ }
+ if (config.reserve_arenas)
+ {
+  DeltaReductionStatus status = config.reserve_arenas(
+   net, nodes, ports, wires, config.arena_reservation_context);
+  if (status != DELTA_REDUCTION_DONE)
+  {
+   delta_serial_error(result, status, "Could not admit Delta rewrite arena capacity");
+   return false;
+  }
+  return true;
  }
  if (!net.nodes.try_reserve(nodes) || !net.ports.try_reserve(ports)
   || !net.wires.try_reserve(wires))
