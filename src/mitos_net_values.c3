@@ -243,15 +243,22 @@ fn bool DeltaNetStage.init(
 	}
 	usz slot_capacity = retirement_capacity == usz::max
 		? usz::max : retirement_capacity + 1;
-	if (runtime && runtime.execution
-		&& (slot_capacity > usz::max - runtime.execution.failed_stage_retirements_len
-			|| slot_capacity > usz::max - runtime.execution.retirement_slots_reserved
-			|| !runtime.execution.ensure_failed_retirement_capacity(
-				runtime.execution.failed_stage_retirements_len
-				+ runtime.execution.retirement_slots_reserved + slot_capacity)))
+	if (runtime && runtime.execution)
 	{
-		delta_net_fail(runtime, "Could not reserve staged retirement capacity");
-		return false;
+		usz available = usz::max;
+		usz pending = runtime.execution.failed_stage_retirements_len;
+		usz reserved = runtime.execution.retirement_slots_reserved;
+		if (pending > available) return false;
+		available -= pending;
+		if (reserved > available) return false;
+		available -= reserved;
+		if (slot_capacity > available) return false;
+		usz required = pending + reserved + slot_capacity;
+		if (!runtime.execution.ensure_failed_retirement_capacity(required))
+		{
+			delta_net_fail(runtime, "Could not reserve staged retirement capacity");
+			return false;
+		}
 	}
 	self.retirement_bytes = retirement_capacity * (usz)DeltaNetRetirementRecord::size;
 	if (runtime && runtime.execution
@@ -289,20 +296,20 @@ fn NetRef DeltaNetStage.keep(&self, NetRef reference)
 	return reference;
 }
 fn bool DeltaNetStage.record_failed_retirement(
-	&self, NetRef reference, DeltaNetRetirementStatus status
+	&self, NetRef reference, DeltaNetRetirementStatus status, bool claimed = false
 )
 {
 	if (self.retirement_records && self.retirement_used < self.retirement_records.len)
 	{
 		self.retirement_records[self.retirement_used++] = {
-			.reference = reference, .status = status,
+			.reference = reference, .status = status, .claimed = claimed,
 		};
 		self.cleanup_ok = false;
 		return true;
 	}
 	if (self.retirement_overflow_active) return false;
 	self.retirement_overflow = {
-		.reference = reference, .status = status,
+		.reference = reference, .status = status, .claimed = claimed,
 	};
 	self.retirement_overflow_active = true;
 	self.cleanup_ok = false;
@@ -317,16 +324,17 @@ fn void DeltaNetStage.deinit(&self)
 			NetRef reference = self.nodes[i - 1];
 			if (!self.runtime.net.nodes.contains_ref(reference))
 			{
-				if (!self.record_failed_retirement(reference, DELTA_RETIREMENT_STALE_GENERATION))
+				if (!self.record_failed_retirement(
+					reference, DELTA_RETIREMENT_STALE_GENERATION, false))
 				{ self.cleanup_ok = false; }
 				continue;
 			}
 			if (!destroy_node(self.runtime.net, reference))
 			{
 				bool claimed = self.runtime.net.nodes.claim(reference);
-				if (!self.record_failed_retirement(reference, DELTA_RETIREMENT_STORAGE_PENDING))
+				if (!self.record_failed_retirement(
+					reference, DELTA_RETIREMENT_STORAGE_PENDING, claimed))
 				{ self.cleanup_ok = false; }
-				else { self.retirement_records[self.retirement_used - 1].claimed = claimed; }
 			}
 		}
 	}

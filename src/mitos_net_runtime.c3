@@ -2064,6 +2064,10 @@ fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
 			record.status = DELTA_RETIREMENT_STALE_GENERATION;
 			return false;
 		}
+		if (record.claimed
+			&& self.net.nodes.state_of(record.reference)
+				== SLOT_STATE_LIVE)
+		{ record.claimed = false; }
 		if (!destroy_node_with_claim(&self.net, record.reference, record.claimed))
 		{ return false; }
 		self.failed_retirement_overflow_active = false;
@@ -2079,6 +2083,10 @@ fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
 			record.status = DELTA_RETIREMENT_STALE_GENERATION;
 			return false;
 		}
+		if (record.claimed
+			&& self.net.nodes.state_of(record.reference)
+				== SLOT_STATE_LIVE)
+		{ record.claimed = false; }
 		if (!destroy_node_with_claim(&self.net, record.reference, record.claimed))
 		{ return false; }
 		self.failed_stage_retirements_len = index;

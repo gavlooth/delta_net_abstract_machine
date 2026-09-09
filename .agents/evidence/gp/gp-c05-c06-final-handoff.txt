@@ -140,3 +140,19 @@ Final multi-live-Stage and C07 boundary regressions:
 The final assurance rerun after these source changes again exited 0 with 183/183 tests,
 differential and mandatory stateful campaigns, and `assurance: all checks passed`.
 The large foreach case completed in 216.19s in this final assurance run, within the 600s bound.
+
+Final claim-propagation correction:
+  - `DeltaNetStage.record_failed_retirement` now accepts the exact claimed bit and writes it
+    directly into either the sidecar slot or inline overflow record; deinit no longer indexes the
+    sidecar after an overflow or underflow case.
+  - Retry normalizes a released acknowledged claim from LIVE back to unclaimed before
+    `destroy_node_with_claim`, allowing a parked reader to release/ack and then retry exactly once.
+  - Two live Stages reserve disjoint slot credits using safe incremental overflow checks; credits
+    are committed only after Stage allocations succeed and released after handoff/cancellation.
+  - The claimed overflow record is tested with a real claimed node and terminal combined-count
+    assertions.
+
+Final claim-safe assurance:
+  - `scripts/run-assurance.sh`: exit 0, 183/183 tests, differential and mandatory stateful
+    campaigns passed, `assurance: all checks passed`;
+  - foreach completed in 215.36s in this final run, within the 600s bound.

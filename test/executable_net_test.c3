@@ -448,13 +448,31 @@ fn void generic_stage_false_destroy_retains_parked_storage_until_ack() @test
 	assert(!delta_net_abstract_machine::destroy_node(&execution.net, first_node));
 	assert(!delta_net_abstract_machine::destroy_node(&execution.net, second_node));
 	assert(first_stage.record_failed_retirement(
-		first_node, DELTA_RETIREMENT_STORAGE_PENDING));
+		first_node, DELTA_RETIREMENT_STORAGE_PENDING, true));
 	first_stage.committed = true;
 	first_stage.deinit();
 	second_stage.deinit();
 	assert(execution.failed_stage_retirements_len == 2);
 	assert(execution.net.nodes.release_claim(first_node));
 	assert(execution.net.nodes.release_claim(second_node));
+	assert(execution.retry_failed_stage_retirements());
+	assert(execution.failed_stage_retirements_len == 0);
+	DeltaNetStage claimed_overflow_stage;
+	assert(claimed_overflow_stage.init(&execution.runtime, 1));
+	NetRef overflow_node = delta_net_abstract_machine::new_eraser(&execution.net, CHILD);
+	assert(execution.net.nodes.claim(overflow_node));
+	claimed_overflow_stage.retirement_used = claimed_overflow_stage.retirement_records.len;
+	assert(claimed_overflow_stage.record_failed_retirement(
+		overflow_node, DELTA_RETIREMENT_STORAGE_PENDING, true));
+	assert(claimed_overflow_stage.retirement_overflow_active
+		&& claimed_overflow_stage.retirement_overflow.claimed);
+	claimed_overflow_stage.retirement_used = 0;
+	claimed_overflow_stage.committed = true;
+	claimed_overflow_stage.deinit();
+	usz overflow_index = execution.failed_stage_retirements_len - 1;
+	assert(execution.failed_stage_retirements[overflow_index].reference == overflow_node
+		&& execution.failed_stage_retirements[overflow_index].claimed);
+	assert(execution.net.nodes.release_claim(overflow_node));
 	assert(execution.retry_failed_stage_retirements());
 	assert(execution.failed_stage_retirements_len == 0);
 	execution.runtime.diagnostic.deinit();
