@@ -416,3 +416,36 @@ fn void stable_slot_c08_failed_graph_settlement_retains_retry_owner() @test
 	assert(execution.observation_allowed());
 	assert(execution.metadata_available_bytes.load() == available);
 }
+
+fn void stable_slot_c08_stage_init_failure_releases_transferred_reservation() @test
+{
+	MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	DeltaNetStageReservation reservation;
+	assert(execution.prepare_stage_reservation(0, 0, 0, 0, &reservation));
+	usz limit = execution.config.max_metadata_bytes;
+	ulong available = execution.metadata_available_bytes.load();
+	usz reserved_slots = execution.retirement_slots_reserved;
+	execution.config.max_metadata_bytes = 0;
+	DeltaNetStage stage;
+	bool initialized = stage.init(&execution.runtime, 1, &reservation);
+	bool released = execution.observation_allowed();
+	execution.config.max_metadata_bytes = limit;
+	// Restore the pre-fix lease before assertion failure to keep the runner safe.
+	if (initialized) { stage.deinit(); }
+	else if (!released) { assert(delta_net_stage_reservation_release(&execution.runtime, &reservation)); }
+	assert(!initialized && released,
+		"Failed initialization must dispose the reservation whose ownership it accepted");
+	assert(execution.retirement_slots_reserved == reserved_slots);
+	assert(execution.metadata_available_bytes.load() == available);
+}

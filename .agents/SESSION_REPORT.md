@@ -3709,3 +3709,33 @@ Signature: openai-codex/gpt-6-astra
   CPU/Vulkan performance acceptance was introduced.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 — Cell root interface capacity and failed initialization
+
+- Closed the Cell root's InterfacePort capacity gap: the existing Stage growth
+  admission helper now accepts an optional interface count with checked arithmetic.
+  Cell creation admits its additional interface and port capacity before arena
+  reservation, authority registration, wire mutation or root publication.
+- A compiled create/freeze/create/freeze regression fills an interface page with
+  valid connected filler values, verifies rejection one byte below admission
+  without graph/authority changes, admits the exact amount, and checks root slot
+  generation reuse and final result 42. The initial test fixture had unwired filler
+  roots and was corrected; validation was not weakened.
+- Stage initialization now disposes an explicitly transferred reservation on
+  initialization failure, using the existing failure-retention path if release
+  itself fails. The regression verifies observation is reopened and no retirement
+  slot or metadata credit is orphaned; its pre-fix cleanup path cannot strand
+  test-runner mutexes.
+- Main ran focused Cell-boundary, State/Cells AOT and initialization-failure tests.
+  Full `scripts/run-assurance.sh`: 200/200 tests, zero failed/skipped, differential
+  and all mandatory stateful campaigns passed.
+  Raw: `.agents/evidence/gp/main-cell-root-admission-assurance.txt`.
+- Fresh public Cells serial/CPU4 output 84/84 and symbolic CPU4 output remain
+  correct. No test filter bypass, GC, arena-layout replacement, or Delta-rule
+  change was introduced.
+- The task agent owned only effect code and its boundary test; Main owned helper
+  and initialization changes plus all serialized validation. C07/C08 remain open
+  pending their complete producer/accounting coverage; later GP packages and
+  performance gates are not accepted by this checkpoint.
+
+Signature: openai-codex/gpt-6-astra

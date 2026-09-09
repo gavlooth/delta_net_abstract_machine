@@ -38,6 +38,177 @@ fn void assert_net_result(String source, String expected,
  assert(execution.reduction.counters.beta > 0);
 }
 
+fn NetRef advance_to_cell_creation(DeltaNetExecution* execution,
+ mitos::TypeId* element, mitos::TypeId* cell_type) @private
+{
+ ulong step_limit = execution.config.max_steps;
+ defer execution.config.max_steps = step_limit;
+ while (execution.steps < step_limit)
+ {
+  for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+  {
+   if (!execution.net.nodes.contains_id(id)) { continue; }
+   NetRef reference = execution.net.nodes.generation_ref(id);
+   Node* node = execution.net.nodes.get_ref(reference);
+   if (node.type != NET_OPERATION_AGENT) { continue; }
+   PracticalAgent* operation = &node.agent.practical;
+   DeltaNetOperation* op = &execution.runtime.image.operations[operation.descriptor];
+   if (op.kind != NET_PERFORM
+    || delta_net_abstract_machine::delta_net_cells_operation(
+     &execution.runtime, op, element, cell_type) != 0) { continue; }
+   bool connected = delta_net_abstract_machine::delta_net_peer(
+    &execution.net, operation.principal) != delta_net_abstract_machine::INVALID_NET_REF;
+   foreach (port : operation.auxiliaries)
+   {
+    connected = connected && delta_net_abstract_machine::delta_net_peer(
+     &execution.net, port) != delta_net_abstract_machine::INVALID_NET_REF;
+   }
+   if (!connected) { continue; }
+   DeltaLeafResult ready = delta_net_abstract_machine::delta_net_cell_rule(
+    &execution.runtime, reference, 0, *element, *cell_type, false);
+   if (ready.status == DELTA_LEAF_REWRITE) { return reference; }
+   assert(!execution.runtime.failed);
+  }
+  execution.config.max_steps = execution.steps + 1;
+  assert(execution.drive(false) == DELTA_REDUCTION_STEP_LIMIT);
+ }
+ unreachable("Cell creation did not become ready within the execution step limit");
+}
+
+fn void cell_root_page_growth_requires_exact_metadata_admission() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program(`effect Cells of T:
+ create(initial of T) of Cell of T
+ read(cell of Cell of T) of T
+ write(cell of Cell of T, value of T) of Unit
+ freeze(cell of Cell of T) of T
+end
+main() of I64 effect Cells of I64:
+ first := Cells.create(41)
+ value := Cells.freeze(first)
+ second := Cells.create(value + 1)
+ Cells.freeze(second)
+end
+`, mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ mitos::TypeId element;
+ mitos::TypeId cell_type;
+ NetRef operation = advance_to_cell_creation(&execution, &element, &cell_type);
+ DeltaLeafResult budget = delta_net_abstract_machine::delta_net_cell_rule(
+  &execution.runtime, operation, 0, element, cell_type, false);
+ assert(budget.status == DELTA_LEAF_REWRITE);
+ // Occupy the current interface pages, without allocating the next one.
+ // These ownership roots hold real values and are removed before evaluation resumes.
+ while (execution.net.interfaces.additional_retained_bytes(1) == 0)
+ {
+  assert(execution.net.ports.try_reserve(2));
+  assert(execution.net.wires.try_reserve(1));
+  NetRef value = delta_net_abstract_machine::delta_net_new_agent(
+   &execution.runtime, I64_AGENT, 0, (uint)mitos::TYPE_ID_I64);
+  assert(value != delta_net_abstract_machine::INVALID_NET_REF);
+  NetRef root = delta_net_abstract_machine::new_interface(&execution.net, RESOURCE_ROOT, "");
+  delta_net_abstract_machine::connect(&execution.net,
+   execution.net.interfaces.get_ref(root).port,
+   delta_net_abstract_machine::delta_net_principal(&execution.net, value));
+ }
+ usz root_growth = execution.net.interfaces.additional_retained_bytes(1);
+ assert(root_growth != 0 && root_growth != usz::max);
+ assert(execution.net.nodes.try_reserve(budget.nodes));
+ assert(execution.net.ports.try_reserve(budget.ports + 1));
+ assert(execution.net.wires.try_reserve(budget.wires));
+ assert(execution.reconcile_graph_budget());
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ DeltaNetEffectPlan warm;
+ assert(warm.init(&execution.runtime, budget.nodes));
+ warm.deinit();
+ ulong available_before_plan = execution.metadata_available_bytes.load();
+ assert(delta_net_abstract_machine::delta_net_effect_plan(&warm, &execution.runtime, budget));
+ usz plan_charge = (usz)(available_before_plan - execution.metadata_available_bytes.load());
+ warm.deinit();
+ assert(execution.metadata_available_bytes.load() == available_before_plan);
+ usz graph_before;
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_before));
+ usz nodes_before = execution.net.nodes.live_count;
+ usz ports_before = execution.net.ports.live_count;
+ usz wires_before = execution.net.wires.live_count;
+ usz interfaces_before = execution.net.interfaces.live_count;
+ usz authorities_before = execution.runtime.effects.used;
+ usz aliases_before = execution.runtime.effects.alias_count;
+ ulong ordered_before = execution.runtime.effects.ordered_commits;
+ usz original_limit = execution.config.max_metadata_bytes;
+ usz occupied = original_limit - (usz)execution.metadata_available_bytes.load();
+ execution.config.max_metadata_bytes = occupied + plan_charge + root_growth - 1;
+ DeltaLeafResult rejected = delta_net_abstract_machine::delta_net_cell_rule(
+  &execution.runtime, operation, 0, element, cell_type, true);
+ assert(rejected.status == DELTA_LEAF_ERROR && execution.runtime.failed);
+ assert(execution.net.nodes.contains_ref(operation));
+ assert(execution.net.nodes.live_count == nodes_before);
+ assert(execution.net.ports.live_count == ports_before);
+ assert(execution.net.wires.live_count == wires_before);
+ assert(execution.net.interfaces.live_count == interfaces_before);
+ assert(execution.runtime.effects.used == authorities_before);
+ assert(execution.runtime.effects.alias_count == aliases_before);
+ assert(execution.runtime.effects.ordered_commits == ordered_before);
+ assert(execution.retirement_slots_reserved == 0 && execution.staged_graph_bytes == 0);
+ usz graph_after;
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
+ assert(graph_after == graph_before);
+ assert(execution.net.interfaces.additional_retained_bytes(1) == root_growth);
+ assert(execution.metadata_available_bytes.load() == plan_charge + root_growth - 1);
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.failed = false;
+ execution.config.max_metadata_bytes++;
+ DeltaLeafResult admitted = delta_net_abstract_machine::delta_net_cell_rule(
+  &execution.runtime, operation, 0, element, cell_type, true);
+ assert(admitted.status == DELTA_LEAF_REWRITE && !execution.runtime.failed);
+ assert(execution.runtime.effects.ordered_commits == ordered_before + 1);
+ NetRef first_root = execution.runtime.effects.authorities[authorities_before].root;
+ assert(execution.net.interfaces.contains_ref(first_root));
+ assert(execution.net.interfaces.live_count == interfaces_before + 1);
+ assert(execution.net.interfaces.additional_retained_bytes(1) == 0);
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
+ assert(execution.published_graph_bytes == graph_after);
+ assert(execution.metadata_available_bytes.load() + execution.metadata_dynamic_bytes.load()
+  == execution.config.max_metadata_bytes - graph_after - execution.host.retained_static_bytes_unlocked());
+ for (SlotId id = 0; id < execution.net.interfaces.next_id; id++)
+ {
+  if (!execution.net.interfaces.contains_id(id)) { continue; }
+  NetRef reference = execution.net.interfaces.generation_ref(id);
+  InterfacePort* boundary = execution.net.interfaces.get_ref(reference);
+  if (boundary.type != RESOURCE_ROOT || reference == first_root) { continue; }
+  NetRef value = delta_net_abstract_machine::delta_net_value_at(&execution.net, boundary.port);
+  assert(value != delta_net_abstract_machine::INVALID_NET_REF);
+  assert(delta_net_abstract_machine::delta_net_destroy_checked(&execution.runtime, null, value));
+  execution.net.ports.erase(boundary.port);
+  execution.net.interfaces.erase(reference);
+ }
+ execution.config.max_metadata_bytes = original_limit;
+ operation = advance_to_cell_creation(&execution, &element, &cell_type);
+ assert(!execution.net.interfaces.contains_ref(first_root));
+ usz second_authority = execution.runtime.effects.used;
+ admitted = delta_net_abstract_machine::delta_net_cell_rule(
+  &execution.runtime, operation, 0, element, cell_type, true);
+ assert(admitted.status == DELTA_LEAF_REWRITE && !execution.runtime.failed);
+ NetRef second_root = execution.runtime.effects.authorities[second_authority].root;
+ assert(second_root.id == first_root.id && second_root.generation > first_root.generation);
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(!execution.net.interfaces.contains_ref(second_root));
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ assert(execution.deinit());
+}
+
 fn void source_calls_compute_by_fan_substitution() @test
 {
  assert_net_result("double(value of I64) of I64:\n value + value\nend\nmain() of I64:\n double(21)\nend\n", "42");

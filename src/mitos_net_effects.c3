@@ -1056,8 +1056,13 @@ fn DeltaLeafResult delta_net_cell_rule(DeltaNetRuntime* runtime, NetRef operatio
  plan.take(p.auxiliaries[op.arity], invoke.auxiliaries[0]);
  plan.take(p.auxiliaries[op.arity + 1], invoke.auxiliaries[2]);
  plan.take(p.principal, invoke.principal);
- if (!ordinal && (!net.interfaces.try_reserve(1) || !net.ports.try_reserve(1)))
- { return delta_net_rule_error(runtime, "Could not reserve Cell ownership root", op.span); }
+ if (!ordinal)
+ {
+  if (!delta_net_stage_precharge_growth(&plan.stage, 0, 1, 0, 1))
+  { return delta_net_rule_error(runtime, "Could not precharge Cell ownership root", op.span); }
+  if (!net.interfaces.try_reserve(1) || !net.ports.try_reserve(1))
+  { return delta_net_rule_error(runtime, "Could not reserve Cell ownership root", op.span); }
+ }
  if (!ordinal && !delta_net_authorize(runtime, cell, { .kind = NET_AUTH_CELL, .state = NET_AUTH_LIVE,
   .holder = INVALID_NET_REF, .root = INVALID_NET_REF, .element_type = element, .result_type = cell_type }))
  { return delta_net_rule_error(runtime, "Could not register Cell authority", op.span); }

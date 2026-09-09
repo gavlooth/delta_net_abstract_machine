@@ -249,18 +249,20 @@ struct DeltaNetStage
 // A non-null reservation is transferred to the stage; the stage owns release
 // on commit or abort. Borrowed contexts must not be passed to this initializer.
 fn bool delta_net_stage_precharge_growth(
-	DeltaNetStage* stage, usz nodes, usz ports, usz wires
+	DeltaNetStage* stage, usz nodes, usz ports, usz wires, usz interfaces = 0
 )
 {
 	if (!stage || !stage.runtime || !stage.runtime.execution) return true;
 	usz growth = stage.runtime.net.nodes.additional_retained_bytes(nodes);
 	usz port_growth = stage.runtime.net.ports.additional_retained_bytes(ports);
 	usz wire_growth = stage.runtime.net.wires.additional_retained_bytes(wires);
+	usz interface_growth = stage.runtime.net.interfaces.additional_retained_bytes(interfaces);
 	if (growth == usz::max || port_growth == usz::max || wire_growth == usz::max
-		|| port_growth > usz::max - growth
-		|| wire_growth > usz::max - growth - port_growth)
+		|| interface_growth == usz::max || port_growth > usz::max - growth
+		|| wire_growth > usz::max - growth - port_growth
+		|| interface_growth > usz::max - growth - port_growth - wire_growth)
 	{ return false; }
-	growth += port_growth + wire_growth;
+	growth += port_growth + wire_growth + interface_growth;
 	if (stage.reservation)
 	{
 		if (growth > stage.reservation.graph_growth_remaining) return false;
@@ -293,6 +295,16 @@ fn bool DeltaNetStage.init(
 {
 	*self = { .runtime = runtime, .reservation = reservation,
 		.owns_reservation = reservation != null, .cleanup_ok = true };
+	bool initialized = false;
+	defer
+	{
+		if (!initialized && self.owns_reservation && self.reservation)
+		{
+			self.cleanup_ok = delta_net_stage_reservation_release(runtime, self.reservation);
+			self.owns_reservation = false;
+			self.reservation = null;
+		}
+	}
 	if (runtime && runtime.execution
 		&& runtime.execution.failed_stage_retirements_len)
 	{
@@ -375,6 +387,7 @@ fn bool DeltaNetStage.init(
 	self.retirement_slots_reserved = slot_capacity;
 	if (runtime && runtime.execution)
 	{ runtime.execution.retirement_slots_reserved += slot_capacity; }
+	initialized = true;
  return true;
 }
 
