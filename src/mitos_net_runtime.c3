@@ -1544,6 +1544,8 @@ struct DeltaNetExecution
 	DeltaMutationSink mutation_sink;
 	void* mutation_context;
 	bool mutations_initialized;
+	DeltaWorkSeed work;
+	bool work_requested;
 	usz published_graph_bytes;
 	usz effect_control_bytes;
 stable_slot_arena::StableSlotReservationService{Port}* port_reservations;
@@ -2486,10 +2488,11 @@ fn bool delta_net_publish_device_boundary(DeltaNetExecution* self) @private
 fn bool delta_net_deliver_mutation(Net* net, DeltaMutationChange* change, void* context) @private
 {
  DeltaNetExecution* execution = (DeltaNetExecution*)context;
- assert(net == &execution.net && execution.mutation_sink);
+ assert(net == &execution.net);
  // Nested cleanup may close the runtime after a nominal leaf result was built.
  if (execution.runtime.failed) { change.successful = false; }
- return execution.mutation_sink(net, change, execution.mutation_context);
+ return !execution.mutation_sink
+  || execution.mutation_sink(net, change, execution.mutation_context);
 }
 
 fn bool DeltaNetExecution.drain_mutations(&self)
@@ -2504,13 +2507,54 @@ fn bool DeltaNetExecution.drain_mutations(&self)
 
 fn bool DeltaNetExecution.initialize_mutations(&self)
 {
- if (!self.config.mutation_sink || self.mutations_initialized) { return true; }
+ if ((!self.config.mutation_sink && !self.work_requested) || self.mutations_initialized) { return true; }
  if (!self.mutations.init(&self.net, self.allocator, &delta_net_reserve_execution_workspace,
   &delta_net_release_execution_workspace, self)) { return false; }
  self.mutation_sink = self.config.mutation_sink;
  self.mutation_context = self.config.mutation_context;
  self.mutations_initialized = true;
  return true;
+}
+
+// Build the initial demanded-work snapshot without running a graph rewrite.
+// D04 will maintain subscriptions; until then any graph publication makes this
+// snapshot explicitly stale rather than silently reusing its initial frontier.
+fn bool DeltaNetExecution.seed_work(&self)
+{
+ if (!self.initialized || self.runtime.failed || self.host.started
+  || self.staging_active || self.failed_stage_reservation_active
+  || self.failed_stage_retirements_len || self.failed_retirement_overflow_active
+  || self.runtime.net != &self.net || self.runtime.program != &self.metadata
+  || self.vulkan_session.owner || self.config.leaf != &delta_net_rewrite
+  || self.config.trusted_leaf != &delta_net_rewrite
+  || self.config.leaf_context != &self.runtime
+  || self.config.prepare_leaf != &delta_net_prepare_leaf
+  || self.config.trusted_prepare != &delta_net_prepare_leaf
+  || self.config.mutation_journal && self.config.mutation_journal != &self.mutations)
+ { return false; }
+	if (self.work.allocator) { return self.work.valid(self.work.authority.token); }
+	// A refused seed must not latch work_requested or leave an internally
+	// created journal behind: later ordinary drive must behave as if this
+	// call never happened. An externally initialized journal or a user
+	// mutation sink is never torn down here.
+	bool internal_journal = !self.mutations_initialized && !self.config.mutation_sink;
+	self.work_requested = true;
+	if (!self.initialize_mutations() || !self.drain_mutations()
+		|| !self.work.init(&self.net, self.root, &self.mutations, &self.config, self.allocator))
+	{
+		if (!self.work.allocator) self.work = {};
+		if (internal_journal && self.mutations_initialized)
+		{
+			self.mutations.cancel();
+			self.mutations.deinit();
+			self.mutations_initialized = false;
+			self.mutation_sink = null;
+			self.mutation_context = null;
+		}
+		self.work_requested = false;
+		return false;
+	}
+	return true;
 }
 
 // Native callbacks publish service state only. A coordinator pump owns any
@@ -2559,10 +2603,10 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
  if (self.config.mutation_journal
   && (!self.config.mutation_sink || self.config.mutation_journal != &self.mutations))
  { return DELTA_REDUCTION_RULE_ERROR; }
- if (self.config.mutation_sink && (self.vulkan_session.owner
+ if ((self.config.mutation_sink || self.work_requested) && (self.vulkan_session.owner
   || self.config.leaf != &delta_net_rewrite || self.config.trusted_leaf != &delta_net_rewrite
   || self.config.leaf_context != &self.runtime
-  || self.config.prepare_leaf && self.config.prepare_leaf != &delta_net_prepare_leaf))
+  || self.config.prepare_leaf != &delta_net_prepare_leaf))
  {
   self.reduction.status = DELTA_REDUCTION_RULE_ERROR;
   self.reduction.diagnostic = "Mutation observation requires the owned host graph reducer; indexed observation is not implemented";
@@ -2679,6 +2723,7 @@ fn bool DeltaNetExecution.deinit(&self)
  { return false; }
  if (!self.host.shutdown()) { return false; }
  if (!self.vulkan_session.deinit()) { return false; }
+ if (!self.work.deinit()) { return false; }
  if (self.mutations_initialized)
  {
   if (!self.mutations.cancel() || !self.mutations.deinit()) { return false; }

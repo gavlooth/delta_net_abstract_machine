@@ -622,27 +622,112 @@ fn void delta_serial_push(Net* net, DeltaSerialWalk* walk, NetRef outgoing) @pri
  walk.pending[walk.used++] = { .port = target, .outgoing = outgoing };
 }
 
+struct DeltaSerialMergeMatch
+{
+ NetRef outer;
+ NetRef inner_port;
+ NetRef outer_port;
+ long offset;
+}
+
+struct DeltaSerialPairMatch
+{
+ NetRef other;
+ bool auxiliary;
+}
+
+// Pure read guard for the unpaired merge at inner: outer is the auxiliary-side
+// replicator, inner_port its principal port, outer_port the auxiliary port it
+// faces, and offset that port's delta level. No allocation or mutation.
+fn bool delta_serial_merge_match(Net* net, NetRef inner, DeltaSerialMergeMatch* match)
+{
+ Node* b_node = net.nodes.get_ref(inner);
+ if (b_node.type != REPLICATOR || b_node.agent.replicator.observable) return false;
+ Replicator* b = &b_node.agent.replicator;
+ NetRef bridge_b = b.principal;
+ NetRef bridge_a = delta_serial_peer(net, bridge_b);
+ Port* a_port = net.ports.get_ref(bridge_a);
+ if (a_port.slot.type != AUXILIARY || !net.nodes.contains_ref(a_port.node_id)) return false;
+ NetRef a_ref = a_port.node_id;
+ Node* a_node = net.nodes.get_ref(a_ref);
+ if (a_ref == inner || a_node.type != REPLICATOR) return false;
+ Replicator* a = &a_node.agent.replicator;
+ if (a.status != UNPAIRED || a.observable) return false;
+ long offset = a_port.slot.properties.value.delta_level;
+ int128 level_gap = (int128)b.delta_level - (int128)a.delta_level;
+ if (b.status != UNPAIRED && !(level_gap >= 0 && level_gap <= (int128)offset)) return false;
+ match.outer = a_ref;
+ match.inner_port = bridge_b;
+ match.outer_port = bridge_a;
+ match.offset = offset;
+ return true;
+}
+
+// Pure read guard for unpaired decay: counts erased branches and reports
+// whether the replicator must decay. No allocation or mutation.
+fn bool delta_serial_decay_ready(Net* net, NetRef reference, usz* erased)
+{
+ Node* node = net.nodes.get_ref(reference);
+ if (node.type != REPLICATOR) return false;
+ Replicator* rep = &node.agent.replicator;
+ if (rep.status != UNPAIRED || rep.observable) return false;
+ usz count = 0;
+ foreach (port : rep.auxiliaries)
+ {
+  Port* peer = net.ports.get_ref(delta_serial_peer(net, port));
+  if (net.nodes.contains_ref(peer.node_id)
+   && net.nodes.get_ref(peer.node_id).type == ERASER) count++;
+ }
+ bool trivial = rep.auxiliaries.len == 1
+  && net.ports.get_ref(rep.auxiliaries[0]).slot.properties.value.delta_level == 0;
+ if (!count && rep.auxiliaries.len && !trivial) return false;
+ *erased = count;
+ return true;
+}
+
+// Pure read guard for core pair endpoints: 0 no core pair, -1 self-pair, 1
+// valid core endpoints with other and the phase-two auxiliary flag. Decay,
+// replication phase gating, and diagnostics stay with the reducer caller.
+fn int delta_serial_pair_match(Net* net, NetRef reference, bool phase_two, DeltaSerialPairMatch* match)
+{
+ Node* node = net.nodes.get_ref(reference);
+ NetRef principal = delta_serial_principal(node);
+ NetRef peer_ref = delta_serial_peer(net, principal);
+ Port* peer = net.ports.get_ref(peer_ref);
+ if (!net.nodes.contains_ref(peer.node_id)) return 0;
+ NetRef other_ref = peer.node_id;
+ Node* other = net.nodes.get_ref(other_ref);
+ if ((node.type == REPLICATOR && node.agent.replicator.observable)
+  || (other.type == REPLICATOR && other.agent.replicator.observable)) return 0;
+ bool auxiliary = phase_two && node.type == REPLICATOR
+  && other.type == FAN && peer_ref == other.agent.fan.left;
+ if (peer.slot.type != PRINCIPAL && !auxiliary) return 0;
+ if (reference == other_ref) return -1;
+ AgentType a = node.type;
+ AgentType b = other.type;
+ if (is_practical_agent_type(a) || is_practical_agent_type(b)) return 0;
+ match.other = other_ref;
+ match.auxiliary = auxiliary;
+ return 1;
+}
+
 // Compose the ordered auxiliary vector in place of A[i]: d(A[i])+d(B[j]).
 // UNKNOWN B is promotable only by section 4's sufficient level constraint.
 // Observable source coordinates are not mathematical unpaired replicators.
 fn int delta_serial_merge(Net* net, NetRef b_ref,
  DeltaReductionConfig* config, DeltaReductionResult* result, usz scratch) @private
 {
+ DeltaSerialMergeMatch guard;
+ if (!delta_serial_merge_match(net, b_ref, &guard)) return 0;
+ NetRef a_ref = guard.outer;
+ NetRef bridge_b = guard.inner_port;
+ NetRef bridge_a = guard.outer_port;
+ long offset = guard.offset;
  Node* b_node = net.nodes.get_ref(b_ref);
- if (b_node.type != REPLICATOR || b_node.agent.replicator.observable) return 0;
  Replicator* b = &b_node.agent.replicator;
- NetRef bridge_b = b.principal;
- NetRef bridge_a = delta_serial_peer(net, bridge_b);
- Port* a_port = net.ports.get_ref(bridge_a);
- if (a_port.slot.type != AUXILIARY || !net.nodes.contains_ref(a_port.node_id)) return 0;
- NetRef a_ref = a_port.node_id;
  Node* a_node = net.nodes.get_ref(a_ref);
- if (a_ref == b_ref || a_node.type != REPLICATOR) return 0;
  Replicator* a = &a_node.agent.replicator;
- if (a.status != UNPAIRED || a.observable) return 0;
- long offset = a_port.slot.properties.value.delta_level;
- int128 level_gap = (int128)b.delta_level - (int128)a.delta_level;
- if (b.status != UNPAIRED && !(level_gap >= 0 && level_gap <= (int128)offset)) return 0;
+ Port* a_port = net.ports.get_ref(bridge_a);
  usz position = a_port.slot.properties.value.position;
  usz count;
  usz bytes;
@@ -718,20 +803,10 @@ fn int delta_serial_merge(Net* net, NetRef b_ref,
 fn int delta_serial_decay(Net* net, NetRef reference,
  DeltaReductionConfig* config, DeltaReductionResult* result, usz scratch) @private
 {
- Node* node = net.nodes.get_ref(reference);
- if (node.type != REPLICATOR) return 0;
- Replicator* rep = &node.agent.replicator;
- if (rep.status != UNPAIRED || rep.observable) return 0;
  usz erased = 0;
- foreach (port : rep.auxiliaries)
- {
-  Port* peer = net.ports.get_ref(delta_serial_peer(net, port));
-  if (net.nodes.contains_ref(peer.node_id)
-   && net.nodes.get_ref(peer.node_id).type == ERASER) erased++;
- }
- bool trivial = rep.auxiliaries.len == 1
-  && net.ports.get_ref(rep.auxiliaries[0]).slot.properties.value.delta_level == 0;
- if (!erased && rep.auxiliaries.len && !trivial) return 0;
+ if (!delta_serial_decay_ready(net, reference, &erased)) return 0;
+ Node* node = net.nodes.get_ref(reference);
+ Replicator* rep = &node.agent.replicator;
  if (!delta_serial_reserve(net, config, result, scratch, 0, 0, 0, 0)) return -1;
  if (!delta_serial_reserve_core_payload(net, config, result, 0)) return -1;
  int action = 1;
@@ -797,26 +872,25 @@ fn int delta_serial_decay(Net* net, NetRef reference,
 fn int delta_serial_pair(Net* net, NetRef reference,
  DeltaReductionConfig* config, DeltaReductionResult* result, usz scratch) @private
 {
+ DeltaSerialPairMatch guard;
+ int endpoints = delta_serial_pair_match(net, reference, result.phase_two, &guard);
+ if (endpoints <= 0)
+ {
+  if (endpoints < 0)
+  {
+   delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "An active pair cannot contain the same agent twice");
+   return -1;
+  }
+  return 0;
+ }
  Node* node = net.nodes.get_ref(reference);
  NetRef principal = delta_serial_principal(node);
  NetRef peer_ref = delta_serial_peer(net, principal);
- Port* peer = net.ports.get_ref(peer_ref);
- if (!net.nodes.contains_ref(peer.node_id)) return 0;
- NetRef other_ref = peer.node_id;
+ NetRef other_ref = guard.other;
  Node* other = net.nodes.get_ref(other_ref);
- if ((node.type == REPLICATOR && node.agent.replicator.observable)
-  || (other.type == REPLICATOR && other.agent.replicator.observable)) return 0;
- bool auxiliary = result.phase_two && node.type == REPLICATOR
-  && other.type == FAN && peer_ref == other.agent.fan.left;
- if (peer.slot.type != PRINCIPAL && !auxiliary) return 0;
- if (reference == other_ref)
- {
-  delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "An active pair cannot contain the same agent twice");
-  return -1;
- }
+ bool auxiliary = guard.auxiliary;
  AgentType a = node.type;
  AgentType b = other.type;
- if (is_practical_agent_type(a) || is_practical_agent_type(b)) return 0;
  if (a == REPLICATOR)
  {
   int decay = delta_serial_decay(net, reference, config, result, scratch);

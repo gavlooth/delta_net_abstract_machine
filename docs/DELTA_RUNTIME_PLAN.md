@@ -876,8 +876,9 @@ or handwritten leaf-only benchmark may substitute for that result.
 
 Status: **implementation in progress**. GP-A and GP-B specification deliverables
 are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
-GP-D01's source-owner inventory and GP-D02's host stable-publication mechanism
-are accepted; GP-D03 through GP-J remain unimplemented/unaccepted.
+GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism, and
+GP-D03's executable initial work seeding are accepted; GP-D04 through GP-J remain
+unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1109,10 +1110,13 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   directory; 233-test final-tree assurance and four focused Memcheck cases pass.
   Optional observation rejects unsupported raw/Vulkan paths; indexed integration
   and metadata subscriptions remain explicit D07/D08/H obligations.
-- [ ] **GP-D03 — Seed work once from the executable image.** Build initial
+- [x] **GP-D03 — Seed work once from the executable image.** Build initial
   dependency/admissibility state using current graph semantics. Check: all
   originally eligible work is discoverable; definitions are not source-evaluated
   and spread alternatives are not pre-enumerated on the host.
+  Execution evidence: `gp-d03-seed-proof.txt` under the GP evidence directory;
+  13-case focused `work_seed_` suite, 13-case Memcheck pass, and 246-test
+  final-tree assurance with differential and mandatory stateful campaigns.
 - [ ] **GP-D04 — Register bounded dependency waiters.** Associate blocked work
   with generation-bearing dependencies and phase/metadata versions.
   Check: subscriptions are charged, deduplicated, removable on erasure and not

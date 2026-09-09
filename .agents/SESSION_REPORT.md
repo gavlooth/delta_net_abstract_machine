@@ -4076,3 +4076,45 @@ Signature: openai-codex/gpt-6-astra
   No running validation job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 23:50 +03:00 — D03 executable initial work seeding
+
+- Objective/workspace: continue the approved GP roadmap in Mitos, finalizing GP-D03
+  seed-once executable-image work after the correctness-session repairs, then record
+  acceptance evidence without touching implementation or running further validation.
+- Implemented DeltaWorkSeed owned traversal with execution-token authority, exact
+  trusted-callback admission, journal-epoch stamps, bounded workspace admission with
+  full refund, and DeltaNetExecution.seed_work() integration. Serial merge/pair/decay
+  classification uses extracted pure predicates; seeding performs no graph mutation,
+  no source-AST evaluation, no spread pre-enumeration, and starts no scheduler.
+- Coverage: D03 accepted, **25/76 roadmap packages (32.9%)**. This is package
+  acceptance, not incremental-discovery acceptance. Later journal publication makes
+  the seed snapshot explicitly stale; D04 subscriptions, D05 wake propagation, D06
+  priorities, D07 invalidation, D08 differential completeness, D09 oracle removal,
+  and GP-E through GP-J remain unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_seed_` passed
+  13, 0 failed, 233 skipped. Filtered Valgrind passed 13 with 214,195 allocations
+  matched by 214,195 frees, zero exit bytes/blocks, zero errors. Final-tree
+  `bash scripts/run-assurance.sh` passed 246, 0 failed, plus differential campaign
+  and all six mandatory stateful categories. Commands ran serially with no overlap.
+- Negative memory: observable-replicator peer wrongly admitted core work; repaired to
+  revisit from the practical endpoint. Shared-boundary conflicts dropped intersecting
+  candidates; repaired to retain all six beta pairs. A refused seed latched
+  work_requested and left an internal journal; repaired to unwind so refused seeds
+  leave ordinary drive unchanged. Invalid hand-built merge/pair fixtures were
+  discarded; the merge witness reuses the grounded stable_slot unpaired-merge
+  construction and pair coverage was retained. No quota increase, test deletion, or
+  semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d03-seed-proof.txt`,
+  `gp-d03-work-seed-raw.txt`, `gp-d03-memcheck-raw.txt`,
+  `gp-d03-assurance-raw.txt` (final tree) and `gp-d03-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. The interrupted earlier
+  assurance output is retained separately as `gp-d03-assurance-prefinal-partial.txt`.
+  No temporary instrumentation remains.
+- Checkpoint/next: continue GP-D04 bounded dependency-waiter registration, then wake
+  propagation under the existing B contract. Do not replace the independent reference
+  or claim incremental discovery, CPU scaling, Vulkan benefit or full backend
+  acceptance from this seed-once snapshot. No running validation job or external
+  blocker remains.
+
+Signature: openai-codex/gpt-6-astra
