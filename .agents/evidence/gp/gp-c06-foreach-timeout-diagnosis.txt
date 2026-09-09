@@ -1,0 +1,27 @@
+C06 WIP regression diagnosis (working commit dff9f598; known-good C04 parent cf5b6a39)
+
+Observed command:
+  c3c test --test-filter foreach
+
+Before isolated diagnosis, first two tests passed:
+  foreach_abort_discards_remaining_iterations PASS
+  foreach_external_suspensions_resume_without_repeating_completed_elements PASS
+  foreach_large_pure_loop_has_bounded_stack_and_preserves_captures timed out at 120s.
+
+Bounded exact-test runs after C06 Stage/destroy edits:
+  c3c test --test-filter foreach_large_pure_loop_has_bounded_stack_and_preserves_captures
+  c06foreachhang: child testrun remained RUNNING/Rl+ at 00:13 then >3:00, approximately 99.5% CPU; parent c3c Ss+ do_wait.
+  c06foreachhang2: 2:42 RUNNING, stopped at 2:47.
+  c06foreachhang3: 3:04 RUNNING, stopped at 3:08.
+  c06foreachhang4: 2:06 RUNNING, stopped at 2:14.
+  c06foreachhang5: 2:08 RUNNING, stopped at 2:29.
+
+Process-state evidence:
+  ps showed child /build/testrun in Rl+ state, ~99.6% CPU, WCHAN '-'; parent c3c waited in do_wait. This is CPU-bound, not an observer mutex deadlock. gdb ptrace and /proc/<pid>/stack were denied by environment, so no user stack was captured.
+
+Attempts to isolate regression:
+  - removed eager retirement-record allocation from every Stage.init (lazy allocation only on cleanup failure): timeout remained;
+  - removed normal-path StableSlotArena state_of/contains_ref lock checks from destroy_node (claimed path uses destroy_node_with_claim): timeout remained;
+  - guarded free(NULL) for retirement records: timeout remained.
+
+Conclusion: C06 WIP has an unresolved hot-path regression. Do not claim C05/C06 complete or rerun with a larger timeout. Parent should continue from cf5b6a39 and migrate all destroy_node callers intentionally before any integration.
