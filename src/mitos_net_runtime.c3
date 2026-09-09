@@ -2142,6 +2142,12 @@ fn bool delta_net_stage_reservation_release(
 		{ reservation.wire_binding = {}; }
 		else { ok = false; }
 	}
+	if (ok && reservation.graph_bytes)
+	{
+		if (execution.release_stage_graph_budget_reconciled(reservation.graph_bytes))
+		{ reservation.graph_bytes = 0; }
+		else { ok = false; }
+	}
 	if (!ok)
 	{
 		if (reservation != &execution.failed_stage_reservation)
@@ -2150,13 +2156,6 @@ fn bool delta_net_stage_reservation_release(
 		// Retain all remaining credits and the observer lease. The original
 		// runtime diagnostic remains authoritative; cleanup reports only state.
 		return false;
-	}
-	if (reservation.graph_bytes)
-	{
-		if (!execution.release_stage_graph_budget_reconciled(
-			reservation.graph_bytes))
-		{ return false; }
-		reservation.graph_bytes = 0;
 	}
 	if (reservation.observation_blocked)
 	{ execution.end_stage_observation(reservation); }

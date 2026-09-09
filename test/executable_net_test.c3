@@ -171,6 +171,147 @@ fn void effect_payload_precharge_abort_releases_stage_ownership() @test
 	assert(execution.deinit());
 }
 
+fn void stage_node_list_requires_exact_temporary_metadata_credit() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	DeltaNetStage warm;
+	assert(warm.init(&execution.runtime, 1));
+	warm.deinit();
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_before));
+	usz credits_before = execution.retirement_slots_reserved;
+	usz reservations_before = execution.reservation_metadata_committed;
+	usz staged_before = execution.staged_graph_bytes;
+	ulong dynamic_before = execution.metadata_dynamic_bytes.load();
+	usz original_limit = execution.config.max_metadata_bytes;
+	usz occupied = original_limit - (usz)execution.metadata_available_bytes.load();
+	usz temporary_bytes = 9 * (usz)DeltaNetRetirementRecord::size + (usz)NetRef::size;
+	execution.config.max_metadata_bytes = occupied + temporary_bytes - 1;
+	DeltaNetStage denied;
+	assert(!denied.init(&execution.runtime, 1));
+	assert(denied.nodes.len == 0 && denied.retirement_records.len == 0);
+	assert(execution.runtime.failed);
+	assert(execution.retirement_slots_reserved == credits_before);
+	assert(execution.failed_stage_retirements_len == 0);
+	assert(execution.reservation_metadata_committed == reservations_before);
+	assert(execution.staged_graph_bytes == staged_before);
+	assert(execution.metadata_dynamic_bytes.load() == dynamic_before);
+	assert(execution.metadata_available_bytes.load() == temporary_bytes - 1);
+	usz graph_after;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
+	assert(graph_after == graph_before);
+	assert(execution.observation_allowed());
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
+	execution.config.max_metadata_bytes++;
+	DeltaNetStage admitted;
+	assert(admitted.init(&execution.runtime, 1));
+	assert(execution.metadata_available_bytes.load() == 0);
+	admitted.deinit();
+	assert(admitted.cleanup_ok);
+	assert(execution.metadata_available_bytes.load() == temporary_bytes);
+	assert(execution.metadata_dynamic_bytes.load() == dynamic_before);
+	assert(execution.reservation_metadata_committed == reservations_before);
+	assert(execution.retirement_slots_reserved == credits_before);
+	execution.config.max_metadata_bytes = original_limit;
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "42");
+	assert(execution.deinit());
+}
+
+fn void stage_node_list_credit_is_separate_from_retained_graph_settlement() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	// Keep page growth out of this boundary: only the fresh auxiliary vector
+	// remains graph-owned after commit; the Stage node list never does.
+	assert(execution.net.nodes.try_reserve(1));
+	assert(execution.net.ports.try_reserve(2));
+	assert(execution.reconcile_graph_budget());
+	DeltaNetStage warm;
+	assert(warm.init(&execution.runtime, 1));
+	warm.deinit();
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_before));
+	usz reservations_before = execution.reservation_metadata_committed;
+	ulong dynamic_before = execution.metadata_dynamic_bytes.load();
+	usz original_limit = execution.config.max_metadata_bytes;
+	usz occupied = original_limit - (usz)execution.metadata_available_bytes.load();
+	usz temporary_bytes = 9 * (usz)DeltaNetRetirementRecord::size + (usz)NetRef::size;
+	usz payload_bytes = (usz)NetRef::size;
+	execution.config.max_metadata_bytes = occupied + temporary_bytes + payload_bytes;
+	// Exercise abort, ordinary commit, and commit with transferred graph credit.
+	for (uint phase = 0; phase < 3; phase++)
+	{
+		DeltaNetStageReservation reservation;
+		DeltaNetStage stage;
+		if (phase == 2)
+		{
+			assert(execution.prepare_stage_reservation(0, 0, 0, payload_bytes, &reservation));
+			assert(stage.init(&execution.runtime, 1, &reservation));
+		}
+		else
+		{
+			assert(stage.init(&execution.runtime, 1));
+			assert(stage.precharge_leaf({ .payload_bytes = payload_bytes }));
+		}
+		assert(execution.metadata_available_bytes.load() == 0);
+		NetRef value = stage.keep(delta_net_abstract_machine::delta_net_new_agent(
+			&execution.runtime, ARRAY_AGENT, 1, 0, 0, 0, &stage));
+		assert(value != delta_net_abstract_machine::INVALID_NET_REF);
+		stage.committed = phase != 0;
+		stage.deinit();
+		assert(stage.cleanup_ok);
+		assert(execution.observation_allowed());
+		assert(execution.staged_graph_bytes == 0);
+		assert(execution.retirement_slots_reserved == 0);
+		assert(execution.reservation_metadata_committed == reservations_before);
+		assert(execution.metadata_dynamic_bytes.load() == dynamic_before);
+		usz retained = phase == 0 ? 0 : payload_bytes;
+		assert(execution.metadata_available_bytes.load() == temporary_bytes + payload_bytes - retained);
+		usz graph_after;
+		assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
+		assert(graph_after == graph_before + retained);
+		assert(execution.published_graph_bytes == graph_after);
+		if (phase != 0)
+		{
+			assert(execution.net.nodes.contains_ref(value));
+			assert(delta_net_abstract_machine::delta_net_destroy_checked(&execution.runtime, null, value));
+		}
+		else { assert(!execution.net.nodes.contains_ref(value)); }
+		assert(execution.metadata_available_bytes.load() == temporary_bytes + payload_bytes);
+	}
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+	execution.config.max_metadata_bytes = original_limit;
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "42");
+	assert(execution.deinit());
+}
+
 fn void effect_empty_eraser_retirement_failure_precedes_wire_moves() @test
 {
 	mitos::MitosParseResult parsed = mitos::parse_program(

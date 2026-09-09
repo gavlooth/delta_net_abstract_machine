@@ -378,3 +378,41 @@ fn void stable_slot_c07_reducer_capacity_admission_is_atomic() @test
 	assert(execution.metadata_dynamic_bytes.load() == dynamic);
 	assert(execution.net.ports.get_ref(root_port) == stable_address);
 }
+
+fn void stable_slot_c08_failed_graph_settlement_retains_retry_owner() @test
+{
+	MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	ulong available = execution.metadata_available_bytes.load();
+	DeltaNetStageReservation reservation;
+	assert(execution.prepare_stage_reservation(0, 0, 0, 1, &reservation));
+	usz payload = execution.net.node_payload_bytes;
+	bool accounted = execution.net.node_payload_bytes_accounted;
+	execution.net.node_payload_bytes = usz::max;
+	execution.net.node_payload_bytes_accounted = true;
+	bool released = delta_net_stage_reservation_release(&execution.runtime, &reservation);
+	bool retained = execution.failed_stage_reservation_active;
+	usz held_credit = execution.failed_stage_reservation.graph_bytes;
+	bool observation_blocked = !execution.observation_allowed();
+	ulong available_while_failed = execution.metadata_available_bytes.load();
+	execution.net.node_payload_bytes = payload;
+	execution.net.node_payload_bytes_accounted = accounted;
+	// Even the pre-fix test restores its local lease before asserting failure,
+	// so a failing regression cannot strand arena mutexes in the test runner.
+	if (retained) { assert(execution.retry_failed_stage_cleanup()); }
+	else { assert(delta_net_stage_reservation_release(&execution.runtime, &reservation)); }
+	assert(!released && retained && held_credit == 1 && observation_blocked);
+	assert(available_while_failed == available - 1);
+	assert(execution.observation_allowed());
+	assert(execution.metadata_available_bytes.load() == available);
+}

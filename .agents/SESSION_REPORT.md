@@ -3681,3 +3681,31 @@ Signature: openai-codex/gpt-6-astra
   quota increases, alternative evaluator, or garbage collector were introduced.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 — Temporary stage storage and failed settlement ownership
+
+- Continued the bounded C07/C08 ownership work with one task agent restricted to
+  stage node-list code/tests; Main implemented reservation-settlement retention
+  and performed all builds, tests and integration.
+- `DeltaNetStage.init` now charges its temporary `NetRef[capacity]` allocation
+  before allocation, with explicit size-overflow rejection. The separate
+  `node_list_bytes` ownership is released after actual free on initialization
+  failure, abort or commit, and is not transferred into retained graph credit.
+- Failed graph-credit settlement now reaches the same execution-owned failed
+  reservation handoff as failed slot release/unbind. The exact outstanding
+  credit and observation exclusion survive until retry succeeds.
+- New regressions cover exact temporary-byte admission, abort/commit/transferred
+  reservation accounting, and accounting-failure injection that confirms credit
+  retention, blocked observation and successful retry after restoring metadata.
+- Main focused tests passed, including the existing affine Cells regression.
+  Final `scripts/run-assurance.sh`: 198/198 tests, zero failed/skipped,
+  differential and all mandatory stateful campaigns passed.
+  Raw output: `.agents/evidence/gp/main-temporary-credit-assurance.txt`.
+- Fresh public Cells serial/CPU4 outputs remain 84/84; symbolic CPU4 output
+  remains the expected SymbolicResult. All final commands exited zero.
+- Coverage: the named allocation/settlement paths are verified, not package-wide
+  C07/C08 completion. Remaining global producer coverage and later GP packages
+  remain open. No tracing GC, moving arena, Delta rule replacement, or
+  CPU/Vulkan performance acceptance was introduced.
+
+Signature: openai-codex/gpt-6-astra

@@ -236,6 +236,7 @@ struct DeltaNetStage
 	usz used;
 	usz retirement_used;
 	usz retirement_bytes;
+	usz node_list_bytes;
 	usz retirement_slots_reserved;
 	DeltaNetRetirementRecord retirement_overflow;
 	bool retirement_overflow_active;
@@ -304,6 +305,11 @@ fn bool DeltaNetStage.init(
 		delta_net_fail(runtime, "Retirement capacity overflow");
 		return false;
 	}
+	if (capacity > (usz)sz::max / (usz)NetRef::size)
+	{
+		delta_net_fail(runtime, "Staged node-list capacity overflow");
+		return false;
+	}
 	usz slot_capacity = retirement_capacity == usz::max
 		? usz::max : retirement_capacity + 1;
 	if (runtime && runtime.execution)
@@ -330,15 +336,24 @@ fn bool DeltaNetStage.init(
 		delta_net_fail(runtime, "Could not reserve staged retirement capacity");
 		return false;
 	}
+	usz node_list_bytes = capacity * (usz)NetRef::size;
+	if (runtime && runtime.execution
+		&& !runtime.execution.reserve_reservation_budget(node_list_bytes))
+	{
+		runtime.execution.release_reservation_budget(self.retirement_bytes);
+		delta_net_fail(runtime, "Could not reserve staged node-list capacity");
+		return false;
+	}
+	self.node_list_bytes = node_list_bytes;
 	NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)capacity);
 	if (catch allocation)
 	{
 		if (runtime && runtime.execution)
 		{
-			runtime.execution.release_stage_graph_budget(self.metadata_bytes_precharged);
-			self.metadata_bytes_precharged = 0;
+			runtime.execution.release_reservation_budget(self.node_list_bytes);
 			runtime.execution.release_reservation_budget(self.retirement_bytes);
 		}
+		self.node_list_bytes = 0;
 		return false;
 	}
 	self.nodes = allocation;
@@ -349,11 +364,11 @@ fn bool DeltaNetStage.init(
 		alloc::free(runtime.allocator, self.nodes);
 		if (runtime && runtime.execution)
 		{
-			runtime.execution.release_stage_graph_budget(self.metadata_bytes_precharged);
-			self.metadata_bytes_precharged = 0;
+			runtime.execution.release_reservation_budget(self.node_list_bytes);
 			runtime.execution.release_reservation_budget(self.retirement_bytes);
 		}
 		self.nodes = {};
+		self.node_list_bytes = 0;
 		return false;
 	}
 	self.retirement_records = records;
@@ -464,6 +479,9 @@ fn void DeltaNetStage.deinit(&self)
 	// that a native completion can immediately claim.
 	alloc::free(self.runtime.allocator, self.nodes);
 	self.nodes = {};
+	if (execution && self.node_list_bytes)
+	{ execution.release_reservation_budget(self.node_list_bytes); }
+	self.node_list_bytes = 0;
 	assert(self.metadata_bytes_precharged <= usz::max - self.graph_bytes_precharged,
 		"staged metadata credit overflow");
 	usz credits = self.graph_bytes_precharged + self.metadata_bytes_precharged;
