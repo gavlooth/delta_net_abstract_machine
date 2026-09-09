@@ -73,3 +73,22 @@ reader/storage ownership at the reduction layer, while the queue implementation 
 source audit and normal assurance only. A dedicated queue-full + stale-generation + parked-reader
 fault-injection test remains open for Main's next concrete work; C05/C06 source changes are
 checkpointed above and must not be described as having those missing proofs.
+
+Follow-up implementation and regression
+---------------------------------------
+The prior lazy sidecar/cleanup path was corrected after review. `DeltaNetStage.init` now
+precharges and allocates its bounded retirement sidecar before any stage mutation; execution
+preallocates and charges the bounded 256-record retirement queue. Cleanup paths do not allocate.
+Committed stages hand off all pending records before freeing their sidecar, appending into the
+already-owned execution queue; no existing queue is overwritten.
+
+New regression:
+  `committed_stage_failed_retirement_is_handed_off_before_free` : PASS
+  - exercises a committed Stage with a pending retirement record;
+  - asserts the execution owner receives it, observation remains blocked, retry drains it, and
+    observation is re-enabled;
+  - also forces zero metadata budget before Stage initialization and asserts Stage allocation
+    fails atomically with unchanged graph ownership.
+
+Remaining proof gap is narrowed to direct generic queue exhaustion and a parked-reader retry
+fault injection. No claim is made for those two scenarios.

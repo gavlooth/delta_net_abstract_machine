@@ -1466,6 +1466,7 @@ struct DeltaNetExecution
 	DeltaNetRetirementRecord[] failed_stage_retirements;
 	usz failed_stage_retirements_len;
 	usz failed_stage_retirements_capacity;
+	usz failed_stage_retirements_bytes;
 	// Failed stage records remain execution-owned until storage/native cleanup
 	// succeeds; their generation refs are never guessed or silently discarded.
 	bool staging_active;
@@ -1496,13 +1497,14 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
   .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime,
   .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite,
   .trusted_prepare = &delta_net_prepare_leaf };
- if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
- { delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
- self.root = new_interface(&self.net, ROOT, "");
- if (!delta_net_effects_init(&self.runtime)) { return false; }
- if (!self.host.init(&self.runtime, host_workers)) { return false; }
- return delta_net_instantiate(&self.runtime, &image.entry, image.root,
-  self.net.interfaces.get_ref(self.root).port);
+	if (!self.init_failed_retirement_queue()) { return false; }
+	if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
+	{ delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
+	self.root = new_interface(&self.net, ROOT, "");
+	if (!delta_net_effects_init(&self.runtime)) { return false; }
+	if (!self.host.init(&self.runtime, host_workers)) { return false; }
+	return delta_net_instantiate(&self.runtime, &image.entry, image.root,
+		self.net.interfaces.get_ref(self.root).port);
 }
 // Coordinator-owned accounting: callers must hold DeltaNetExecution ownership and
 // quiesce drive/host workers before invoking reservation helpers.
@@ -1970,20 +1972,30 @@ fn bool DeltaNetExecution.retry_failed_stage_cleanup(&self)
 	{ return false; }
 	return self.retry_failed_stage_retirements();
 }
+fn bool DeltaNetExecution.init_failed_retirement_queue(&self)
+{
+	usz capacity = 256;
+	usz bytes = capacity * (usz)DeltaNetRetirementRecord::size;
+	if (!self.reserve_reservation_budget(bytes)) return false;
+	DeltaNetRetirementRecord[]? records =
+		alloc::new_array_try(self.allocator, DeltaNetRetirementRecord, (sz)capacity);
+	if (catch records)
+	{
+		self.release_reservation_budget(bytes);
+		return false;
+	}
+	self.failed_stage_retirements = records;
+	self.failed_stage_retirements_capacity = capacity;
+	self.failed_stage_retirements_bytes = bytes;
+	return true;
+}
+
 fn bool DeltaNetExecution.retain_failed_retirement(
 	&self, NetRef reference, DeltaNetRetirementStatus status
 )
 {
-	if (!self.failed_stage_retirements)
-	{
-		usz capacity = 256;
-		DeltaNetRetirementRecord[]? records =
-			alloc::new_array_try(self.allocator, DeltaNetRetirementRecord, (sz)capacity);
-		if (catch records) return false;
-		self.failed_stage_retirements = records;
-		self.failed_stage_retirements_capacity = capacity;
-	}
-	if (self.failed_stage_retirements_len >= self.failed_stage_retirements_capacity)
+	if (!self.failed_stage_retirements
+		|| self.failed_stage_retirements_len >= self.failed_stage_retirements_capacity)
 	{ return false; }
 	self.failed_stage_retirements[self.failed_stage_retirements_len++] = {
 		.reference = reference, .status = status, .claimed = false,
@@ -2024,8 +2036,6 @@ fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
 		{ return false; }
 		self.failed_stage_retirements_len = index;
 	}
-	alloc::free(self.allocator, self.failed_stage_retirements);
-	self.failed_stage_retirements = {};
 	return true;
 }
 
@@ -2216,6 +2226,13 @@ fn bool DeltaNetExecution.deinit(&self)
    self.port_reservations.free();
    self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.port_reservations);
+  }
+  if (self.failed_stage_retirements)
+  {
+   alloc::free(self.allocator, self.failed_stage_retirements);
+   self.release_reservation_budget(self.failed_stage_retirements_bytes);
+   self.failed_stage_retirements = {};
+   self.failed_stage_retirements_bytes = 0;
   }
   if (self.net.nodes.allocator) { self.net.free(); }
   self.metadata.types.deinit();

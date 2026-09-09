@@ -212,6 +212,7 @@ struct DeltaNetStage
 	DeltaNetRetirementRecord[] retirement_records;
 	usz used;
 	usz retirement_used;
+	usz retirement_bytes;
 	bool committed;
 	bool owns_reservation;
 	bool cleanup_ok;
@@ -226,21 +227,49 @@ fn bool DeltaNetStage.init(
 	*self = { .runtime = runtime, .reservation = reservation,
 		.owns_reservation = reservation != null, .cleanup_ok = true };
 	if (runtime && runtime.execution
-		&& runtime.execution.failed_stage_retirements.len)
+		&& runtime.execution.failed_stage_retirements_len)
 	{
 		delta_net_fail(runtime, "Previous staged cleanup remains outstanding");
 		return false;
 	}
+	usz retirement_capacity = capacity < usz::max - 8 ? capacity + 8 : capacity;
+	if (runtime && runtime.execution)
+	{
+		usz available = runtime.execution.failed_stage_retirements_capacity
+			- runtime.execution.failed_stage_retirements_len;
+		if (retirement_capacity > available)
+		{ delta_net_fail(runtime, "Retirement capacity exhausted before staging"); return false; }
+	}
+	self.retirement_bytes = retirement_capacity * (usz)DeltaNetRetirementRecord::size;
+	if (runtime && runtime.execution
+		&& !runtime.execution.reserve_stage_graph_budget(self.retirement_bytes))
+	{
+		delta_net_fail(runtime, "Could not reserve staged retirement capacity");
+		return false;
+	}
 	NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)capacity);
-	if (catch allocation) { delta_net_fail(runtime, "Could not allocate Delta rewrite staging"); return false; }
+	if (catch allocation)
+	{
+		if (runtime && runtime.execution) { runtime.execution.release_stage_graph_budget(self.retirement_bytes); }
+		return false;
+	}
 	self.nodes = allocation;
+	DeltaNetRetirementRecord[]? records =
+		alloc::new_array_try(runtime.allocator, DeltaNetRetirementRecord, (sz)retirement_capacity);
+	if (catch records)
+	{
+		alloc::free(runtime.allocator, self.nodes);
+		if (runtime && runtime.execution) { runtime.execution.release_stage_graph_budget(self.retirement_bytes); }
+		self.nodes = {};
+		return false;
+	}
+	self.retirement_records = records;
 	return true;
 }
 
 fn NetRef DeltaNetStage.keep(&self, NetRef reference)
 {
 	if (reference != INVALID_NET_REF) { assert(self.used < self.nodes.len); self.nodes[self.used++] = reference; }
-
 	return reference;
 }
 
@@ -248,54 +277,34 @@ fn bool DeltaNetStage.record_failed_retirement(
 	&self, NetRef reference, DeltaNetRetirementStatus status
 )
 {
-	if (!self.retirement_records)
-	{
-		usz capacity = self.nodes.len < usz::max - 8 ? self.nodes.len + 8 : self.nodes.len;
-		DeltaNetRetirementRecord[]? records =
-			alloc::new_array_try(self.runtime.allocator, DeltaNetRetirementRecord, (sz)capacity);
-		if (catch records) return false;
-		self.retirement_records = records;
-	}
-	if (self.retirement_used >= self.retirement_records.len) return false;
+	if (!self.retirement_records || self.retirement_used >= self.retirement_records.len)
+	{ return false; }
 	self.retirement_records[self.retirement_used++] = {
 		.reference = reference, .status = status,
 	};
 	self.cleanup_ok = false;
 	return true;
-
 }
 fn void DeltaNetStage.deinit(&self)
 {
 	if (!self.committed)
 	{
-		usz failed_retirements = self.retirement_used;
 		for (usz i = self.used; i > 0; i--)
 		{
 			NetRef reference = self.nodes[i - 1];
 			if (!self.runtime.net.nodes.contains_ref(reference))
 			{
-				assert(self.record_failed_retirement(
-					reference, DELTA_RETIREMENT_STALE_GENERATION),
-					"staged retirement record capacity exhausted");
-				self.cleanup_ok = false;
+				if (!self.record_failed_retirement(reference, DELTA_RETIREMENT_STALE_GENERATION))
+				{ self.cleanup_ok = false; }
 				continue;
 			}
 			if (!destroy_node(self.runtime.net, reference))
 			{
 				bool claimed = self.runtime.net.nodes.claim(reference);
-				assert(self.record_failed_retirement(
-					reference, DELTA_RETIREMENT_STORAGE_PENDING),
-					"staged retirement record capacity exhausted");
-				self.retirement_records[self.retirement_used - 1].claimed = claimed;
-				self.cleanup_ok = false;
+				if (!self.record_failed_retirement(reference, DELTA_RETIREMENT_STORAGE_PENDING))
+				{ self.cleanup_ok = false; }
+				else { self.retirement_records[self.retirement_used - 1].claimed = claimed; }
 			}
-		}
-		failed_retirements = self.retirement_used;
-		if (failed_retirements && self.runtime.execution)
-		{
-			self.runtime.execution.failed_stage_retirements = self.retirement_records;
-			self.runtime.execution.failed_stage_retirements_len = failed_retirements;
-			self.retirement_records = {};
 		}
 	}
 	else if (self.reservation && self.owns_reservation)
@@ -308,6 +317,25 @@ fn void DeltaNetStage.deinit(&self)
 			{ net_publish_eraser(self.runtime.net, reference); }
 		}
 	}
+	if (self.retirement_used)
+	{
+		DeltaNetExecution* execution = self.runtime.execution;
+		if (!execution
+			|| execution.failed_stage_retirements_len + self.retirement_used
+				> execution.failed_stage_retirements_capacity)
+		{
+			self.cleanup_ok = false;
+		}
+		else
+		{
+			for (usz i = 0; i < self.retirement_used; i++)
+			{
+				execution.failed_stage_retirements[
+					execution.failed_stage_retirements_len++] = self.retirement_records[i];
+			}
+			self.retirement_used = 0;
+		}
+	}
 	if (self.reservation && self.owns_reservation)
 	{
 		bool reservations_ok = delta_net_stage_reservation_release(
@@ -317,8 +345,12 @@ fn void DeltaNetStage.deinit(&self)
 	}
 	if (!self.cleanup_ok) { delta_net_fail(self.runtime, "Could not clean up staged graph"); }
 	alloc::free(self.runtime.allocator, self.nodes);
-	if (self.retirement_records)
-	{ alloc::free(self.runtime.allocator, self.retirement_records); }
+	if (self.retirement_records && !self.retirement_used)
+	{
+		alloc::free(self.runtime.allocator, self.retirement_records);
+		if (self.runtime.execution) { self.runtime.execution.release_stage_graph_budget(self.retirement_bytes); }
+		self.retirement_records = {};
+	}
 }
 fn void delta_net_stage_erase_partial_port(Net* net, NetRef reference)
 {

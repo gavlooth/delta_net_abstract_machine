@@ -322,3 +322,49 @@ fn void bounded_template_commit_publishes_only_surviving_eraser_generations() @t
 	}
 }
 
+fn void committed_stage_failed_retirement_is_handed_off_before_free() @test
+{
+	mitos::MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+		&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_before));
+	execution.config.max_metadata_bytes = 0;
+	DeltaNetStage oom_stage;
+	assert(!oom_stage.init(&execution.runtime, 1));
+	assert(oom_stage.nodes.len == 0 && oom_stage.retirement_records.len == 0);
+	usz graph_after;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_after));
+	assert(graph_after == graph_before);
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
+	execution.config.max_metadata_bytes = 256 * 1024 * 1024;
+	DeltaNetStage stage;
+	assert(stage.init(&execution.runtime, 1));
+	NetRef eraser = stage.keep(delta_net_abstract_machine::delta_net_new_eraser(
+		&execution.runtime, CHILD));
+	assert(eraser != delta_net_abstract_machine::INVALID_NET_REF);
+	assert(stage.record_failed_retirement(
+		eraser, DELTA_RETIREMENT_STORAGE_PENDING));
+	stage.committed = true;
+	stage.deinit();
+	assert(execution.failed_stage_retirements_len == 1);
+	assert(!execution.observation_allowed());
+	assert(execution.retry_failed_stage_retirements());
+	assert(execution.failed_stage_retirements_len == 0);
+	assert(execution.observation_allowed());
+	assert(execution.deinit());
+}
+
