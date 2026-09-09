@@ -5,6 +5,7 @@ import delta_net_abstract_machine::mitos_storage;
 import std::thread;
 import std::io;
 import std::core::mem::allocators;
+import std::atomic::types;
 
 const uint DELTA_HOST_ABI_MAJOR = 3;
 const uint DELTA_HOST_ABI_MINOR = 0;
@@ -134,8 +135,8 @@ struct DeltaHostCounters
  usz inflight;
  usz peak_inflight;
  usz retained;
- usz owned_bytes;
- usz peak_owned_bytes;
+Atomic{ulong} owned_bytes;
+Atomic{ulong} peak_owned_bytes;
 }
 struct DeltaHostType { mitos::TypeId constructor; mitos::TypeId element; }
 // Address-stable and execution-owned, not a copyable runtime manager. Registration
@@ -285,15 +286,19 @@ fn bool DeltaHostService.register_handler(&self, usz dense, DeltaHostHandler han
   .handler = handler, .contract = contract, .context = context, .release = release };
  return true;
 }
-
-fn usz DeltaHostService.retained_bytes_unlocked(&self)
+fn usz DeltaHostService.retained_static_bytes_unlocked(&self)
 {
  if (!self.initialized || self.owner != self) { return 0; }
  return (usz)DeltaHostService::size + (usz)self.bindings.len * (usz)DeltaHostBinding::size
   + (usz)self.jobs.len * (usz)DeltaHostJob::size
   + (usz)self.workers.len * ((usz)DeltaHostWorker::size + 256 * 1024)
   + (usz)self.boundary_types.len * (usz)DeltaHostType::size
-  + self.binding_bytes + self.counters.owned_bytes;
+  + self.binding_bytes;
+}
+
+fn usz DeltaHostService.retained_bytes_unlocked(&self)
+{
+ return self.retained_static_bytes_unlocked() + (usz)self.counters.owned_bytes.load();
 }
 
 fn usz DeltaHostService.retained_bytes(&self)
@@ -308,16 +313,26 @@ fn bool delta_host_token_equal(DeltaNetRequestToken a, DeltaNetRequestToken b)
 
 fn bool delta_host_allocate_bytes(DeltaHostService* service, DeltaHostJob* job, usz length, char[]* target)
 {
- if (length > DELTA_HOST_MAX_VALUE_BYTES || length > DELTA_HOST_MAX_BYTES - service.counters.owned_bytes) { return false; }
+ ulong owned = service.counters.owned_bytes.load();
+ if (length > DELTA_HOST_MAX_VALUE_BYTES || (ulong)length > (ulong)DELTA_HOST_MAX_BYTES - owned) { return false; }
  if (!length) { *target = {}; return true; }
+ if (!service.runtime || !service.runtime.execution
+  || !service.runtime.execution.try_charge_metadata(length)) { return false; }
  // Workers can allocate these snapshots; the coordinator retires them.
  // A thread-local default allocator cannot own storage crossing that boundary.
  char[]? allocation = alloc::new_array_try(&allocators::LIBC_ALLOCATOR, char, (sz)length);
- if (catch allocation) { return false; }
+ if (catch allocation)
+ {
+  service.runtime.execution.release_metadata_charge(length);
+  return false;
+ }
  *target = allocation;
  job.bytes += length;
- service.counters.owned_bytes += length;
- if (service.counters.owned_bytes > service.counters.peak_owned_bytes) { service.counters.peak_owned_bytes = service.counters.owned_bytes; }
+ service.counters.owned_bytes.add((ulong)length);
+ ulong next = service.counters.owned_bytes.load();
+ ulong observed = next;
+ulong peak = service.counters.peak_owned_bytes.load();
+ while (observed > peak && !service.counters.peak_owned_bytes.compare_exchange(&peak, observed)) {}
  return true;
 }
 
@@ -869,12 +884,12 @@ fn NetRef DeltaHostService.resource_value(&self, DeltaHostResourceToken token)
  if (!self.initialized || self.owner != self || token.slot >= DELTA_HOST_MAX_RESOURCES) { return INVALID_NET_REF; }
  self.mutex.lock();
  defer self.mutex.unlock();
- if (!self.resources[token.slot].owner_live) { return INVALID_NET_REF; }
- DeltaHostValue value = { .kind = HOST_RESOURCE, .resource = token, .type_id = self.resources[token.slot].type_id };
- NetRef node = delta_host_result_node(self, &value);
- if (node != INVALID_NET_REF)
- { self.resources[token.slot].owner_live = false; delta_host_release_resource(self, token.slot); }
- return node;
+if (!self.resources[token.slot].owner_live) { return INVALID_NET_REF; }
+DeltaHostValue value = { .kind = HOST_RESOURCE, .resource = token, .type_id = self.resources[token.slot].type_id };
+NetRef node = delta_host_result_node(self, &value);
+if (node != INVALID_NET_REF)
+{ self.resources[token.slot].owner_live = false; delta_host_release_resource(self, token.slot); }
+return node;
 }
 
 fn void delta_host_retire(DeltaHostService* service, DeltaHostJob* job)
@@ -887,8 +902,9 @@ fn void delta_host_retire(DeltaHostService* service, DeltaHostJob* job)
  alloc::free(&allocators::LIBC_ALLOCATOR, job.owned_completion_bytes);
  if (job.owned_completion_resource)
  { delta_host_release_resource(service, job.owned_completion_resource - 1); }
- service.counters.owned_bytes -= job.bytes;
- service.counters.retired++;
+ service.counters.owned_bytes.sub((ulong)job.bytes);
+ service.runtime.execution.release_metadata_charge(job.bytes);
+service.counters.retired++;
  *job = {};
 }
 

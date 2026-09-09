@@ -86,7 +86,7 @@ fn LiveSnapshot take_snapshot(DeltaNetExecution* execution)
 	}
 	result.host_inflight = execution.host.counters.inflight;
 	result.host_retained = execution.host.counters.retained;
-	result.host_owned_bytes = execution.host.counters.owned_bytes;
+	result.host_owned_bytes = execution.host.counters.owned_bytes.load();
 	return result;
 }
 

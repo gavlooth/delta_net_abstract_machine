@@ -1,4 +1,7 @@
 module delta_net_abstract_machine;
+import delta_net_abstract_machine::mitos;
+import std::atomic::types;
+import std::thread;
 
 fn void stable_slot_c07_page_boundary_free_list_and_stable_addresses() @test
 {
@@ -96,6 +99,119 @@ fn void stable_slot_c08_issuer_and_token_exhaustion_preserve_ledger() @test
 	assert(record.exhausted);
 	assert((usz)arena.next_id == next_before);
 	assert(arena.free_slots() == free_before);
+
 	assert(service.metadata_bytes == bytes_before);
 	assert(service.unbind_arena(&binding));
+}
+struct StableSlotC08NativeRace
+{
+	DeltaNetExecution* execution;
+	Atomic{uint} ready;
+	Atomic{uint} go;
+	Atomic{uint} completion_attempted;
+	DeltaNetRequestToken token;
+	Thread completion_thread;
+	bool completion_started;
+	bool completion_accepted;
+}
+
+fn DeltaHostDisposition stable_slot_c08_suspend_string(
+	DeltaHostCall* call, void* context
+)
+{
+	StableSlotC08NativeRace* state = (StableSlotC08NativeRace*)context;
+	state.token = call.token;
+	if (catch state.completion_thread.create(&stable_slot_c08_complete, state))
+	{ call.diagnostic = "failed to start native completion race"; return DELTA_HOST_FAIL; }
+	state.completion_started = true;
+	state.ready.store(1);
+	return DELTA_HOST_SUSPEND;
+}
+
+fn int stable_slot_c08_complete(void* context)
+{
+	StableSlotC08NativeRace* state = (StableSlotC08NativeRace*)context;
+	while (!state.go.load()) { thread::yield(); }
+	DeltaHostValue value = {
+		.kind = HOST_STRING, .type_id = mitos::TYPE_ID_STRING,
+		.bytes = (char[])"race"
+	};
+	state.completion_accepted = state.execution.host.complete(state.token, value);
+	state.completion_attempted.store(1);
+	return 0;
+}
+
+
+fn void stable_slot_c08_native_completion_races_stage_budget() @test
+{
+	MitosParseResult parsed = mitos::parse_program(`effect IO:
+  wait() of String
+end
+main(): IO.wait() end
+`, mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(
+		&parsed.program, mem
+	);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
+
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	StableSlotC08NativeRace state = { .execution = &execution };
+	assert(execution.host.register_handler(
+		0, &stable_slot_c08_suspend_string,
+		{ .callbacks = HOST_COMPLETION_CALLBACK, .lifetime = HOST_RETAINED_COMPLETION },
+		&state
+	));
+	DeltaReductionStatus blocked = execution.drive();
+	assert(blocked == DELTA_REDUCTION_BLOCKED);
+	assert(state.ready.load() && state.completion_started);
+
+	usz graph_bytes;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_bytes));
+	usz base = execution.host.retained_static_bytes_unlocked() + graph_bytes;
+	ulong dynamic = execution.metadata_dynamic_bytes.load();
+	usz old_limit = execution.config.max_metadata_bytes;
+	assert(base <= old_limit && (ulong)base + dynamic <= (ulong)old_limit);
+	execution.config.max_metadata_bytes = (usz)((ulong)base + dynamic
+		+ (ulong)StableSlotReservationEntry{Node}::size);
+	DeltaNetStageReservation stage;
+	execution.staging_active = true;
+	execution.begin_stage_observation(&stage);
+	state.go.store(1);
+	bool staged = execution.reserve_stage_graph_budget(
+		(usz)StableSlotReservationEntry{Node}::size
+	);
+	if (staged)
+	{
+		execution.release_stage_graph_budget(
+			(usz)StableSlotReservationEntry{Node}::size
+		);
+	}
+	if (catch state.completion_thread.join())
+	{ unreachable("failed to join native completion race"); }
+	assert(state.completion_attempted.load());
+	assert((usz)execution.metadata_dynamic_bytes.load()
+		<= execution.config.max_metadata_bytes - base);
+	assert(delta_net_stage_reservation_release(&execution.runtime, &stage));
+	execution.config.max_metadata_bytes = old_limit;
+	if (!state.completion_accepted)
+	{
+		DeltaHostValue value = {
+			.kind = HOST_STRING, .type_id = mitos::TYPE_ID_STRING,
+			.bytes = (char[])"race"
+		};
+		assert(execution.host.complete(state.token, value));
+	}
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "\"race\"");
+	assert(execution.host.counters.owned_bytes.load() == 0);
 }

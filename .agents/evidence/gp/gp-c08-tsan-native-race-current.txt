@@ -1,0 +1,4 @@
+Command: c3c --output-dir /tmp/mito-tsan-c08 --sanitize=thread test mitos-thread --test-filter stable_slot_c08_native_completion_races_stage_budget
+Binary: /tmp/mito-tsan-c08/testrun (built with --sanitize=thread)
+Result: 1 tests run; 1 passed; 0 failed; 187 skipped; exit code 0; no ThreadSanitizer report.
+Elapsed: 5.30s

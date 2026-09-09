@@ -5531,7 +5531,7 @@ main(): IO.text() end
    assert(status == DELTA_REDUCTION_DONE);
    assert(execution.formatted == "\"worker payload\"");
   }
-  assert(execution.host.counters.owned_bytes == 0);
+  assert(execution.host.counters.owned_bytes.load() == 0);
  }
 }
 

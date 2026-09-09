@@ -4,6 +4,7 @@ import delta_net_abstract_machine::mitos;
 import delta_net_abstract_machine::mitos_storage;
 
 import delta_net_abstract_machine::stable_slot_arena;
+import std::atomic::types;
 fn mitos::TypeDescriptor clone_runtime_type_descriptor(
  mitos::TypeDescriptor* source,
  Allocator allocator
@@ -1459,6 +1460,10 @@ struct DeltaNetExecution
 	stable_slot_arena::StableSlotReservationService{InterfacePort}* interface_reservations;
 	usz reservation_metadata_committed;
 	usz staged_graph_bytes;
+	// Atomic dynamic ledger shared by coordinator reservations and native
+	// completion snapshots. It prevents a worker charge racing a reservation
+	// from overspending the metadata quota.
+	Atomic{ulong} metadata_dynamic_bytes;
 	// Failed cleanup retains the exact reservation handles and graph credit
 	// until an owner retry confirms release/unbind. It is never treated as free.
 	DeltaNetStageReservation failed_stage_reservation;
@@ -1509,41 +1514,58 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
 	return delta_net_instantiate(&self.runtime, &image.entry, image.root,
 		self.net.interfaces.get_ref(self.root).port);
 }
-// Coordinator-owned accounting: callers must hold DeltaNetExecution ownership and
-// quiesce drive/host workers before invoking reservation helpers. The reservation
-// path may already hold one of the stable-slot arena coordinator mutexes (stage
-// preparation binds each arena while that lease is active), so host accounting
-// must use the same quiescent, unlocked view as the stage/retirement helpers.
+// Metadata charges share one atomic ledger with native completion snapshots.
+// The graph itself is coordinator-owned: staged graph bytes are charged before
+// arena growth and become physical graph bytes when that stage commits.
+fn bool DeltaNetExecution.try_charge_metadata(&self, usz bytes)
+{
+	if (!bytes) return true;
+	usz host_static = self.host.retained_static_bytes_unlocked();
+	usz graph_bytes;
+	if (!replicator_net_owned_bytes(&self.net, &graph_bytes)
+		|| host_static > self.config.max_metadata_bytes
+		|| graph_bytes > self.config.max_metadata_bytes - host_static) return false;
+	ulong limit = (ulong)(self.config.max_metadata_bytes - host_static - graph_bytes);
+	if ((ulong)bytes > limit) return false;
+	ulong current = self.metadata_dynamic_bytes.load();
+	for (;;)
+	{
+		if (current > limit || (ulong)bytes > limit - current) return false;
+		ulong expected = current;
+		if (self.metadata_dynamic_bytes.compare_exchange(
+			&expected, current + (ulong)bytes)) return true;
+		current = expected;
+	}
+}
+
+fn void DeltaNetExecution.release_metadata_charge(&self, usz bytes)
+{
+	if (!bytes) return;
+	ulong current = self.metadata_dynamic_bytes.load();
+	for (;;)
+	{
+		assert(current >= (ulong)bytes, "metadata charge accounting underflow");
+		ulong expected = current;
+		if (self.metadata_dynamic_bytes.compare_exchange(
+			&expected, current - (ulong)bytes)) return;
+		current = expected;
+	}
+}
+
+// Coordinator-owned accounting: callers must hold DeltaNetExecution ownership
+// and quiesce graph workers before invoking reservation helpers. Native workers
+// remain independent: their byte charges use the same atomic ledger without
+// acquiring a host or arena mutex.
 fn bool DeltaNetExecution.reserve_reservation_budget(&self, usz bytes)
 {
-	usz host_bytes = self.host.retained_bytes_unlocked();
-	if (host_bytes > self.config.max_metadata_bytes) return false;
-	usz available = self.config.max_metadata_bytes - host_bytes;
-	usz graph_storage_bytes;
-	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)) return false;
-	if (graph_storage_bytes > available) return false;
-	available -= graph_storage_bytes;
-	if (self.reservation_metadata_committed > available
-		|| self.staged_graph_bytes > available - self.reservation_metadata_committed
-		|| bytes > available - self.reservation_metadata_committed - self.staged_graph_bytes)
-	{ return false; }
+	if (!self.try_charge_metadata(bytes)) return false;
 	self.reservation_metadata_committed += bytes;
 	return true;
 }
 
 fn bool DeltaNetExecution.reserve_precharged_retirement_budget(&self, usz bytes)
 {
-	usz host_bytes = self.host.retained_bytes_unlocked();
-	if (host_bytes > self.config.max_metadata_bytes) return false;
-	usz available = self.config.max_metadata_bytes - host_bytes;
-	usz graph_storage_bytes;
-	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)
-		|| graph_storage_bytes > available) return false;
-	available -= graph_storage_bytes;
-	if (self.reservation_metadata_committed > available
-		|| self.staged_graph_bytes > available - self.reservation_metadata_committed
-		|| bytes > available - self.reservation_metadata_committed - self.staged_graph_bytes)
-	{ return false; }
+	if (!self.try_charge_metadata(bytes)) return false;
 	self.reservation_metadata_committed += bytes;
 	return true;
 }
@@ -1553,21 +1575,12 @@ fn void DeltaNetExecution.release_reservation_budget(&self, usz bytes)
 	assert(self.reservation_metadata_committed >= bytes,
 		"reservation budget accounting underflow");
 	self.reservation_metadata_committed -= bytes;
+	self.release_metadata_charge(bytes);
 }
 
 fn bool DeltaNetExecution.reserve_stage_graph_budget(&self, usz bytes)
 {
-	usz host_bytes = self.host.retained_bytes_unlocked();
-	if (host_bytes > self.config.max_metadata_bytes) return false;
-	usz available = self.config.max_metadata_bytes - host_bytes;
-	usz graph_storage_bytes;
-	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)) return false;
-	if (graph_storage_bytes > available) return false;
-	available -= graph_storage_bytes;
-	if (self.reservation_metadata_committed > available
-		|| self.staged_graph_bytes > available - self.reservation_metadata_committed
-		|| bytes > available - self.reservation_metadata_committed - self.staged_graph_bytes)
-	{ return false; }
+	if (!self.try_charge_metadata(bytes)) return false;
 	self.staged_graph_bytes += bytes;
 	return true;
 }
@@ -1584,6 +1597,7 @@ fn void DeltaNetExecution.release_stage_graph_budget(&self, usz bytes)
 {
 	assert(self.staged_graph_bytes >= bytes, "staged graph budget accounting underflow");
 	self.staged_graph_bytes -= bytes;
+	self.release_metadata_charge(bytes);
 }
 
 fn bool DeltaNetExecution.ensure_port_reservations(&self)
