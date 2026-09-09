@@ -187,6 +187,7 @@ struct DeltaNetStageReservation
 	bool interface_coordinator_owned;
 	bool observation_blocked;
 	usz graph_bytes;
+	bool graph_committed;
 }
 
 enum DeltaNetRetirementStatus : char
@@ -391,6 +392,7 @@ fn void DeltaNetStage.deinit(&self)
 	}
 	if (self.reservation && self.owns_reservation)
 	{
+		self.reservation.graph_committed = self.committed;
 		bool reservations_ok = delta_net_stage_reservation_release(
 			self.runtime, self.reservation
 		);

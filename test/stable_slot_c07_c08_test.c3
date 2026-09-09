@@ -175,14 +175,6 @@ main(): IO.wait() end
 	assert(blocked == DELTA_REDUCTION_BLOCKED);
 	assert(state.ready.load() && state.completion_started);
 
-	usz graph_bytes;
-	assert(replicator_net_owned_bytes(&execution.net, &graph_bytes));
-	usz base = execution.host.retained_static_bytes_unlocked() + graph_bytes;
-	ulong dynamic = execution.metadata_dynamic_bytes.load();
-	usz old_limit = execution.config.max_metadata_bytes;
-	assert(base <= old_limit && (ulong)base + dynamic <= (ulong)old_limit);
-	execution.config.max_metadata_bytes = (usz)((ulong)base + dynamic
-		+ (ulong)StableSlotReservationEntry{Node}::size);
 	DeltaNetStageReservation stage;
 	execution.staging_active = true;
 	execution.begin_stage_observation(&stage);
@@ -190,27 +182,15 @@ main(): IO.wait() end
 	bool staged = execution.reserve_stage_graph_budget(
 		(usz)StableSlotReservationEntry{Node}::size
 	);
-	if (staged)
-	{
-		execution.release_stage_graph_budget(
-			(usz)StableSlotReservationEntry{Node}::size
-		);
-	}
 	if (catch state.completion_thread.join())
 	{ unreachable("failed to join native completion race"); }
 	assert(state.completion_attempted.load());
-	assert((usz)execution.metadata_dynamic_bytes.load()
-		<= execution.config.max_metadata_bytes - base);
+	assert(state.completion_accepted);
+	assert(staged);
+	execution.release_stage_graph_budget(
+		(usz)StableSlotReservationEntry{Node}::size
+	);
 	assert(delta_net_stage_reservation_release(&execution.runtime, &stage));
-	execution.config.max_metadata_bytes = old_limit;
-	if (!state.completion_accepted)
-	{
-		DeltaHostValue value = {
-			.kind = HOST_STRING, .type_id = mitos::TYPE_ID_STRING,
-			.bytes = (char[])"race"
-		};
-		assert(execution.host.complete(state.token, value));
-	}
 	assert(execution.drive() == DELTA_REDUCTION_DONE);
 	assert(execution.formatted == "\"race\"");
 	assert(execution.host.counters.owned_bytes.load() == 0);

@@ -1,0 +1,37 @@
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages ......................... [PASS] (2.08ms)
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset ............... [PASS] (2.45ms)
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_reservations_are_mutex_safe_under_concurrent_pushes ...................... [PASS] (3.15ms)
+Testing delta_net_abstract_machine::stable_slot_budget_boundary_counts_sidecar_once ............................................................. [PASS] (959.40us)
+Testing delta_net_abstract_machine::stable_slot_c07_overflow_and_generation_boundaries_fail_atomically .......................................... [PASS] (95.61us)
+Testing delta_net_abstract_machine::stable_slot_c07_page_boundary_free_list_and_stable_addresses ................................................ [PASS] (213.56us)
+Testing delta_net_abstract_machine::stable_slot_c07_repeat_cycles_conserve_live_free_and_pages .................................................. [PASS] (4.02ms)
+Testing delta_net_abstract_machine::stable_slot_c08_issuer_and_token_exhaustion_preserve_ledger ................................................. [PASS] (65.23us)
+Testing delta_net_abstract_machine::stable_slot_c08_native_completion_races_stage_budget ........................................................ [PASS] (406.70ms)
+Testing delta_net_abstract_machine::stable_slot_execution_budget_includes_host_retained_bytes ................................................... [PASS] (1.26ms)
+Testing delta_net_abstract_machine::stable_slot_execution_budget_is_shared_across_lazy_services ................................................. [PASS] (1.24ms)
+
+11 tests run.
+
+Test Result: PASSED: 11 passed, 0 failed, 177 skipped.
+Program linked to executable '/tmp/mito-tsan-c08/testrun'.
+Launching /tmp/mito-tsan-c08/testrun --test-filter stable_slot_
+Program completed with exit code 0.

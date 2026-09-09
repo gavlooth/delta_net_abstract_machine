@@ -1,0 +1,19 @@
+cell-tail-008.mitos: exit=0 source_exists=False
+cell-tail-032.mitos: exit=0 source_exists=False
+cell-tail-128.mitos: exit=0 source_exists=False
+cell-nontail-008.mitos: exit=0 source_exists=False
+cell-nontail-032.mitos: exit=0 source_exists=False
+cell-nontail-128.mitos: exit=0 source_exists=False
+cases=6 failures=0
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=normal-uninterrupted-drive-to-host-boundary
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=487 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0
+host_boundary status=1 create_calls=1 finish_calls=1 registration_retain_callbacks=1 releases=0 registration_active=true registration_owner_live=true registration_internal_leases=1 diagnostic=
+observation_mode=normal-uninterrupted-drive-to-host-boundary
+initial nodes=8 ports=18 wires=9 completed_nat_input_nodes=0 functions=1 demands=1 branches=0 assertions=0 continuations=1 authority_live=0 authority_used=0 authority_released=0 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+suspended nodes=27 ports=60 wires=30 completed_nat_input_nodes=0 functions=3 demands=1 branches=0 assertions=2 continuations=3 authority_live=1 authority_used=0 authority_released=0 aliases=1 host_inflight=0 host_retained=1 host_owned_bytes=0
+final nodes=10 ports=14 wires=7 completed_nat_input_nodes=0 functions=0 demands=0 branches=0 assertions=0 continuations=0 authority_live=0 authority_used=0 authority_released=1 aliases=0 host_inflight=0 host_retained=0 host_owned_bytes=0
+result=42 status=0 steps=487 registration_owner_retain_callbacks=1 registration_active=true registration_owner_live=true registration_internal_leases=1 final_release_callbacks=1 suspended_resource_active=true suspended_owner_live=false suspended_internal_leases=2 final_resource_active=false final_owner_live=false final_internal_leases=0 host_submitted=2 host_completed=2 host_retired=2 host_cancelled=0 host_rejected=2 kernel_dispatches_current_field=0 device_steps=0

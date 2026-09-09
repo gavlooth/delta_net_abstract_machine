@@ -57,20 +57,29 @@ legal observation; they are not readiness signals.
   at `src/mitos_net_compile.c3:1280-1308`, image signature/type tables around 1309+;
   ordinary runtime dispatch must treat image metadata immutable.
 
-## Cells, effects, host completion
-- Cell authority/read/write/thaw/freeze transitions are in `src/mitos_net_effects.c3:19-62,
-  153-186` and value/effect handlers in `src/mitos_net_values.c3` (current callsites at
-  1025-1101, 1316-1500, 1728-1911). Track holder/authority state, alias/resource-root
-  ownership, cancellation and release separately from graph generations. Exact host-budget
-  branches are held for refresh.
+## Cells, effects, host completion and settled metadata budget
+
+- Cell authority/read/write/thaw/freeze transitions are in `src/mitos_net_effects.c3:19-62,153-186`
+  and value/effect handlers in `src/mitos_net_values.c3:1025-1101,1316-1500,1728-1911`.
+  Track holder/authority state, alias/resource-root ownership, cancellation and release
+  separately from graph generations. Exact Cell branches remain a refresh area.
 - `src/mitos_net_effects.c3:153-176` `effect_share` mutates aliases only on commit;
   `178-186` cancellation marks requests and either delegates host cancel or clears request
   state. `254-264` effect-plan commit writes staged wires and sets committed.
 - Host contract/state definitions: `src/mitos_net_host.c3:19-47,104-136` disposition,
-  callback/lifetime, completion/cancel/failure flags and counters. Completion/resource
-  lease publication families are at `540-544,572-603,761-809,885-892,996-1008`.
-  Graph-facing host APIs remain coordinator-only (`29-33`); callback completion is not a
-  graph publication event. Mutable host budget rows are intentionally not finalized.
+  callback/lifetime, completion/cancel/failure flags and counters. `host.c3:540-544,
+  572-603,761-809,885-892,895-909,911-933,996-1008` cover callback completion,
+  job selection, resource leases, `resource_value`, retirement/free, pump cancellation,
+  and counters. Graph-facing host APIs remain coordinator-only (`29-33`); callback
+  completion is not a graph publication event.
+- Settled metadata budget: `src/mitos_net_runtime.c3:1517-1553` atomic
+  `metadata_dynamic_bytes` charge/release CAS; `1555-1585` reservation and staged-graph
+  charges; `1588-1594` observation_allowed also rejects failed reservation/retirement
+  state; `1596-1600` graph budget release. Native completion charges share the atomic
+  ledger without host/arena mutexes (1555-1558), while coordinator reservation callers
+  require execution ownership/quiescence. Host budget rows are now current as of sealed
+  C08 source; no claim is made for later edits.
+
 
 ## Storage payload/data writers and versions
 - Identity: `src/mitos_storage.c3:30-52,168-178` StorageHandle/View runtime identity,

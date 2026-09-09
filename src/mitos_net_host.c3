@@ -317,7 +317,7 @@ fn bool delta_host_allocate_bytes(DeltaHostService* service, DeltaHostJob* job, 
  if (length > DELTA_HOST_MAX_VALUE_BYTES || (ulong)length > (ulong)DELTA_HOST_MAX_BYTES - owned) { return false; }
  if (!length) { *target = {}; return true; }
  if (!service.runtime || !service.runtime.execution
-  || !service.runtime.execution.try_charge_metadata(length)) { return false; }
+  || !service.runtime.execution.try_charge_native_metadata(length)) { return false; }
  // Workers can allocate these snapshots; the coordinator retires them.
  // A thread-local default allocator cannot own storage crossing that boundary.
  char[]? allocation = alloc::new_array_try(&allocators::LIBC_ALLOCATOR, char, (sz)length);
