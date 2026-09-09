@@ -748,6 +748,8 @@ fn void work_waiter_two_demands_register_two_waiters() @test
 		assert(waiter.dependency == edge.port);
 		assert(waiter.dependency_version == edge.version);
 		assert(waiter.epoch == seed.epoch);
+		assert(waiter.phase_version == 0 && !waiter.phase_two);
+		assert(waiter.metadata_version == waiter.epoch);
 	}
 	assert(delta_net_abstract_machine::validate_net(&net));
 }
@@ -891,6 +893,51 @@ fn void work_waiter_sweep_removes_only_erased_dependency() @test
 	DeltaWorkWaiter stale;
 	assert(!seed.waiter(seed.issued, 0, &stale));
 	assert(!seed.valid(seed.issued));
+}
+
+fn void work_waiter_phase_metadata_mismatch_drops_waiter() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef first = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef second = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 22);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(first).agent.practical.principal);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[1], net.nodes.get_ref(second).agent.practical.principal);
+	seed_blocked_demands[0] = array.auxiliaries[0];
+	seed_blocked_demands[1] = array.auxiliaries[1];
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.leaf = &seed_two_demand_probe,
+		.trusted_leaf = &seed_two_demand_probe,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = &credit,
+	};
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	usz waiter_total = 0;
+	assert(seed.waiters_registered(seed.issued, &waiter_total));
+	assert(waiter_total == 2);
+	seed.waiters[0].phase_version = 1;
+	seed.waiters[1].metadata_version = seed.epoch + 1;
+	usz removed = 0;
+	assert(seed.sweep_waiters(&removed));
+	assert(removed == 2, "Phase/metadata version mismatch must drop stale waiters");
+	assert(seed.waiters_registered(seed.issued, &waiter_total));
+	assert(waiter_total == 0);
 }
 
 fn void work_waiter_revoked_token_and_epoch_reject_inspection() @test

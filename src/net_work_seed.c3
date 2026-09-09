@@ -76,8 +76,12 @@ struct DeltaWorkDependency
 // (descriptor, dependency) edge, registered automatically during init.
 // Waiters never hold graph refs/claims, never authorize execution, and never
 // wake: they only name the exact stamped dependency a later phase must
-// recheck. phase_two is recorded for D05 revalidation (always false: the
-// seed path carries no phase source).
+// recheck. Phase/metadata association: the seed path has no live phase_two
+// source (reduction phase advances only during drive) and no image/type
+// version counter, so the authoritative D04 keys are explicit versions bound
+// at registration: phase_version 0 names the initial phase (phase_two false),
+// and metadata_version carries the bound journal epoch. Sweep requires exact
+// equality on both; any phase advance or epoch publication drops the waiter.
 struct DeltaWorkWaiter
 {
 	usz descriptor_index;
@@ -89,6 +93,8 @@ struct DeltaWorkWaiter
 	NetRef dependency;
 	ulong dependency_version;
 	ulong epoch;
+	ulong phase_version;
+	ulong metadata_version;
 	bool phase_two;
 }
 
@@ -433,6 +439,8 @@ fn bool seed_register_waiters(DeltaWorkSeedScratch* s, DeltaMutationJournal* jou
 				.dependency = edge.port,
 				.dependency_version = edge.version,
 				.epoch = journal.epoch,
+				.phase_version = 0,
+				.metadata_version = journal.epoch,
 				.phase_two = false,
 			};
 		}
@@ -955,7 +963,10 @@ fn bool DeltaWorkSeed.sweep_waiters(&self, usz* removed)
 			&& self.journal.stamp(MUTATION_PORT, waiter.dependency, &dependency_version)
 			&& node_version == waiter.node_version
 			&& port_version == waiter.port_version
-			&& dependency_version == waiter.dependency_version;
+			&& dependency_version == waiter.dependency_version
+			&& waiter.phase_version == 0
+			&& !waiter.phase_two
+			&& waiter.metadata_version == waiter.epoch;
 		if (!live) continue;
 		if (kept != i) self.waiters[(sz)kept] = *waiter;
 		kept++;

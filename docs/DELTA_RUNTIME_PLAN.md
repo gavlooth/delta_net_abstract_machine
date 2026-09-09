@@ -1117,14 +1117,22 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   Execution evidence: `gp-d03-seed-proof.txt` under the GP evidence directory;
   13-case focused `work_seed_` suite, 13-case Memcheck pass, and 246-test
   final-tree assurance with differential and mandatory stateful campaigns.
-- [x] **GP-D04 — Register bounded dependency waiters.** Associate blocked work
+- [ ] **GP-D04 — Register bounded dependency waiters (partial: registration/removal implemented, acceptance withheld).** Associate blocked work
   with generation-bearing dependencies and phase/metadata versions.
   Check: subscriptions are charged, deduplicated, removable on erasure and not
   semantic roots; capacity exhaustion has an explicit same-backend outcome.
-  Execution evidence: `gp-d04-waiter-proof.txt` under the GP evidence directory;
-  6-case focused `work_waiter_` suite, 19-case `work_seed_` suite (13 D03 + 6 D04),
-  both Memcheck passes, and 252-test final-tree assurance with differential and
-  mandatory stateful campaigns.
+  Status 2026-09-10: D05 research confirms no publisher-owned metadata/content
+  version covering type/image/handler mutations exists, so the checked
+  phase/metadata-version gate is not met. The invented `phase_version`/
+  `metadata_version` fields sourced from journal epoch/config identity do not
+  satisfy it. Waiter registration/removal evidence below is bounded partial
+  proof only, not acceptance. Prerequisite for acceptance (with D07/D08):
+  establish a publisher-owned metadata version updated by every relevant
+  mutation.
+  Bounded partial evidence: `gp-d04-waiter-proof.txt` under the GP evidence
+  directory; focused `work_waiter_` suite, `work_seed_` suite with no D03
+  regressions, Memcheck passes, and 252-test final-tree assurance with
+  differential and mandatory stateful campaigns (see evidence files).
 - [ ] **GP-D05 — Wake affected work instead of rescanning roots.** Propagate
   readiness changes and account for delegation/update work separately.
   Check: unrelated changes do not force whole-frontier reconstruction; lost

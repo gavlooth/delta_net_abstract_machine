@@ -4163,3 +4163,22 @@ Signature: openai-codex/gpt-6-astra
   job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — Correction: GP-D04 acceptance withheld pending metadata versioning
+
+- Correction: the 2026-09-10 00:40 entry above accepted GP-D04 and counted 29/78
+  packages (37.2%). That acceptance is withdrawn. D05 research confirms no
+  publisher-owned metadata/content version covering type/image/handler mutations
+  exists, so the D04 checked phase/metadata-version gate is not met. An invented
+  `phase_version`/`metadata_version` sourced from journal epoch/config identity
+  does not satisfy it.
+- What stands: waiter registration/removal implementation and its bounded evidence
+  (work_waiter_ focused suite, work_seed_ with no D03 regressions, Memcheck
+  passes, 252-test final-tree assurance with differential and mandatory stateful
+  campaigns, evidence files listed above) are retained as partial proof only.
+- Prerequisite for D04 acceptance (shared with D07/D08): establish a
+  publisher-owned metadata version updated by every relevant mutation.
+- Roadmap checkbox GP-D04 returned to unchecked with this qualification; package
+  count correction is Main's to reconcile.
+
+Signature: openai-codex/gpt-6-astra
