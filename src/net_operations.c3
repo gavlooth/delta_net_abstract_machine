@@ -164,9 +164,12 @@ fn bool practical_agent_take_storage(
   || !metadata.owner_count
   || count > usz::max / stride
   || metadata.byte_length != count * stride) return false;
+ mitos_storage::StorageHandle attached = mitos_storage::INVALID_STORAGE_HANDLE;
  if (mitos_storage::attach_owner(
-   &net.storage, source, &practical.storage
+   &net.storage, source, &attached
   ) != mitos_storage::StorageError.STORAGE_OK) return false;
+ net_mutation_touch_node(net, practical_ref);
+ practical.storage = attached;
  practical.storage_policy = metadata.copy_policy;
  practical.storage_count = count;
  practical.storage_stride = stride;
@@ -209,12 +212,14 @@ fn bool practical_agent_pair_can_drop(
 
 fn bool practical_agent_release_storage(
  Net* net,
+ NetRef practical_ref,
  PracticalAgent* practical
 ) @private
 {
  if (practical.storage == mitos_storage::INVALID_STORAGE_HANDLE) return true;
  if (mitos_storage::release(&net.storage, practical.storage)
    != mitos_storage::StorageError.STORAGE_OK) return false;
+ net_mutation_touch_node(net, practical_ref);
  practical.storage = mitos_storage::INVALID_STORAGE_HANDLE;
  practical.storage_policy = mitos::CopyPolicy.COPY_TRIVIAL;
  practical.storage_count = 0;
@@ -229,7 +234,8 @@ fn bool practical_agent_retire_storage(Net* net, NetRef practical_ref) @private
  if (!net || !net.nodes.contains_ref(practical_ref)) return false;
  Node* node = net.nodes.get_ref(practical_ref);
  if (!is_practical_agent_type(node.type)) return false;
- return practical_agent_release_storage(net, &node.agent.practical);
+ if (node.agent.practical.storage == mitos_storage::INVALID_STORAGE_HANDLE) return true;
+ return practical_agent_release_storage(net, practical_ref, &node.agent.practical);
 }
 
 
@@ -289,6 +295,8 @@ fn bool practical_agent_drop(Net* net, NetRef practical_ref)
 {
  if (!practical_agent_retire_storage(net, practical_ref)) return false;
  Node* node = net.nodes.get_ref(practical_ref);
+ if (node.agent.practical.auxiliaries.len || node.agent.practical.owns_text
+  || node.agent.practical.text.len) { net_mutation_touch_node(net, practical_ref); }
  practical_agent_free_allocations(net, node);
  return true;
 }
@@ -452,7 +460,9 @@ fn NetRef clone_port_value(Net* net, Port source, NetRef node_id) @private
 {
  source.node_id = node_id;
  source.wire_id = INVALID_NET_REF;
- return net.ports.push(source);
+ NetRef birth = net.ports.push(source);
+ net_mutation_touch_port(net, birth);
+ return birth;
 }
 
 fn NetRef clone_port(Net* net, NetRef source_port_id, NetRef node_id)
@@ -516,6 +526,10 @@ fn NetRef new_fan(Net* net, Polarity principal_polarity = PARENT)
   }},
   .type = FAN
  });
+ net_mutation_touch_node(net, node_id);
+ net_mutation_touch_port(net, principal);
+ net_mutation_touch_port(net, left);
+ net_mutation_touch_port(net, right);
  net.ports.get_ref(principal).node_id = node_id;
  net.ports.get_ref(left).node_id = node_id;
  net.ports.get_ref(right).node_id = node_id;
@@ -555,6 +569,8 @@ fn NetRef new_eraser(Net* net, Polarity principal_polarity = CHILD)
   .agent = { .eraser = { .principal = principal }},
   .type = ERASER
  });
+ net_mutation_touch_node(net, node_id);
+ net_mutation_touch_port(net, principal);
  net.ports.get_ref(principal).node_id = node_id;
  net_publish_eraser(net, node_id);
  return node_id;
@@ -585,6 +601,8 @@ fn NetRef new_replicator(Net* net, ulong level, long[] ordered_deltas,
  net_account_node_references_allocate(
   net, net.nodes.get_ref(node_id), (usz)ordered_deltas.len
  );
+ net_mutation_touch_node(net, node_id);
+ net_mutation_touch_port(net, principal);
  net.ports.get_ref(principal).node_id = node_id;
  foreach (idx, delta : ordered_deltas)
  {
@@ -603,6 +621,7 @@ fn NetRef new_replicator(Net* net, ulong level, long[] ordered_deltas,
    },
    .polarity = opposite_polarity(principal_polarity)
   });
+  net_mutation_touch_port(net, auxiliaries[idx]);
  }
  return node_id;
 }
@@ -647,6 +666,8 @@ fn NetRef new_practical_agent(
  net_account_node_references_allocate(
   net, net.nodes.get_ref(node_id), arity
  );
+ net_mutation_touch_node(net, node_id);
+ net_mutation_touch_port(net, principal);
  net.ports.get_ref(principal).node_id = node_id;
  foreach (index, &auxiliary : auxiliaries)
  {
@@ -662,6 +683,7 @@ fn NetRef new_practical_agent(
    },
    .polarity = opposite_polarity(principal_polarity)
   });
+  net_mutation_touch_port(net, *auxiliary);
  }
  return node_id;
 }
@@ -681,11 +703,14 @@ fn NetRef new_interface(Net* net, InterfacePortType type, String name)
  });
  Maybe{String} optional_name;
  if (type == FREE_VARIABLE) optional_name.set(name);
- return net.interfaces.push({
+ net_mutation_touch_port(net, port);
+ NetRef interface_id = net.interfaces.push({
   .type = type,
   .name = optional_name,
   .port = port
  });
+ net_mutation_touch_interface(net, interface_id);
+ return interface_id;
 }
 
 fn NetRef connect(Net* net, NetRef port_a, NetRef port_b)
@@ -697,7 +722,10 @@ fn NetRef connect(Net* net, NetRef port_a, NetRef port_b)
   "A wire must connect one parent port and one child port");
  assert(!net.wires.contains_ref(a.wire_id), "First port is already connected");
  assert(!net.wires.contains_ref(b.wire_id), "Second port is already connected");
+ net_mutation_touch_port(net, port_a);
+ net_mutation_touch_port(net, port_b);
  NetRef wire_id = net.wires.push({ .a = port_a, .b = port_b });
+ net_mutation_touch_wire(net, wire_id);
  net.ports.get_ref(port_a).wire_id = wire_id;
  net.ports.get_ref(port_b).wire_id = wire_id;
  return wire_id;
@@ -706,6 +734,9 @@ fn NetRef connect(Net* net, NetRef port_a, NetRef port_b)
 fn void disconnect(Net* net, NetRef wire_id)
 {
  Wire wire = net.wires.get(wire_id);
+ net_mutation_touch_wire(net, wire_id);
+ net_mutation_touch_port(net, wire.a);
+ net_mutation_touch_port(net, wire.b);
  Port* a = net.ports.get_ref(wire.a);
  Port* b = net.ports.get_ref(wire.b);
  assert(a.wire_id == wire_id && b.wire_id == wire_id,
@@ -740,6 +771,12 @@ fn NetRef splice(Net* net, NetRef port_a, NetRef port_b)
 
  NetRef external_a = other_endpoint(net, wire_a_id, port_a);
  NetRef external_b = other_endpoint(net, wire_b_id, port_b);
+ net_mutation_touch_wire(net, wire_a_id);
+ net_mutation_touch_wire(net, wire_b_id);
+ net_mutation_touch_port(net, port_a);
+ net_mutation_touch_port(net, port_b);
+ net_mutation_touch_port(net, external_a);
+ net_mutation_touch_port(net, external_b);
  Wire* wire_a = net.wires.get_ref(wire_a_id);
  if (wire_a.a == port_a)
  {
@@ -762,6 +799,7 @@ fn bool destroy_node_record(Net* net, NetRef node_id)
  Node* node = net.nodes.get_ref(node_id);
  if (node.type == REPLICATOR)
  {
+  net_mutation_touch_node(net, node_id);
   net_account_node_payload_free(net, node);
   mem::free(node.agent.replicator.auxiliaries);
  }
@@ -770,10 +808,10 @@ fn bool destroy_node_record(Net* net, NetRef node_id)
  {
   return false;
  }
+ net_mutation_touch_node(net, node_id);
  net.nodes.erase(node_id);
  return true;
 }
-
 fn void destroy_port(Net* net, NetRef port_id) @private
 {
  Port* port = net.ports.get_ref(port_id);
@@ -784,6 +822,7 @@ fn void destroy_port(Net* net, NetRef port_id) @private
    "Port wire back-reference does not agree");
   disconnect(net, port.wire_id);
  }
+ net_mutation_touch_port(net, port_id);
  net.ports.erase(port_id);
 }
 
@@ -795,12 +834,12 @@ fn bool destroy_node_with_claim(
 	stable_slot_arena::SlotState{Node} state = net.nodes.state_of(node_id);
 	if (state == SLOT_STATE_CLAIMED && !claimed) return false;
 	if (state != SLOT_STATE_LIVE && !(claimed && state == SLOT_STATE_CLAIMED)) return false;
-	Node* stored = net.nodes.get_ref(node_id);
-	if (is_practical_agent_type(stored.type)
-		&& !practical_agent_release_storage(net, &stored.agent.practical))
-	{
-		return false;
-	}
+ Node* stored = net.nodes.get_ref(node_id);
+ if (is_practical_agent_type(stored.type)
+  && stored.agent.practical.storage != mitos_storage::INVALID_STORAGE_HANDLE)
+ {
+  if (!practical_agent_release_storage(net, node_id, &stored.agent.practical)) return false;
+ }
 	Node node = *stored;
 	switch (node.type)
 	{
@@ -823,8 +862,9 @@ fn bool destroy_node_with_claim(
 		{ destroy_port(net, auxiliary); }
 		if (!practical_agent_drop(net, node_id)) return false;
 	}
-	if (claimed && !net.nodes.retire_claimed(node_id)) return false;
-	return net.nodes.erase(node_id);
+ net_mutation_touch_node(net, node_id);
+ if (claimed && !net.nodes.retire_claimed(node_id)) return false;
+ return net.nodes.erase(node_id);
 }
 
 fn bool destroy_node(Net* net, NetRef node_id)

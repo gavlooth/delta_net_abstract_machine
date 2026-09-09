@@ -224,6 +224,9 @@ struct Net
  usz node_payload_bytes;
  bool node_payload_bytes_accounted;
  DeltaEraserWork* eraser_work;
+ // GP-D02 borrowed sidecar. Set only while a producer batch is active
+ // (journal begin/finish manage the borrow); Net never owns or frees it.
+ DeltaMutationJournal* mutations;
  mitos_storage::StorageRuntime storage;
 }
 

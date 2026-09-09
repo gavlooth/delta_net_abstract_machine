@@ -903,6 +903,7 @@ fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* valu
    char[] bytes = allocation;
    bytes[..] = value.bytes[..];
    PracticalAgent* p = &runtime.net.nodes.get_ref(node).agent.practical;
+   net_mutation_touch_node(runtime.net, node);
    p.text = (String)bytes; p.owns_text = true;
    net_account_node_payload_allocate(runtime.net, runtime.net.nodes.get_ref(node), (usz)bytes.len);
    string_stage.committed = true;

@@ -1,0 +1,21 @@
+GP-D02 host stable-publication evidence — 2026-09-09
+
+Implemented optional execution-owned mutation journal for Node, Port, Wire and Interface slots. Existing generations are touched before writes/retirement; births after successful allocation. Publication coalesces each touched slot, preserves generation and same-generation boundary changes, and emits only after coordinator cleanup and validation. Failed publication is marked unsuccessful; private birth+abort has no event. Sink refusal retains unacknowledged records and blocks the next batch. Recording and delivery do not allocate. Journal growth admits old-plus-new backing against execution workspace credit. Worker records are touched before wake; publication follows join, retirement and settlement.
+
+Reproduction identity: gp-d02-identity.txt hashes the compiler, all affected sources, tests, project configuration and assurance entrypoint. gp-d02-assurance-raw.txt retains supervised output including failed/repaired runs in order; its last campaign is final-tree acceptance. gp-d02-memcheck-raw.txt retains the final repeated Memcheck run. Commands use project defaults except explicit filter/worker selections; runtime tests set workers to 1 and 4 with the observer enabled. No environment overrides or Vulkan observer capability were enabled.
+
+Commands and observed results:
+1. /home/heefoo/.c3/c3c test --test-filter mutation_
+   Final run: four passed, zero failed, 229 skipped. Exercises exact rewire/reuse and untouched stamp, refusal/retry without replay or allocation, private abort, exact growth peak/refusal, epoch exhaustion, Cell/spread/arithmetic through CPU1/CPU4, and retained native completion/refusal/retry. Runtime sinks validate graph structure and reject reentrant drive/teardown.
+2. bash scripts/run-assurance.sh (supervised gp-d02-assurance)
+   Final-tree run (including charged host-pump validation): 233 passed, zero failed; differential campaign and stateful campaign passed. Mandatory stateful coverage: arithmetic, effect_abort, effect_multi, effect_parallel, storage_string, storage_record. Supervised process exited zero after 4m6s.
+3. valgrind --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite,indirect build/testrun --test-filter mutation_
+   Four passed. 211,523 allocations/frees; 80,135,110 bytes allocated; zero bytes/blocks at exit; zero errors.
+
+Negative evidence and repairs:
+- Delegated edits accidentally removed closing braces, local bindings, reference accounting/polarity initialization and the post-worker coordinator reacquisition. Compared affected diffs to parent and restored original semantics before acceptance.
+- First assurance: 218 passed, 15 failed, all storage attachment. Main's staged attachment output used the zero default rather than INVALID_STORAGE_HANDLE. Explicit sentinel initialization restored attach_owner's required output precondition; focused ownership test passed, then full assurance passed.
+- Test fixtures initially used wrong eraser polarity, a semicolon rejected by Mitos, and expected frozen Cell conversion rather than retirement; corrected to the existing language/lifecycle contract.
+- ReviewMutationCpu identified the missing coordinator reacquisition; restored unconditionally after join, preserving caller lease ownership. ReviewMutationCore's reuse warning was not applied: dirty entries return before the published-generation assertion; the exact delete/reuse regression passes.
+
+Scope: host graph publication mechanism, not incremental work discovery or a performance claim. Existing discovery remains unchanged. Observed execution rejects unsupported raw/untrusted/Vulkan combinations rather than silently losing events. Metadata subscriptions and indexed notifications remain D04/D07/D08/H obligations; no indexed backend is claimed verified by these new notification tests. Complete route assurance retains its existing bounded scope. No temporary instrumentation or throwaway source remains.

@@ -265,6 +265,15 @@ fn bool delta_cpu_claim(Net* net, DeltaCpuJob* job) @private
  }
  return true;
 }
+fn void delta_cpu_touch_job(Net* net, DeltaCpuJob* job) @private
+{
+ foreach (reference : job.nodes[:job.node_count])
+  net_mutation_touch_node(net, reference);
+ foreach (reference : job.ports[:job.port_count])
+  net_mutation_touch_port(net, reference);
+ foreach (reference : job.wires[:job.wire_count])
+  net_mutation_touch_wire(net, reference);
+}
 
 fn usz delta_cpu_port_index(DeltaCpuJob* job, NetRef ref) @private
 {
@@ -424,6 +433,7 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
   if (!coordinator) delta_serial_coordinator_end(pool.net);
   return -1;
  }
+ foreach (&job : pool.jobs[:pool.count]) delta_cpu_touch_job(pool.net, job);
  // Publish admitted jobs before waking workers; the coordinator performs no
  // graph observation, allocation, or callback until every participant joins.
  delta_serial_coordinator_end(pool.net);
@@ -441,10 +451,22 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
  {
   delta_cpu_release(pool.net, job);
   // Retirement/reuse happens only after every observer has joined.
-  for (usz i = 0; i < job.wire_count; i++) if (job.dead_wires[i]) pool.net.wires.erase(job.wires[i]);
-  for (usz i = 0; i < job.internal_ports; i++) pool.net.ports.erase(job.ports[i]);
+  for (usz i = 0; i < job.wire_count; i++)
+  {
+   if (!job.dead_wires[i]) continue;
+   net_mutation_touch_wire(pool.net, job.wires[i]);
+   pool.net.wires.erase(job.wires[i]);
+  }
+  for (usz i = 0; i < job.internal_ports; i++)
+  {
+   net_mutation_touch_port(pool.net, job.ports[i]);
+   pool.net.ports.erase(job.ports[i]);
+  }
   foreach (reference : job.nodes[:job.node_count])
+  {
+   net_mutation_touch_node(pool.net, reference);
    (void)destroy_node_record(pool.net, reference);
+  }
   if (job.type == FAN) { result.counters.beta++; }
   else if (job.type == REPLICATOR) { result.counters.unpaired_decay++; }
   else { result.counters.eraser_eraser++; }

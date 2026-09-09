@@ -876,8 +876,9 @@ or handwritten leaf-only benchmark may substitute for that result.
 
 Status: **implementation in progress**. GP-A and GP-B specification deliverables
 are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
-GP-D01's source-owner inventory is accepted; GP-D02 through GP-J remain
-unimplemented/unaccepted. Checked packages do not imply whole-process heap
+GP-D01's source-owner inventory and GP-D02's host stable-publication mechanism
+are accepted; GP-D03 through GP-J remain unimplemented/unaccepted.
+Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
 Evidence: `.agents/evidence/gp/baseline/`, `contracts/GP-B-corrected.md`,
@@ -1101,9 +1102,13 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   node kind/value changes, templates, sharing, erasure, handlers, suspension,
   native completion and indexed import. Check: direct raw writes are included;
   an uninstrumented mutation path is a release blocker, not a cache exception.
-- [ ] **GP-D02 — Establish stable-boundary mutation notifications.** Emit
+- [x] **GP-D02 — Establish stable-boundary mutation notifications.** Emit
   changes only after a completed, validated rewrite publication. Check: aborted
   staging emits no runnable work and successful changes cannot be silently lost.
+  Host execution evidence: `gp-d02-publication-proof.txt` under the GP evidence
+  directory; 233-test final-tree assurance and four focused Memcheck cases pass.
+  Optional observation rejects unsupported raw/Vulkan paths; indexed integration
+  and metadata subscriptions remain explicit D07/D08/H obligations.
 - [ ] **GP-D03 — Seed work once from the executable image.** Build initial
   dependency/admissibility state using current graph semantics. Check: all
   originally eligible work is discoverable; definitions are not source-evaluated

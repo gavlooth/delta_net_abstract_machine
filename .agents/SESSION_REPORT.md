@@ -4032,3 +4032,47 @@ Signature: openai-codex/gpt-6-astra
   No runtime/backend capability, scaling or performance claim is added.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 21:03 +03:00 — D02 host stable-publication mechanism
+
+- Objective/workspace: continue the approved GP roadmap in Mitos using parallel
+  task ownership, preserving graph semantics and explicit resource lifetimes.
+- Implemented an optional execution-owned per-slot mutation journal, admitted
+  old-plus-new backing, generation/connectivity stamps, coalesced changes and
+  retryable non-lossy delivery. Instrumented core/practical rewrites, CPU joined
+  retirement and host completion. Observer callbacks run after cleanup and
+  charged validation, outside mutation leases; private aborts emit no event and
+  failed publications cannot advertise runnable success. Reentrant drive and
+  teardown are rejected while a sink borrows journal entries.
+- Coverage: D02 host mechanism accepted, **24/76 roadmap packages (31.6%)**.
+  This is package acceptance, not source-line coverage or completion of the
+  optimized scheduler. Existing discovery remains unchanged; observed raw,
+  untrusted and Vulkan combinations fail explicitly. Metadata subscriptions,
+  differential completeness and indexed integration remain D04/D07/D08/H work.
+- Verification: final-tree supervised `bash scripts/run-assurance.sh` passed
+  233 regressions, differential campaign and all six mandatory stateful
+  categories. `c3c test --test-filter mutation_` passed four focused cases:
+  rewire/reuse and delivery retry; private abort/exact credit/epoch exhaustion;
+  Cell/spread/arithmetic CPU1/CPU4; retained native completion without replay.
+  Final repeated Memcheck of those four cases reports zero errors, zero live
+  exit bytes/blocks, and 211,523 allocations matched by 211,523 frees.
+- Negative memory: delegated edits dropped braces, locals, original polarity/
+  reference accounting and a CPU coordinator reacquisition; repaired against
+  parent diff. Initial assurance's 15 storage failures arose from Main's new
+  attachment output using zero rather than INVALID_STORAGE_HANDLE; explicit
+  sentinel initialization restored the existing precondition. No quota increase,
+  test deletion or semantic exception was used. The review warning about reuse
+  was rejected because dirty-entry handling precedes the generation assertion;
+  exact same-batch reuse passes.
+- Evidence: `.agents/evidence/gp/gp-d02-publication-proof.txt`,
+  `gp-d02-assurance-raw.txt`, `gp-d02-memcheck-raw.txt` and
+  `gp-d02-identity.txt` preserve commands, final-source/compiler identities,
+  configurations and raw results. Assurance was rerun after the final host-pump
+  validation change. No temporary instrumentation remains.
+- Checkpoint/next: continue GP-D03 seed-once executable-image work, then bounded
+  subscriptions and wake propagation under the existing B contract. Do not
+  replace the independent reference or claim incremental discovery, CPU scaling,
+  Vulkan benefit or full backend acceptance from this notification mechanism.
+  No running validation job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

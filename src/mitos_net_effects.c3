@@ -471,6 +471,7 @@ fn DeltaLeafResult delta_net_handle_rule(DeltaNetRuntime* runtime, NetRef operat
  NetRef returned = delta_net_effect_agent(&plan, NET_OPERATION_AGENT, 4, runtime.image.handler_return);
  if (scope == INVALID_NET_REF || returned == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  PracticalAgent* h = &net.nodes.get_ref(scope).agent.practical;
+ net_mutation_touch_node(net, scope);
  h.effect_epoch = runtime.next_origin++;
  PracticalAgent* ret = &net.nodes.get_ref(returned).agent.practical;
  NetRef continuation = delta_net_stage_continuation(runtime, &plan.stage, returned, 0, 3);
@@ -930,6 +931,7 @@ fn DeltaLeafResult delta_net_resume_rule(DeltaNetRuntime* runtime, NetRef operat
    NetRef fresh = delta_net_effect_agent(&plan, NET_HANDLER_SCOPE_AGENT, old.auxiliaries.len, (uint)old.descriptor);
    if (fresh == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
    PracticalAgent* next = &net.nodes.get_ref(fresh).agent.practical;
+   net_mutation_touch_node(net, fresh);
    next.effect_epoch = old.effect_epoch;
    for (usz slot = 0; slot < old.auxiliaries.len; slot++)
    {
@@ -1112,6 +1114,8 @@ fn DeltaLeafResult delta_net_cell_rule(DeltaNetRuntime* runtime, NetRef operatio
  plan.take(p.principal, invoke.principal);
  if (!ordinal)
  {
+  if (!net_mutation_reserve_growth(net, 0, 1, 1, 1))
+  { return delta_net_rule_error(runtime, "Could not reserve Cell ownership root notification", op.span); }
   if (!delta_net_stage_precharge_growth(&plan.stage, 0, 1, 0, 1))
   { return delta_net_rule_error(runtime, "Could not precharge Cell ownership root", op.span); }
   if (!net.interfaces.try_reserve(1) || !net.ports.try_reserve(1))
@@ -1314,15 +1318,21 @@ fn void delta_net_cell_release_holder(DeltaNetRuntime* runtime, DeltaNetAuthorit
  NetRef principal = node.agent.practical.principal;
  NetRef content = node.agent.practical.auxiliaries[0];
  NetRef wire = net.ports.get_ref(principal).wire_id;
- if (net.wires.contains_ref(wire)) { disconnect(net, wire); }
+ if (net.wires.contains_ref(wire)) { net_mutation_touch_wire(net, wire); net_mutation_touch_port(net, principal); disconnect(net, wire); }
  if (net.interfaces.contains_ref(authority.root))
  {
+  NetRef root_port = net.interfaces.get_ref(authority.root).port;
+  net_mutation_touch_interface(net, authority.root);
+  net_mutation_touch_port(net, root_port);
   net.ports.erase(net.interfaces.get_ref(authority.root).port);
   net.interfaces.erase(authority.root);
  }
+ net_mutation_touch_port(net, principal);
  net.ports.erase(principal);
  net_account_node_payload_free(net, node);
  mem::free(node.agent.practical.auxiliaries);
+ net_mutation_touch_node(net, holder);
+ net_mutation_touch_port(net, content);
  if (delta_net_peer(net, content) == INVALID_NET_REF)
  {
   net.ports.erase(content);

@@ -85,6 +85,13 @@ fn bool delta_net_move_port(Net* net, NetRef from, NetRef to)
  Port* b = net.ports.get_ref(to);
  if (a.polarity != b.polarity || net.wires.contains_ref(b.wire_id)
   || delta_net_peer(net, from) == INVALID_NET_REF) return false;
+ // Admission precedes mutation: borrow is record-only and never observes
+ // partial wire state, so touches below stay ordered identity records.
+ if (!net_mutation_reserve_growth(net, 0, 0, 0)) return false;
+ NetRef wire_id = a.wire_id;
+ net_mutation_touch_wire(net, wire_id);
+ net_mutation_touch_port(net, from);
+ net_mutation_touch_port(net, to);
  Wire* wire = net.wires.get_ref(a.wire_id);
  if (wire.a == from) { wire.a = to; } else { wire.b = to; }
  b.wire_id = a.wire_id; a.wire_id = INVALID_NET_REF;
@@ -101,6 +108,10 @@ fn NetRef delta_net_new_agent(DeltaNetRuntime* runtime, AgentType type, usz arit
   delta_net_fail(runtime, "Could not precharge Delta value agent");
   return INVALID_NET_REF;
  }
+ // Journal growth is pre-admitted before arena reservation so a sibling
+ // delivery refusal blocks the mutation instead of stranding arena capacity.
+ if (!net_mutation_reserve_growth(net, 1, arity + 1, 0))
+ { delta_net_fail(runtime, "Could not reserve Delta value agent"); return INVALID_NET_REF; }
  if (!is_practical_agent_type(type) || arity > DELTA_NET_MAX_ALTERNATIVES + 3
   || !net.nodes.try_reserve(1) || !net.ports.try_reserve(arity + 1))
  {
@@ -116,13 +127,19 @@ fn NetRef delta_net_new_agent(DeltaNetRuntime* runtime, AgentType type, usz arit
  } } });
  PracticalAgent* p = &net.nodes.get_ref(result).agent.practical;
  Polarity polarity = type == NET_DEMAND_AGENT ? CHILD : PARENT;
- p.principal = net.ports.push({ .node_id = result, .wire_id = INVALID_NET_REF,
+ NetRef principal_birth = net.ports.push({ .node_id = result, .wire_id = INVALID_NET_REF,
   .slot = { .type = PRINCIPAL }, .polarity = polarity });
+ // Births touch after the successful push: private until publication, so the
+ // journal snapshots before=INVALID and the reducer reads the final after.
+ net_mutation_touch_node(net, result);
+ net_mutation_touch_port(net, principal_birth);
+ p.principal = principal_birth;
  foreach (i, &aux : auxiliaries)
  {
   *aux = net.ports.push({ .node_id = result, .wire_id = INVALID_NET_REF,
    .slot = { .type = AUXILIARY, .properties = { .has_value = true,
     .value = { .position = (usz)i } } }, .polarity = opposite_polarity(polarity) });
+  net_mutation_touch_port(net, *aux);
  }
  net_account_node_references_allocate(net, net.nodes.get_ref(result), arity);
  return result;
@@ -133,7 +150,10 @@ fn NetRef delta_net_new_eraser(DeltaNetRuntime* runtime, Polarity polarity = CHI
 {
  if (owner && !delta_net_stage_precharge_growth(owner, 1, 1, 0))
  { delta_net_fail(runtime, "Could not precharge Delta eraser"); return INVALID_NET_REF; }
- if (!runtime.net.nodes.try_reserve(1) || !runtime.net.ports.try_reserve(1))
+ // Birth recording lives in Core new_eraser; pre-admit here so refusal
+ // precedes arena reservation and preserves existing rollback ownership.
+ if (!net_mutation_reserve_growth(runtime.net, 1, 1, 0)
+  || !runtime.net.nodes.try_reserve(1) || !runtime.net.ports.try_reserve(1))
  {
   delta_net_fail(runtime, "Could not reserve Delta eraser"); return INVALID_NET_REF;
  }
@@ -145,6 +165,10 @@ fn NetRef delta_net_new_fan(DeltaNetRuntime* runtime, Polarity polarity = PARENT
 {
  if (owner && !delta_net_stage_precharge_growth(owner, 1, 3, 0))
  { delta_net_fail(runtime, "Could not precharge Delta fan"); return INVALID_NET_REF; }
+ // Birth recording lives in Core new_fan; pre-admit here so refusal
+ // precedes arena reservation and preserves existing rollback ownership.
+ if (!net_mutation_reserve_growth(runtime.net, 1, 3, 0))
+ { delta_net_fail(runtime, "Could not reserve Delta fan"); return INVALID_NET_REF; }
  if (!runtime.net.nodes.try_reserve(1) || !runtime.net.ports.try_reserve(3))
  {
   delta_net_fail(runtime, "Could not reserve Delta fan"); return INVALID_NET_REF;
@@ -164,6 +188,9 @@ fn NetRef delta_net_new_replicator(DeltaNetRuntime* runtime, usz arity,
  }
  if (owner && !delta_net_stage_precharge_growth(owner, 1, arity + 1, 0))
  { delta_net_fail(runtime, "Could not precharge Delta replicator"); return INVALID_NET_REF; }
+ // Journal growth is pre-admitted before arena reservation; see delta_net_new_agent.
+ if (!net_mutation_reserve_growth(net, 1, arity + 1, 0))
+ { delta_net_fail(runtime, "Could not reserve Delta replicator"); return INVALID_NET_REF; }
  if (!net.nodes.try_reserve(1) || !net.ports.try_reserve(arity + 1))
  {
   delta_net_fail(runtime, "Could not reserve Delta replicator"); return INVALID_NET_REF;
@@ -176,13 +203,18 @@ fn NetRef delta_net_new_replicator(DeltaNetRuntime* runtime, usz arity,
   .observable = observable, .origin = origin,
  } } });
  Replicator* p = &net.nodes.get_ref(result).agent.replicator;
- p.principal = net.ports.push({ .node_id = result, .wire_id = INVALID_NET_REF,
+ NetRef principal_birth = net.ports.push({ .node_id = result, .wire_id = INVALID_NET_REF,
   .slot = { .type = PRINCIPAL }, .polarity = polarity });
+ // Births touch after the successful push; see delta_net_new_agent.
+ net_mutation_touch_node(net, result);
+ net_mutation_touch_port(net, principal_birth);
+ p.principal = principal_birth;
  foreach (i, &aux : auxiliaries)
  {
   *aux = net.ports.push({ .node_id = result, .wire_id = INVALID_NET_REF,
    .slot = { .type = AUXILIARY, .properties = { .has_value = true,
     .value = { .position = (usz)i } } }, .polarity = opposite_polarity(polarity) });
+  net_mutation_touch_port(net, *aux);
  }
  net_account_node_references_allocate(net, net.nodes.get_ref(result), arity);
  return result;
@@ -265,6 +297,16 @@ fn bool delta_net_stage_precharge_growth(
 )
 {
 	if (!stage || !stage.runtime || !stage.runtime.execution) return true;
+	if (stage.runtime.net)
+	{
+		// Detached reservation slots already passed coordinator admission:
+		// transfer at current next_id with zero additional growth.
+		usz rn = stage.reservation ? 0 : nodes;
+		usz rp = stage.reservation ? 0 : ports;
+		usz rw = stage.reservation ? 0 : wires;
+		usz ri = stage.reservation ? 0 : interfaces;
+		if (!net_mutation_reserve_growth(stage.runtime.net, rn, rp, rw, ri)) return false;
+	}
 	usz growth = stage.runtime.net.nodes.additional_retained_bytes(nodes);
 	usz port_growth = stage.runtime.net.ports.additional_retained_bytes(ports);
 	usz wire_growth = stage.runtime.net.wires.additional_retained_bytes(wires);
@@ -580,11 +622,16 @@ fn bool delta_net_stage_spend_node(
 	Node value, NetRef* out
 )
 {
+	// Already-detached reservation slots use current next_id: charge only the
+	// already-spent position with zero additional growth, never the detached
+	// future slot twice. No-op without an active journal batch.
+	if (runtime && runtime.net && !net_mutation_reserve_growth(runtime.net, 0, 0, 0)) return false;
 	if (!reservation || !reservation.node_active || !out
 		|| !runtime.execution.node_reservations
 		|| !runtime.execution.node_reservations.spend(
 			&reservation.node_binding, &reservation.nodes, value, out))
 	{ return false; }
+	net_mutation_touch_node(runtime.net, *out);
 	return true;
 }
 
@@ -593,11 +640,14 @@ fn bool delta_net_stage_spend_port(
 	Port value, NetRef* out
 )
 {
+	// Same detached-slot transfer rule as nodes; see delta_net_stage_spend_node.
+	if (runtime && runtime.net && !net_mutation_reserve_growth(runtime.net, 0, 0, 0)) return false;
 	if (!reservation || !reservation.port_active || !out
 		|| !runtime.execution.port_reservations
 		|| !runtime.execution.port_reservations.spend(
 			&reservation.port_binding, &reservation.ports, value, out))
 	{ return false; }
+	net_mutation_touch_port(runtime.net, *out);
 	return true;
 }
 
@@ -794,16 +844,22 @@ fn NetRef delta_net_stage_connect(
 	Port* b = net.ports.get_ref(port_b);
 	if (!a || !b || a.polarity == b.polarity || net.wires.contains_ref(a.wire_id)
 		|| net.wires.contains_ref(b.wire_id)) return INVALID_NET_REF;
-	Wire value = { .a = port_a, .b = port_b };
-	NetRef wire = {};
-	if (!reservation.wire_active || !runtime.execution
-		|| !runtime.execution.wire_reservations
-		|| !runtime.execution.wire_reservations.spend(
-			&reservation.wire_binding, &reservation.wires, value, &wire))
-	{ return INVALID_NET_REF; }
-	a.wire_id = wire;
-	b.wire_id = wire;
-	return wire;
+ Wire value = { .a = port_a, .b = port_b };
+ NetRef wire = {};
+ // Detached wire slots transfer like nodes/ports; admit at current next_id.
+ if (!net_mutation_reserve_growth(net, 0, 0, 0)) return INVALID_NET_REF;
+ if (!reservation.wire_active || !runtime.execution
+  || !runtime.execution.wire_reservations
+  || !runtime.execution.wire_reservations.spend(
+   &reservation.wire_binding, &reservation.wires, value, &wire))
+ { return INVALID_NET_REF; }
+ // Wire birth touches after spend; endpoints touch before their backref write.
+ net_mutation_touch_wire(net, wire);
+ net_mutation_touch_port(net, port_a);
+ net_mutation_touch_port(net, port_b);
+ a.wire_id = wire;
+ b.wire_id = wire;
+ return wire;
 }
 
 
@@ -848,6 +904,8 @@ fn bool delta_net_prepare_finish(DeltaNetRuntime* runtime, NetRef operation, Del
  finish.erasers = allocation;
  finish.call = finish.stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 3, 0, 0, runtime.image.return_call, &finish.stage));
  if (finish.call == INVALID_NET_REF) { return false; }
+ // Same-generation field update on a live staged birth: touch before the write.
+ net_mutation_touch_node(net, finish.call);
  net.nodes.get_ref(finish.call).agent.practical.semantic_id = op.span ? op.span : p.semantic_id;
  foreach (&eraser : finish.erasers)
  {
@@ -1075,6 +1133,8 @@ fn NetRef delta_net_stage_wrappers(DeltaNetStage* stage, DeltaNetAssignment[] as
   NetRef wrapper = stage.keep(delta_net_new_agent(stage.runtime, NET_BRANCH_AGENT, 1,
    type_id, (long)assignment.origin, 0, stage));
   if (wrapper == INVALID_NET_REF) { return INVALID_NET_REF; }
+  // Same-generation role fill on a staged birth: touch before the write.
+  net_mutation_touch_node(stage.runtime.net, wrapper);
   stage.runtime.net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
   wrappers[i] = wrapper;
  }
@@ -1319,23 +1379,25 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   if (copy == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
   PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
   NetRef principal = target.principal;
-  NetRef[] auxiliaries = target.auxiliaries;
+ NetRef[] auxiliaries = target.auxiliaries;
+ // Staged birth field fill after push: touch before overwriting the birth.
+ net_mutation_touch_node(net, copy);
   *target = *p;
   target.principal = principal;
-  target.auxiliaries = auxiliaries;
-  target.storage = mitos_storage::INVALID_STORAGE_HANDLE;
-  target.owns_text = false;
-  target.text = "";
-  if (p.owns_text && !(move_text && copy_slot == &copies[0]))
-  {
-   char[]? text_allocation = alloc::alloc_array_try(mem, char, p.text.len);
-   if (catch text_allocation) { return delta_net_rule_error(runtime, "Could not copy immutable String"); }
-   char[] text = text_allocation;
-   text[..] = ((char[])p.text)[..];
-   target.text = (String)text;
-   target.owns_text = true;
-   net_account_node_payload_allocate(net, net.nodes.get_ref(copy), text.len);
-  }
+ target.auxiliaries = auxiliaries;
+ target.storage = mitos_storage::INVALID_STORAGE_HANDLE;
+ target.owns_text = false;
+ target.text = "";
+ if (p.owns_text && !(move_text && copy_slot == &copies[0]))
+ {
+  char[]? text_allocation = alloc::alloc_array_try(mem, char, p.text.len);
+  if (catch text_allocation) { return delta_net_rule_error(runtime, "Could not copy immutable String"); }
+  char[] text = text_allocation;
+  text[..] = ((char[])p.text)[..];
+  target.text = (String)text;
+  target.owns_text = true;
+  net_account_node_payload_allocate(net, net.nodes.get_ref(copy), text.len);
+ }
   if (p.storage != mitos_storage::INVALID_STORAGE_HANDLE)
   {
    mitos_storage::StorageHandleResult cloned = mitos_storage::replicate(&net.storage, p.storage);
@@ -1348,19 +1410,24 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   usz port_index = (usz)index < pivot ? (usz)index : (usz)index + 1;
   NetRef port = port_index ? p.auxiliaries[port_index - 1] : p.principal;
   Polarity polarity = net.ports.get_ref(port).polarity;
-  NetRef child = stage.keep(count ? delta_net_new_replicator(
-   runtime, count, polarity, rep.delta_level, false, 0, &stage)
-   : delta_net_new_eraser(runtime, polarity, &stage));
-  *child_slot = child;
-  if (child == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  if (count)
+ NetRef child = stage.keep(count ? delta_net_new_replicator(
+  runtime, count, polarity, rep.delta_level, false, 0, &stage)
+  : delta_net_new_eraser(runtime, polarity, &stage));
+ *child_slot = child;
+ if (child == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+ if (count)
+ {
+  Replicator* child_rep = &net.nodes.get_ref(child).agent.replicator;
+  // Same-generation role/status fill on a staged birth: touch first.
+  net_mutation_touch_node(net, child);
+  child_rep.status = rep.status;
+  foreach (i, auxiliary : child_rep.auxiliaries)
   {
-   Replicator* child_rep = &net.nodes.get_ref(child).agent.replicator;
-   child_rep.status = rep.status;
-   foreach (i, auxiliary : child_rep.auxiliaries)
-   { net.ports.get_ref(auxiliary).slot.properties.value.delta_level = net.ports.get_ref(rep.auxiliaries[i]).slot.properties.value.delta_level; }
+   net_mutation_touch_port(net, auxiliary);
+   net.ports.get_ref(auxiliary).slot.properties.value.delta_level = net.ports.get_ref(rep.auxiliaries[i]).slot.properties.value.delta_level;
   }
  }
+}
  if (!delta_net_stage_precharge_growth(&stage, 0, 0, result.wires)
   || !net.wires.try_reserve(result.wires))
  { return delta_net_rule_error(runtime, "Could not reserve Delta sharing wires"); }
@@ -1370,7 +1437,11 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
  {
   ulong identity = p.effect_epoch;
   if (!identity) { identity = runtime.next_origin++; }
-  foreach (copy : copies) { net.nodes.get_ref(copy).agent.practical.effect_epoch = identity; }
+  foreach (copy : copies)
+  {
+   net_mutation_touch_node(net, copy);
+   net.nodes.get_ref(copy).agent.practical.effect_epoch = identity;
+  }
  }
  foreach (i, child : children)
  {
@@ -1382,7 +1453,7 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
    Replicator* child_rep = &net.nodes.get_ref(child).agent.replicator;
    foreach (j, copy : copies)
    {
-    PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
+  PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
     connect(net, child_rep.auxiliaries[j], port_index ? target.auxiliaries[port_index - 1] : target.principal);
    }
   }
@@ -1400,6 +1471,9 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   usz bytes = p.text.len;
   net_account_node_payload_free(net, source);
   net_account_node_payload_allocate(net, target, bytes);
+  // Live owner text transfer before retirement: touch both same-generation nodes.
+  net_mutation_touch_node(net, value);
+  net_mutation_touch_node(net, copies[0]);
   target.agent.practical.text = p.text;
   target.agent.practical.owns_text = true;
   p.owns_text = false;
@@ -1787,25 +1861,28 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
   }
   branches[i] = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT,
    (usz)op.arity + 2, p.type_id, p.payload, p.descriptor, &stage));
-  if (branches[i] == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  identities[i].function = delta_net_stage_identity(runtime, &stage, &identities[i].value_port);
-  if (identities[i].function == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  identities[i].wrappers_start = stage.used;
-  net.nodes.get_ref(branches[i]).agent.practical.semantic_id = op.span ? op.span : p.semantic_id;
-  foreach (assignment : common[:common_count])
-  {
-   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT,
-    1, 0, (long)assignment.origin, 0, &stage));
-   if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-   net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
-  }
-  foreach (assignment : assignments[:used])
-  {
-   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT,
-    1, 0, (long)assignment.origin, 0, &stage));
-   if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-   net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
-  }
+ if (branches[i] == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+ identities[i].function = delta_net_stage_identity(runtime, &stage, &identities[i].value_port);
+ if (identities[i].function == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+ identities[i].wrappers_start = stage.used;
+ net_mutation_touch_node(net, branches[i]);
+ net.nodes.get_ref(branches[i]).agent.practical.semantic_id = op.span ? op.span : p.semantic_id;
+ foreach (assignment : common[:common_count])
+ {
+  NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT,
+   1, 0, (long)assignment.origin, 0, &stage));
+  if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+  net_mutation_touch_node(net, wrapper);
+  net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
+ }
+ foreach (assignment : assignments[:used])
+ {
+  NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT,
+   1, 0, (long)assignment.origin, 0, &stage));
+  if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+  net_mutation_touch_node(net, wrapper);
+  net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
+ }
  }
  if (!delta_net_stage_precharge_growth(&stage, 0, 0, result.wires)
   || !net.wires.try_reserve(result.wires))
@@ -2298,35 +2375,38 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
   if (value == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  }
  usz wrappers_start = stage.used;
- for (usz i = 0; i < extra; i++)
- {
-  ulong origin = result_kind == REPLICATOR ? op.origin : assignments[i].origin;
-  NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, (uint)result_type, (long)origin, 0, &stage));
-  if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  net.nodes.get_ref(wrapper).agent.practical.occurrence_order = result_kind == REPLICATOR ? i : assignments[i].branch;
- }
- usz erasers_start = stage.used;
- for (usz i = 0; i < discard_count; i++)
- {
-  if (stage.keep(delta_net_new_eraser(runtime, CHILD, &stage)) == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
- }
+for (usz i = 0; i < extra; i++)
+{
+ ulong origin = result_kind == REPLICATOR ? op.origin : assignments[i].origin;
+ NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, (uint)result_type, (long)origin, 0, &stage));
+ if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+ net_mutation_touch_node(net, wrapper);
+ net.nodes.get_ref(wrapper).agent.practical.occurrence_order = result_kind == REPLICATOR ? i : assignments[i].branch;
+}
+usz erasers_start = stage.used;
+for (usz i = 0; i < discard_count; i++)
+{
+ if (stage.keep(delta_net_new_eraser(runtime, CHILD, &stage)) == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+}
  if (!delta_net_stage_precharge_growth(&stage, 0, 0, result.wires)
   || !net.wires.try_reserve(result.wires))
  { return delta_net_rule_error(runtime, "Could not reserve Delta result wires", op.span); }
  NetRef[] wrappers = stage.nodes[wrappers_start:extra];
  usz erasers_used = 0;
- if (result_kind == REPLICATOR)
+if (result_kind == REPLICATOR)
+{
+ Replicator* spread = &net.nodes.get_ref(value).agent.replicator;
+ foreach (i, wrapper : wrappers)
  {
-  Replicator* spread = &net.nodes.get_ref(value).agent.replicator;
-  foreach (i, wrapper : wrappers)
-  {
-   PracticalAgent* branch = &net.nodes.get_ref(wrapper).agent.practical;
-   NetRef branch_value = delta_net_value_at(net, p.auxiliaries[i]);
-   branch.type_id = (uint)delta_net_value_type(net, branch_value);
-   (void)delta_net_move_port(net, p.auxiliaries[i], branch.auxiliaries[0]);
-   connect(net, branch.principal, spread.auxiliaries[i]);
-  }
+  PracticalAgent* branch = &net.nodes.get_ref(wrapper).agent.practical;
+  NetRef branch_value = delta_net_value_at(net, p.auxiliaries[i]);
+  // Same-generation type fill on a staged birth: touch before the write.
+  net_mutation_touch_node(net, wrapper);
+  branch.type_id = (uint)delta_net_value_type(net, branch_value);
+  (void)delta_net_move_port(net, p.auxiliaries[i], branch.auxiliaries[0]);
+  connect(net, branch.principal, spread.auxiliaries[i]);
  }
+}
  else if (op.kind == NET_GATHER)
  {
   PracticalAgent* array = &net.nodes.get_ref(value).agent.practical;
@@ -2447,7 +2527,8 @@ fn DeltaLeafResult delta_net_value_rule(Net* net, NetRef incoming, bool commit, 
   mitos::TypeId actual = delta_net_value_type(net, child);
   if (actual && node.agent.practical.type_id != (uint)actual)
   {
-   if (commit) { node.agent.practical.type_id = (uint)actual; }
+   // Same-generation type certification on a live node: touch before the write.
+   if (commit) { net_mutation_touch_node(net, reference); node.agent.practical.type_id = (uint)actual; }
    return { .status = DELTA_LEAF_REWRITE, .demand_port = INVALID_NET_REF };
   }
  }
@@ -2477,28 +2558,32 @@ fn DeltaLeafResult delta_net_observable_share(DeltaNetRuntime* runtime, NetRef v
   if (stage.keep(delta_net_new_replicator(runtime, arity, PARENT, source.delta_level, true, source.origin, &stage)) == INVALID_NET_REF)
   { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  }
- for (usz i = 0; i < arity; i++)
+for (usz i = 0; i < arity; i++)
+{
+ NetRef child = stage.keep(count ? delta_net_new_replicator(runtime, count, CHILD, rep.delta_level, false, 0, &stage) : delta_net_new_eraser(runtime, CHILD, &stage));
+ if (child == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+ if (count)
  {
-  NetRef child = stage.keep(count ? delta_net_new_replicator(runtime, count, CHILD, rep.delta_level, false, 0, &stage) : delta_net_new_eraser(runtime, CHILD, &stage));
-  if (child == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-  if (count)
+  Replicator* fresh = &net.nodes.get_ref(child).agent.replicator;
+  net_mutation_touch_node(net, child);
+  fresh.status = rep.status;
+  foreach (j, aux : fresh.auxiliaries)
   {
-   Replicator* fresh = &net.nodes.get_ref(child).agent.replicator;
-   fresh.status = rep.status;
-   foreach (j, aux : fresh.auxiliaries)
-   { net.ports.get_ref(aux).slot.properties.value.delta_level = net.ports.get_ref(rep.auxiliaries[j]).slot.properties.value.delta_level; }
+   net_mutation_touch_port(net, aux);
+   net.ports.get_ref(aux).slot.properties.value.delta_level = net.ports.get_ref(rep.auxiliaries[j]).slot.properties.value.delta_level;
   }
  }
+}
 foreach (i, aux : source.auxiliaries)
 {
-  NetRef child = stage.nodes[count + (usz)i];
-  (void)delta_net_move_port(net, aux, delta_net_principal(net, child));
-  if (count)
-  {
-   foreach (j, output : net.nodes.get_ref(child).agent.replicator.auxiliaries)
-   { connect(net, output, net.nodes.get_ref(stage.nodes[j]).agent.replicator.auxiliaries[i]); }
-  }
+ NetRef child = stage.nodes[count + (usz)i];
+ (void)delta_net_move_port(net, aux, delta_net_principal(net, child));
+ if (count)
+ {
+  foreach (j, output : net.nodes.get_ref(child).agent.replicator.auxiliaries)
+  { connect(net, output, net.nodes.get_ref(stage.nodes[j]).agent.replicator.auxiliaries[i]); }
  }
+}
  for (usz i = 0; i < count; i++)
  { (void)delta_net_move_port(net, rep.auxiliaries[i], net.nodes.get_ref(stage.nodes[i]).agent.replicator.principal); }
  stage.committed = true;
@@ -2693,23 +2778,27 @@ fn DeltaLeafResult delta_net_function_lift(DeltaNetRuntime* runtime, NetRef func
   PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
   NetRef principal = target.principal;
   NetRef[] captures = target.auxiliaries;
+  // Staged birth field fill after push: touch before overwriting the birth.
+  net_mutation_touch_node(net, copy);
   *target = *p;
   target.principal = principal;
   target.auxiliaries = captures;
   target.effect_epoch = p.effect_epoch ? p.effect_epoch : runtime.next_origin + 1;
   branches[i] = { .function = copy, .wrappers_start = stage.used, .assignment_count = used };
-  foreach (assignment : common[:common_count])
-  {
-   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, (uint)mitos::TYPE_ID_ANY, (long)assignment.origin, 0, &stage));
-   if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-   net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
-  }
-  foreach (assignment : assignments[:used])
-  {
-   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, p.type_id, (long)assignment.origin, 0, &stage));
-   if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
-   net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
-  }
+ foreach (assignment : common[:common_count])
+ {
+  NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, (uint)mitos::TYPE_ID_ANY, (long)assignment.origin, 0, &stage));
+  if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+  net_mutation_touch_node(net, wrapper);
+  net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
+ }
+ foreach (assignment : assignments[:used])
+ {
+  NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, p.type_id, (long)assignment.origin, 0, &stage));
+  if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+  net_mutation_touch_node(net, wrapper);
+  net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
+ }
  }
  if (!delta_net_stage_precharge_growth(&stage, 0, 0, wires)
   || !net.wires.try_reserve(wires))

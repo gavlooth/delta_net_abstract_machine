@@ -81,7 +81,11 @@ fn NetRef delta_net_stage_call(DeltaNetRuntime* runtime, DeltaNetStage* stage, N
  DeltaNetSignature* signature = &runtime.image.signatures[value.descriptor];
  usz ports = (usz)signature.parameters.len + (signature.internal ? (usz)1 : (usz)3);
  NetRef call = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, ports, 0, 0, signature.call_operation, stage));
- if (call != INVALID_NET_REF) { net.nodes.get_ref(call).agent.practical.semantic_id = signature.span; }
+ if (call != INVALID_NET_REF)
+ {
+  net_mutation_touch_node(net, call);
+  net.nodes.get_ref(call).agent.practical.semantic_id = signature.span;
+ }
  return call;
 }
 
@@ -112,6 +116,8 @@ fn NetRef delta_net_stage_continuation(DeltaNetRuntime* runtime, DeltaNetStage* 
  connect(net, handler.left, op.principal);
  Replicator* value_shift = &net.nodes.get_ref(value_binding).agent.replicator;
  Replicator* handler_shift = &net.nodes.get_ref(handler_binding).agent.replicator;
+ net_mutation_touch_port(net, value_shift.auxiliaries[0]);
+ net_mutation_touch_port(net, handler_shift.auxiliaries[0]);
  net.ports.get_ref(value_shift.auxiliaries[0]).slot.properties.value.delta_level = -1;
  net.ports.get_ref(handler_shift.auxiliaries[0]).slot.properties.value.delta_level = -1;
  connect(net, value.right, value_shift.principal);
@@ -234,6 +240,10 @@ fn bool delta_net_compact_tail_carriers(DeltaNetRuntime* runtime, NetRef functio
    && delta_net_peer(net, outer_principal) == inner_aux);
   int128 combined = (int128)net.ports.get_ref(inner_aux).slot.properties.value.delta_level
    + (int128)net.ports.get_ref(outer_aux).slot.properties.value.delta_level;
+  net_mutation_touch_node(net, inner_ref);
+  net_mutation_touch_node(net, outer_ref);
+  net_mutation_touch_port(net, outer_aux);
+  net_mutation_touch_port(net, inner_aux);
   Port* transferred = net.ports.get_ref(outer_aux);
   transferred.node_id = inner_ref;
   transferred.slot.properties.value.position = 0;
@@ -387,6 +397,7 @@ fn NetRef delta_net_stage_identity(DeltaNetRuntime* runtime, DeltaNetStage* stag
  connect(net, net.nodes.get_ref(box).agent.practical.auxiliaries[0], value.principal);
  connect(net, value.left, handler.principal);
  Replicator* shift = &net.nodes.get_ref(binding).agent.replicator;
+ net_mutation_touch_port(net, shift.auxiliaries[0]);
  net.ports.get_ref(shift.auxiliaries[0]).slot.properties.value.delta_level = -1;
  connect(net, value.right, shift.principal);
  connect(net, handler.left, shift.auxiliaries[0]);
@@ -507,6 +518,7 @@ ports[prototype.interfaces.get_ref(root).port.id] = destination;
       prototype.ports.get_ref(rep.principal).polarity, rep.delta_level,
       rep.observable, rep.origin, stage));
    if (copy == INVALID_NET_REF) { return false; }
+   net_mutation_touch_node(net, copy);
    net.nodes.get_ref(copy).agent.replicator.status = rep.status;
    old_aux = rep.auxiliaries;
    new_aux = net.nodes.get_ref(copy).agent.replicator.auxiliaries;
@@ -525,6 +537,7 @@ ports[prototype.interfaces.get_ref(root).port.id] = destination;
    NetRef principal = target.principal;
    new_aux = target.auxiliaries;
    old_aux = data.auxiliaries;
+   net_mutation_touch_node(net, copy);
    *target = *data;
    target.principal = principal;
    target.auxiliaries = new_aux;
@@ -547,6 +560,7 @@ ports[prototype.interfaces.get_ref(root).port.id] = destination;
   {
    ports[aux.id] = new_aux[index];
    // Relative levels and stable auxiliary positions are semantic data.
+   net_mutation_touch_port(net, new_aux[index]);
    net.ports.get_ref(new_aux[index]).slot = prototype.ports.get_ref(aux).slot;
   }
  }
@@ -749,6 +763,7 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   NetRef shift = stage.keep(delta_net_new_replicator(runtime, 1, CHILD, 0));
   if (shift == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
   Replicator* boundary = &net.nodes.get_ref(shift).agent.replicator;
+  net_mutation_touch_port(net, boundary.auxiliaries[0]);
   net.ports.get_ref(boundary.auxiliaries[0]).slot.properties.value.delta_level = 1;
   arguments[index] = boundary.principal;
   connect(net, boundary.auxiliaries[0], net.nodes.get_ref(calls[index]).agent.fan.right);
@@ -801,10 +816,12 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   assertion = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 3, 0,
    (long)result_type, runtime.image.result_assertion));
   if (assertion == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+  net_mutation_touch_node(net, assertion);
   net.nodes.get_ref(assertion).agent.practical.semantic_id = span;
   return_function = delta_net_stage_continuation(runtime, &stage, assertion, 0, 2);
   if (return_function == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
   PracticalAgent* staged_continuation = &net.nodes.get_ref(return_function).agent.practical;
+  net_mutation_touch_node(net, return_function);
   staged_continuation.payload = (long)result_type;
   staged_continuation.semantic_id = span;
   if (!delta_net_stage_result_assignments(runtime, &stage,
@@ -845,7 +862,11 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  if (reused_tail_continuation != INVALID_NET_REF)
  {
   NetRef reused_assertion = delta_net_tail_assertion_body(runtime, reused_tail_continuation);
-  net.nodes.get_ref(reused_assertion).agent.practical.semantic_id = span;
+  if (net.nodes.get_ref(reused_assertion).agent.practical.semantic_id != span)
+  {
+   net_mutation_touch_node(net, reused_assertion);
+   net.nodes.get_ref(reused_assertion).agent.practical.semantic_id = span;
+  }
  }
  bool cleanup_ok = true;
  foreach (redundant : redundant_tail_contracts[:redundant_tail_contract_count])
@@ -951,6 +972,7 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
   (usz)metadata.arity + 3, 0, 0, signature.call_operation));
  if (call == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  PracticalAgent* next = &net.nodes.get_ref(call).agent.practical;
+ net_mutation_touch_node(net, call);
  next.semantic_id = span;
  next.source_order = operation.source_order;
  next.occurrence_order = operation.occurrence_order;
@@ -1035,6 +1057,7 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  NetRef call = delta_net_stage_call(runtime, &stage, function);
  if (call == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  PracticalAgent* next = &net.nodes.get_ref(call).agent.practical;
+ net_mutation_touch_node(net, call);
  next.semantic_id = span;
  if (next.auxiliaries.len != (sz)arity + 3)
  { return delta_net_rule_error(runtime, "match branch signature does not match its field list", span); }
@@ -1050,6 +1073,7 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
   assertion = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 3, 0,
    (long)mitos::TYPE_ID_ANY, runtime.image.result_assertion));
   if (assertion == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+  net_mutation_touch_node(net, assertion);
   net.nodes.get_ref(assertion).agent.practical.semantic_id = span;
   return_function = delta_net_stage_continuation(runtime, &stage, assertion, 0, 2);
   if (return_function == INVALID_NET_REF
@@ -1516,6 +1540,10 @@ struct DeltaNetExecution
 	DeltaHostService host;
 	DeltaReductionConfig config;
 	DeltaReductionResult reduction;
+	DeltaMutationJournal mutations;
+	DeltaMutationSink mutation_sink;
+	void* mutation_context;
+	bool mutations_initialized;
 	usz published_graph_bytes;
 	usz effect_control_bytes;
 stable_slot_arena::StableSlotReservationService{Port}* port_reservations;
@@ -2455,6 +2483,63 @@ fn bool delta_net_publish_device_boundary(DeltaNetExecution* self) @private
  return false;
 }
 
+fn bool delta_net_deliver_mutation(Net* net, DeltaMutationChange* change, void* context) @private
+{
+ DeltaNetExecution* execution = (DeltaNetExecution*)context;
+ assert(net == &execution.net && execution.mutation_sink);
+ // Nested cleanup may close the runtime after a nominal leaf result was built.
+ if (execution.runtime.failed) { change.successful = false; }
+ return execution.mutation_sink(net, change, execution.mutation_context);
+}
+
+fn bool DeltaNetExecution.drain_mutations(&self)
+{
+ if (!self.mutations_initialized) { return true; }
+ if (!self.initialized || self.runtime.net != &self.net
+  || self.mutations.active || self.mutations.draining
+  || self.config.mutation_sink != self.mutation_sink
+  || self.config.mutation_context != self.mutation_context) { return false; }
+ return self.mutations.drain(&delta_net_deliver_mutation, self);
+}
+
+fn bool DeltaNetExecution.initialize_mutations(&self)
+{
+ if (!self.config.mutation_sink || self.mutations_initialized) { return true; }
+ if (!self.mutations.init(&self.net, self.allocator, &delta_net_reserve_execution_workspace,
+  &delta_net_release_execution_workspace, self)) { return false; }
+ self.mutation_sink = self.config.mutation_sink;
+ self.mutation_context = self.config.mutation_context;
+ self.mutations_initialized = true;
+ return true;
+}
+
+// Native callbacks publish service state only. A coordinator pump owns any
+// disconnected result construction, rooted resume and deferred stage disposal.
+fn DeltaReductionStatus DeltaNetExecution.pump_mutations(&self, bool* progress)
+{
+ if (!self.mutations_initialized
+  || (!delta_net_request_count(&self.runtime) && !self.host.has_work()))
+ {
+  *progress = self.host.pump() || *progress;
+  return self.runtime.failed ? DELTA_REDUCTION_RULE_ERROR : DELTA_REDUCTION_DONE;
+ }
+ if (!self.drain_mutations())
+ { return self.runtime.failed ? DELTA_REDUCTION_RULE_ERROR : DELTA_REDUCTION_BLOCKED; }
+ if (!self.mutations.begin()) { return self.mutations.failure; }
+ *progress = self.host.pump() || *progress;
+ bool successful = !self.runtime.failed;
+ if (successful && self.mutations.has_changes())
+ {
+  successful = delta_serial_checkpoint(&self.net, self.root, &self.config, &self.reduction, 0);
+  if (!successful) { delta_net_fail(&self.runtime, self.reduction.diagnostic); }
+ }
+ bool finished = self.mutations.finish(successful);
+ assert(finished, "Coordinator pump must finish its admitted mutation batch");
+ bool delivered = self.drain_mutations();
+ if (!successful) { return DELTA_REDUCTION_RULE_ERROR; }
+ return delivered ? DELTA_REDUCTION_DONE : DELTA_REDUCTION_BLOCKED;
+}
+
 // wait_native waits for bounded synchronous workers, but never waits forever on
 // an externally retained completion. false never waits for native workers.
 fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
@@ -2467,9 +2552,27 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
   || self.config.reserve_workspace && !self.config.release_workspace
   || !self.config.reserve_workspace && self.config.release_workspace)
  { return DELTA_REDUCTION_RULE_ERROR; }
+ if (self.mutations_initialized && (self.mutations.active || self.mutations.draining
+  || self.config.mutation_sink != self.mutation_sink
+  || self.config.mutation_context != self.mutation_context))
+ { return DELTA_REDUCTION_RULE_ERROR; }
+ if (self.config.mutation_journal
+  && (!self.config.mutation_sink || self.config.mutation_journal != &self.mutations))
+ { return DELTA_REDUCTION_RULE_ERROR; }
+ if (self.config.mutation_sink && (self.vulkan_session.owner
+  || self.config.leaf != &delta_net_rewrite || self.config.trusted_leaf != &delta_net_rewrite
+  || self.config.leaf_context != &self.runtime
+  || self.config.prepare_leaf && self.config.prepare_leaf != &delta_net_prepare_leaf))
+ {
+  self.reduction.status = DELTA_REDUCTION_RULE_ERROR;
+  self.reduction.diagnostic = "Mutation observation requires the owned host graph reducer; indexed observation is not implemented";
+  return DELTA_REDUCTION_RULE_ERROR;
+ }
  delta_net_free_string_bytes(&self.runtime, (char[])self.formatted);
  self.formatted = {};
  self.reduction.deinit();
+ if (!self.initialize_mutations()) { return self.mutations.failure; }
+ if (!self.drain_mutations()) { return DELTA_REDUCTION_BLOCKED; }
  usz host_bytes = self.host.retained_bytes();
  if (host_bytes >= self.config.max_metadata_bytes
   || self.effect_control_bytes > self.config.max_metadata_bytes - host_bytes
@@ -2480,10 +2583,17 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
  { delta_net_fail(&self.runtime, "Could not start bounded native host workers"); return DELTA_REDUCTION_RULE_ERROR; }
  for (;;)
  {
-  bool progress = self.host.pump();
-  if (self.runtime.failed) { return DELTA_REDUCTION_RULE_ERROR; }
+  bool progress = false;
+  DeltaReductionStatus pumped = self.pump_mutations(&progress);
+  if (pumped != DELTA_REDUCTION_DONE) { return pumped; }
   self.reduction.deinit();
   DeltaReductionConfig config = self.config;
+  if (self.mutations_initialized)
+  {
+   config.mutation_journal = &self.mutations;
+   config.mutation_sink = &delta_net_deliver_mutation;
+   config.mutation_context = self;
+  }
   config.max_steps = self.steps < config.max_steps ? config.max_steps - self.steps : 0;
   host_bytes = self.host.retained_bytes();
   if (host_bytes >= config.max_metadata_bytes
@@ -2508,14 +2618,21 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
   }
   self.steps += self.reduction.steps;
   if (self.vulkan_session.owner) { progress = delta_net_publish_device_boundary(self) || progress; }
-  progress = self.host.pump() || progress;
+  pumped = self.pump_mutations(&progress);
   if (self.runtime.failed) { return DELTA_REDUCTION_RULE_ERROR; }
+  if (pumped != DELTA_REDUCTION_DONE)
+  {
+   if (self.reduction.status != DELTA_REDUCTION_DONE
+    && self.reduction.status != DELTA_REDUCTION_BLOCKED) { return self.reduction.status; }
+   return pumped;
+  }
   bool deferred_device_error = self.vulkan_session.owner != null
    && self.vulkan.state == 4 && self.reduction.status == DELTA_REDUCTION_RULE_ERROR
    && (delta_net_request_count(&self.runtime) || self.host.has_work());
   if (self.reduction.status != DELTA_REDUCTION_DONE
    && self.reduction.status != DELTA_REDUCTION_BLOCKED && !deferred_device_error)
   { return self.reduction.status; }
+  if (!self.drain_mutations()) { return DELTA_REDUCTION_BLOCKED; }
   if (self.reduction.status == DELTA_REDUCTION_DONE
    && !delta_net_request_count(&self.runtime) && !self.host.has_work())
   {
@@ -2550,6 +2667,8 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 fn bool DeltaNetExecution.deinit(&self)
 {
  if (!self.allocator) { return true; }
+ if (self.mutations_initialized && (self.mutations.active || self.mutations.draining))
+ { return false; }
  if (self.failed_stage_reservation_active
   || self.failed_stage_retirements_len
   || self.failed_retirement_overflow_active) { return false; }
@@ -2560,6 +2679,11 @@ fn bool DeltaNetExecution.deinit(&self)
  { return false; }
  if (!self.host.shutdown()) { return false; }
  if (!self.vulkan_session.deinit()) { return false; }
+ if (self.mutations_initialized)
+ {
+  if (!self.mutations.cancel() || !self.mutations.deinit()) { return false; }
+  self.mutations_initialized = false;
+ }
  if (self.initialized)
  {
   delta_net_effects_deinit(&self.runtime);

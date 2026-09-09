@@ -8,6 +8,9 @@ NetRef wire_id, NetRef port_a_id, NetRef port_b_id)
  // Node retirement must succeed before any port or wire is erased.
  if (!destroy_node_record(net, node_a_id)) return false;
  if (!destroy_node_record(net, node_b_id)) return false;
+ net_mutation_touch_wire(net, wire_id);
+ net_mutation_touch_port(net, port_a_id);
+ net_mutation_touch_port(net, port_b_id);
  net.wires.erase(wire_id);
  net.ports.erase(port_a_id);
  net.ports.erase(port_b_id);
@@ -32,10 +35,14 @@ NetRef wire_id, NetRef fan_port_id, NetRef eraser_port_id)
   .agent = { .eraser = { .principal = left_id }},
   .type = ERASER
  });
+ net_mutation_touch_node(net, left_eraser_id);
 NetRef right_eraser_id = net.nodes.push({
  .agent = { .eraser = { .principal = right_id }},
  .type = ERASER
 });
+ net_mutation_touch_node(net, right_eraser_id);
+ net_mutation_touch_port(net, left_id);
+ net_mutation_touch_port(net, right_id);
 Port* left = net.ports.get_ref(left_id);
 Port* right = net.ports.get_ref(right_id);
 left.node_id = left_eraser_id;
@@ -78,18 +85,27 @@ fn void fan_fan_reduction(Net* net, NetRef first_id, NetRef second_id,
 	// implemented as left<-->right or right<-->left. Translation/readback may
 	// assign local semantic names (body/result, variable/argument), but this
 	// graph-level rule deliberately knows only the stable auxiliary identity.
-	(void)splice(net, first_left, second_left);
-	(void)splice(net, first_right, second_right);
+ (void)splice(net, first_left, second_left);
+ (void)splice(net, first_right, second_right);
 
-	net.nodes.erase(first_id);
-	net.nodes.erase(second_id);
-	net.ports.erase(first_principal_id);
-	net.ports.erase(second_principal_id);
-	net.ports.erase(first_left);
-	net.ports.erase(first_right);
-	net.ports.erase(second_left);
-	net.ports.erase(second_right);
-	net.wires.erase(principal_wire_id);
+ net_mutation_touch_node(net, first_id);
+ net_mutation_touch_node(net, second_id);
+ net_mutation_touch_wire(net, principal_wire_id);
+ net_mutation_touch_port(net, first_principal_id);
+ net_mutation_touch_port(net, second_principal_id);
+ net_mutation_touch_port(net, first_left);
+ net_mutation_touch_port(net, first_right);
+ net_mutation_touch_port(net, second_left);
+ net_mutation_touch_port(net, second_right);
+ net.nodes.erase(first_id);
+ net.nodes.erase(second_id);
+ net.ports.erase(first_principal_id);
+ net.ports.erase(second_principal_id);
+ net.ports.erase(first_left);
+ net.ports.erase(first_right);
+ net.ports.erase(second_left);
+ net.ports.erase(second_right);
+ net.wires.erase(principal_wire_id);
 }
 
 fn bool replicator_fan_reduction(Net* net, NetRef replicator_id, NetRef fan_id,
@@ -134,6 +150,10 @@ fn bool replicator_fan_reduction(Net* net, NetRef replicator_id, NetRef fan_id,
  // Reuse the fan branches as the principals of two replicator copies.
  // These ports are not cloned; only their slot and owner change.
  // Save polarity before changing ownership so the orientation is explicit.
+ net_mutation_touch_node(net, replicator_id);
+ net_mutation_touch_node(net, fan_id);
+ net_mutation_touch_port(net, fan_left);
+ net_mutation_touch_port(net, fan_right);
  Port* left_principal = net.ports.get_ref(fan_left);
  Port* right_principal = net.ports.get_ref(fan_right);
  left_principal.slot.type = PRINCIPAL;
@@ -163,7 +183,9 @@ Node right_copy = {
 .type = REPLICATOR
 };
 NetRef left_copy_id = net.nodes.push(left_copy);
+net_mutation_touch_node(net, left_copy_id);
 NetRef right_copy_id = net.nodes.push(right_copy);
+net_mutation_touch_node(net, right_copy_id);
 net.ports.get_ref(fan_left).node_id = left_copy_id;
 net.ports.get_ref(fan_right).node_id = right_copy_id;
  // Clone every old auxiliary for each output replicator. A copied
@@ -179,10 +201,12 @@ net.ports.get_ref(fan_right).node_id = right_copy_id;
  net_account_node_references_allocate(net, net.nodes.get_ref(right_copy_id), arity);
  foreach (auxiliary : left_auxiliaries)
  {
+  net_mutation_touch_port(net, auxiliary);
   net.ports.get_ref(auxiliary).polarity = opposite_polarity(left_principal_polarity);
  }
  foreach (auxiliary : right_auxiliaries)
  {
+  net_mutation_touch_port(net, auxiliary);
   net.ports.get_ref(auxiliary).polarity = opposite_polarity(right_principal_polarity);
  }
  net.nodes.get_ref(left_copy_id).agent.replicator.auxiliaries = left_auxiliaries;
@@ -192,6 +216,9 @@ foreach (idx, old_auxiliary_id : old_auxiliaries)
 {
  // Reuse the old auxiliary as the principal of a newly created fan.
  // The two branch ports below are genuinely new ports.
+ net_mutation_touch_port(net, old_auxiliary_id);
+ net_mutation_touch_port(net, left_auxiliaries[idx]);
+ net_mutation_touch_port(net, right_auxiliaries[idx]);
  Port* old_auxiliary = net.ports.get_ref(old_auxiliary_id);
  old_auxiliary.slot = { .type = PRINCIPAL };
  NetRef new_left = net.ports.push({
@@ -213,6 +240,9 @@ foreach (idx, old_auxiliary_id : old_auxiliaries)
     .principal = auxiliary_phase ? new_left : old_auxiliary_id,
     .left = auxiliary_phase ? old_auxiliary_id : new_left,
     .right = new_right }}, .type = FAN });
+ net_mutation_touch_node(net, new_fan_id);
+ net_mutation_touch_port(net, new_left);
+ net_mutation_touch_port(net, new_right);
  if (auxiliary_phase)
  {
   net.ports.get_ref(old_auxiliary_id).slot = { .type = LEFT };
@@ -227,6 +257,9 @@ foreach (idx, old_auxiliary_id : old_auxiliaries)
 
 (void)destroy_node_record(net, replicator_id);
 (void)destroy_node_record(net, fan_id);
+net_mutation_touch_wire(net, old_principal_wire);
+net_mutation_touch_port(net, old_replicator_principal);
+net_mutation_touch_port(net, fan_principal);
 net.ports.erase(old_replicator_principal);
 net.ports.erase(fan_principal);
 net.wires.erase(old_principal_wire);
@@ -515,6 +548,8 @@ NetRef second_id)
   {
    NetRef second_auxiliary = second_auxiliaries[idx];
    (void)splice(net, first_auxiliary, second_auxiliary);
+   net_mutation_touch_port(net, first_auxiliary);
+   net_mutation_touch_port(net, second_auxiliary);
    net.ports.erase(first_auxiliary);
    net.ports.erase(second_auxiliary);
 }
@@ -618,6 +653,9 @@ foreach (idx, auxiliary : lower_auxiliaries)
 // Each lower auxiliary becomes the principal of a higher-level copy.
 foreach (lower_idx, principal : lower_auxiliaries)
 {
+ net_mutation_touch_node(net, higher_id);
+ net_mutation_touch_node(net, lower_id);
+ net_mutation_touch_port(net, principal);
  NetRef[] auxiliaries = higher_rows[lower_idx];
  int128 adjusted_level = (int128)higher_level
   + (int128)lower_templates[lower_idx].slot.properties.value.delta_level;
@@ -632,6 +670,7 @@ foreach (lower_idx, principal : lower_auxiliaries)
    }},
  .type = REPLICATOR
 });
+ net_mutation_touch_node(net, copy_id);
  net_account_node_references_allocate(
   net, net.nodes.get_ref(copy_id), (usz)higher_count
  );
@@ -650,6 +689,7 @@ higher_rows[lower_idx] = auxiliaries;
 // Lower-level copies retain their level and complete the Cartesian wiring.
 foreach (higher_idx, principal : higher_auxiliaries)
 {
+ net_mutation_touch_port(net, principal);
  NetRef[] auxiliaries = lower_rows[higher_idx];
  NetRef copy_id = net.nodes.push({
   .agent = { .replicator = {
@@ -662,6 +702,7 @@ foreach (higher_idx, principal : higher_auxiliaries)
    }},
  .type = REPLICATOR
 });
+ net_mutation_touch_node(net, copy_id);
  net_account_node_references_allocate(
   net, net.nodes.get_ref(copy_id), (usz)lower_count
  );
@@ -711,9 +752,11 @@ NetRef eraser_id)
     .eraser = {
      .principal = auxiliary_id
     }
-  },
+   },
  .type = ERASER
 });
+ net_mutation_touch_node(net, auxiliary_eraser_id);
+ net_mutation_touch_port(net, auxiliary_id);
 
 // The existing auxiliary port becomes the principal port of
 // the newly created eraser. Its existing wire is preserved.
@@ -757,6 +800,8 @@ fn bool practical_eraser_reduction(
    .agent = { .eraser = { .principal = auxiliary } },
    .type = ERASER
   });
+  net_mutation_touch_node(net, auxiliary_eraser);
+  net_mutation_touch_port(net, auxiliary);
   Port* port = net.ports.get_ref(auxiliary);
   port.node_id = auxiliary_eraser;
   port.slot = { .type = PRINCIPAL };
@@ -801,6 +846,8 @@ fn bool practical_pair_consume(
    .agent = { .eraser = { .principal = port_ref } },
    .type = ERASER,
   });
+  net_mutation_touch_node(net, eraser_ref);
+  net_mutation_touch_port(net, port_ref);
   Port* port = net.ports.get_ref(port_ref);
   port.node_id = eraser_ref;
   port.slot = { .type = PRINCIPAL };
@@ -813,6 +860,8 @@ fn bool practical_pair_consume(
    .agent = { .eraser = { .principal = port_ref } },
    .type = ERASER,
   });
+  net_mutation_touch_node(net, eraser_ref);
+  net_mutation_touch_port(net, port_ref);
   Port* port = net.ports.get_ref(port_ref);
   port.node_id = eraser_ref;
   port.slot = { .type = PRINCIPAL };
@@ -820,9 +869,14 @@ fn bool practical_pair_consume(
  }
  for (usz index = 0; index < common; index++)
  {
+  net_mutation_touch_port(net, first_auxiliaries[index]);
+  net_mutation_touch_port(net, second_auxiliaries[index]);
   net.ports.erase(first_auxiliaries[index]);
   net.ports.erase(second_auxiliaries[index]);
  }
+ net_mutation_touch_wire(net, principal_wire);
+ net_mutation_touch_port(net, first_principal);
+ net_mutation_touch_port(net, second_principal);
  net.ports.erase(first_principal);
  net.ports.erase(second_principal);
  net.wires.erase(principal_wire);
