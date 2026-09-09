@@ -1,0 +1,90 @@
+Modified regular file src/mitos_net_effects.c3:
+   1    1: module delta_net_abstract_machine;
+   2     : 
+   3    2: import delta_net_abstract_machine::mitos;
+   4    3: import std::thread;
+   5    4: 
+    ...
+ 236  235: fn bool DeltaNetEffectPlan.borrow(&self, NetRef from, NetRef to)
+ 237  236: {
+ 238  237:  DeltaNetRuntime* runtime = self.stage.runtime;
+ 239     :  NetRef rep = self.stage.keep(delta_net_new_replicator(runtime, 2));
+      238:  NetRef rep = self.stage.keep(delta_net_new_replicator(runtime, 2, CHILD, 0, false, 0));
+ 240  239:  if (rep == INVALID_NET_REF) { return false; }
+ 241  240:  Replicator* ports = &runtime.net.nodes.get_ref(rep).agent.replicator;
+ 242  241:  connect(runtime.net, ports.auxiliaries[1], to);
+    ...
+ 246  245: }
+ 247  246: fn bool DeltaNetEffectPlan.erase(&self, NetRef from)
+ 248  247: {
+ 249     :  NetRef eraser = self.stage.keep(delta_net_new_eraser(self.stage.runtime));
+      248:  NetRef eraser = self.stage.keep(delta_net_new_eraser(self.stage.runtime, CHILD));
+ 250  249:  if (eraser == INVALID_NET_REF) { return false; }
+ 251  250:  self.take(from, delta_net_principal(self.stage.runtime.net, eraser));
+ 252  251:  return true;
+    ...
+ 256  255:  Net* net = self.stage.runtime.net;
+ 257  256:  foreach (wire : self.wires[:self.used])
+ 258  257:  {
+ 259     :   if (delta_net_peer(net, wire.from) == INVALID_NET_REF) { continue; }
+      258:   Port* source = net.ports.find_ref(wire.from);
+      259:   bool source_empty = !source || source.wire_id == INVALID_NET_REF;
+      260:   if (source_empty)
+      261:   {
+      262:    if (!net.ports.contains_ref(wire.to))
+      263:    { delta_net_fail(self.stage.runtime, "Effect eraser target disappeared"); return; }
+      264:    NetRef eraser = net.ports.get_ref(wire.to).node_id;
+      265:    if (!net.nodes.contains_ref(eraser) || net.nodes.get_ref(eraser).type != ERASER)
+      266:    { delta_net_fail(self.stage.runtime, "Effect eraser target is not owned"); return; }
+      267:    continue;
+      268:   }
+      269:   if (!net.wires.contains_ref(source.wire_id)
+      270:    || delta_net_peer(net, wire.from) == INVALID_NET_REF)
+      271:   { delta_net_fail(self.stage.runtime, "Effect source wire became stale"); return; }
+      272:  }
+      273:  foreach (wire : self.wires[:self.used])
+      274:  {
+      275:   Port* source = net.ports.find_ref(wire.from);
+      276:   bool source_empty = !source || source.wire_id == INVALID_NET_REF;
+      277:   if (source_empty)
+      278:   {
+      279:    NetRef eraser = net.ports.get_ref(wire.to).node_id;
+      280:    if (!destroy_node(net, eraser))
+      281:    { delta_net_fail(self.stage.runtime, "Could not retire empty effect eraser"); return; }
+      282:    continue;
+      283:   }
+ 260  284:   (void)delta_net_move_port(net, wire.from, wire.to);
+ 261  285:   if (wire.retained != INVALID_NET_REF) { connect(net, wire.retained, wire.from); }
+ 262  286:  }
+    ...
+ 277  301: }
+ 278  302: fn bool delta_net_effect_plan(DeltaNetEffectPlan* plan, DeltaNetRuntime* runtime, DeltaLeafResult budget)
+ 279  303: {
+ 280     :  if (!runtime.net.wires.try_reserve(budget.wires)) { delta_net_fail(runtime, "Could not reserve effect wires"); return false; }
+ 281     :  return plan.init(runtime, budget.nodes);
+      304: 	if (!plan.init(runtime, budget.nodes)) return false;
+      305: 	if (budget.payload_bytes
+      306: 		&& !plan.stage.runtime.execution.reserve_stage_graph_budget(budget.payload_bytes))
+      307: 	{ delta_net_fail(runtime, "Could not reserve effect payload"); return false; }
+      308: 	plan.stage.metadata_bytes_precharged += budget.payload_bytes;
+      309: 	if (!delta_net_stage_precharge_growth(&plan.stage, 0, 0, budget.wires))
+      310: 	{ delta_net_fail(runtime, "Could not precharge effect wires"); return false; }
+      311: 	if (!runtime.net.wires.try_reserve(budget.wires))
+      312: 	{ delta_net_fail(runtime, "Could not reserve effect wires"); return false; }
+      313: 	return true;
+ 282  314: }
+ 283  315: 
+ 284  316: // A negative result names a not-yet-reduced scope edge; zero denotes the empty
+    ...
+ 339  371:  plan.take(p.auxiliaries[op.arity], h.auxiliaries[1]);
+ 340  372:  for (usz i = 0; i < clauses + 1; i++) { plan.take(p.auxiliaries[i + 1], h.auxiliaries[i + 2]); }
+ 341  373:  plan.take(p.auxiliaries[op.arity - 1], h.auxiliaries[clauses + 3]);
+ 342     :  connect(net, delta_net_principal(net, continuation), invoke.auxiliaries[1]);
+ 343     :  // Retain the immutable original scope to identify this return boundary.
+ 344     :  // Current State and exit_k always come from the explicitly threaded h.
+ 345     :  NetRef sharing = plan.stage.keep(delta_net_new_replicator(runtime, 2));
+      374:  NetRef sharing = plan.stage.keep(delta_net_new_replicator(runtime, 2, CHILD, 0, false, 0));
+ 346  375:  NetRef ignored = delta_net_effect_agent(&plan, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_UNIT);
+ 347  376:  if (sharing == INVALID_NET_REF || ignored == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
+ 348  377:  Replicator* split = &net.nodes.get_ref(sharing).agent.replicator;
+    ...

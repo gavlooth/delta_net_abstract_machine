@@ -1,0 +1,11 @@
+Current coherent production-tree trace, run with exact filter affine_cells_freeze_and_reject_implicit_replication before removing instrumentation.
+
+First causal observable:
+TRACE op-desc5 constructor
+TRACE op-desc5 created ref=70/3
+TRACE FIRST push outgoing=30/2 node=70/3 type=40 slot=3 desc=5 wire=-1/0
+TRACE FIRST peer wire missing port=30/2 wire=-1/0
+
+The same ref/port repeated on the second expected-failure drive. Eraser publication traces immediately before it showed valid active wires for non-invalid entries (for example ref=37/1 principal=96/1 wire=38/1); private construction publications with wire=-1/0 were also observed. No stale non-invalid eraser wire was observed before the failure. The failure was at runtime_contract_test.c3:5059, delta_serial_push -> delta_serial_peer, where the root traversal reached the operation descriptor-5 auxiliary slot 3 with INVALID_NET_REF. No skip guard was retained.
+
+Instrumentation was removed from production files after capture. The exact source hashes for the post-cleanup tree are in current-tree-trace-source-sha256.txt. This raw file records the captured first-causal lines; the full terminal capture is the tool artifact from the corresponding run.

@@ -293,35 +293,34 @@ fn void bounded_template_commit_publishes_only_surviving_eraser_generations() @t
 	DeltaNetExecution execution;
 	defer execution.deinit();
 	assert(execution.init(&lowered.program, &compiled.image, mem));
-	usz work_capacity = execution.net.nodes.next_id + 8;
-	DeltaEraserWork work = {
-		.references = alloc::new_array(mem, NetRef, (sz)work_capacity),
-		.positions = alloc::new_array(mem, usz, (sz)work_capacity)
-	};
-	defer alloc::free(mem, work.references);
-	defer alloc::free(mem, work.positions);
-	execution.net.eraser_work = &work;
-	usz before = work.used;
-	delta_net_abstract_machine::DeltaNetStageReservation context;
-	assert(execution.prepare_stage_reservation(1, 1, 0, 0, &context));
-	delta_net_abstract_machine::DeltaNetStage stage;
-	assert(stage.init(&execution.runtime, 1, &context));
-	assert(stage.keep(delta_net_abstract_machine::delta_net_stage_new_eraser(
-		&execution.runtime, CHILD, &context))
-		!= delta_net_abstract_machine::INVALID_NET_REF);
-	stage.committed = true;
-	stage.deinit();
-	assert(stage.cleanup_ok);
-	assert(work.used > before);
-	usz after = work.used;
-	for (usz i = before; i < after; i++)
+	usz graph_before;
+	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+		&execution.net, &graph_before));
+	usz live_before = execution.net.nodes.live_count;
+	for (usz cycle = 0; cycle < 16; cycle++)
 	{
-		NetRef published = work.references[i];
+		delta_net_abstract_machine::DeltaNetStageReservation context;
+		assert(execution.prepare_stage_reservation(1, 1, 0, 0, &context));
+		delta_net_abstract_machine::DeltaNetStage stage;
+		assert(stage.init(&execution.runtime, 1, &context));
+		NetRef published = stage.keep(delta_net_abstract_machine::delta_net_stage_new_eraser(
+			&execution.runtime, CHILD, &context));
+		assert(published != delta_net_abstract_machine::INVALID_NET_REF);
+		stage.committed = true;
+		stage.deinit();
+		assert(stage.cleanup_ok);
 		assert(execution.net.nodes.contains_ref(published));
 		assert(execution.net.nodes.get_ref(published).type == ERASER);
+		assert(delta_net_abstract_machine::delta_net_destroy_checked(
+			&execution.runtime, null, published));
+		assert(execution.net.nodes.live_count == live_before);
+		usz graph_after;
+		assert(delta_net_abstract_machine::replicator_net_owned_bytes(
+			&execution.net, &graph_after));
+		assert(graph_after == graph_before);
 	}
-}
 
+}
 fn void committed_stage_failed_retirement_is_handed_off_before_free() @test
 {
 	mitos::MitosParseResult parsed = mitos::parse_program(

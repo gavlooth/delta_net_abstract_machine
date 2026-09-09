@@ -1,0 +1,147 @@
+--- /tmp/mito-affine-debug/src/mitos_net_values.c3	2026-09-09 08:09:44.860541330 +0300
++++ src/mitos_net_values.c3	2026-09-09 08:16:48.741170771 +0300
+@@ -238,14 +238,14 @@
+ 	usz retirement_bytes;
+ 	usz retirement_slots_reserved;
+ 	DeltaNetRetirementRecord retirement_overflow;
+-	bool retirement_overflow_active;
+ 	bool committed;
+ 	usz graph_bytes_precharged;
++	usz metadata_bytes_precharged;
+ 	bool owns_reservation;
+ 	bool cleanup_ok;
+ }
+ // A non-null reservation is transferred to the stage; the stage owns release
+-
++// on commit or abort. Borrowed contexts must not be passed to this initializer.
+ fn bool delta_net_stage_precharge_growth(
+ 	DeltaNetStage* stage, usz nodes, usz ports, usz wires
+ )
+@@ -257,32 +257,16 @@
+ 	if (growth == usz::max || port_growth == usz::max || wire_growth == usz::max
+ 		|| port_growth > usz::max - growth
+ 		|| wire_growth > usz::max - growth - port_growth)
+-	{
+-		delta_net_fail(stage.runtime, "DIAG precharge overflow");
+-		return false;
+-	}
++	{ return false; }
+ 	growth += port_growth + wire_growth;
+ 	if (stage.reservation)
+ 	{
+-		if (growth > stage.reservation.graph_growth_remaining)
+-		{
+-			delta_net_fail(stage.runtime, "DIAG precharge reservation growth remaining");
+-			return false;
+-		}
++		if (growth > stage.reservation.graph_growth_remaining) return false;
+ 		stage.reservation.graph_growth_remaining -= growth;
+ 		return true;
+ 	}
+ 	if (!growth) return true;
+-	if (!stage.runtime.execution.reserve_stage_graph_budget(growth))
+-	{
+-		io::eprintf("DIAG precharge-growth nodes=%d ports=%d wires=%d growth=%d port_growth=%d wire_growth=%d payload_precharged=%d remaining=%d phase_stage=%d\n",
+-			(long)nodes, (long)ports, (long)wires, (long)growth, (long)port_growth,
+-			(long)wire_growth, (long)stage.graph_bytes_precharged,
+-			(long)(stage.reservation ? stage.reservation.graph_growth_remaining : 0),
+-			(long)(stage.reservation != null));
+-		delta_net_fail(stage.runtime, "DIAG precharge graph budget rejected");
+-		return false;
+-	}
++	if (!stage.runtime.execution.reserve_stage_graph_budget(growth)) return false;
+ 	stage.graph_bytes_precharged += growth;
+ 	return true;
+ }
+@@ -292,11 +276,8 @@
+ 	{
+ 		if (result.payload_bytes
+ 			&& !self.runtime.execution.reserve_stage_graph_budget(result.payload_bytes))
+-		{
+-			delta_net_fail(self.runtime, "DIAG precharge leaf payload budget rejected");
+-			return false;
+-		}
+-		self.graph_bytes_precharged += result.payload_bytes;
++		{ return false; }
++		self.metadata_bytes_precharged += result.payload_bytes;
+ 	}
+ 	return delta_net_stage_precharge_growth(
+ 		self, 0, result.ports, result.wires
+@@ -348,11 +329,32 @@
+ 		delta_net_fail(runtime, "Could not reserve staged retirement capacity");
+ 		return false;
+ 	}
++	if (runtime && runtime.execution)
++	{
++		if (capacity > usz::max / (usz)NetRef::size)
++		{
++			runtime.execution.release_reservation_budget(self.retirement_bytes);
++			delta_net_fail(runtime, "Staged node capacity overflow");
++			return false;
++		}
++		usz node_bytes = capacity * (usz)NetRef::size;
++		if (node_bytes && !runtime.execution.reserve_stage_graph_budget(node_bytes))
++		{
++			runtime.execution.release_reservation_budget(self.retirement_bytes);
++			delta_net_fail(runtime, "Could not reserve staged node capacity");
++			return false;
++		}
++		self.metadata_bytes_precharged = node_bytes;
++	}
+ 	NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)capacity);
+ 	if (catch allocation)
+ 	{
+ 		if (runtime && runtime.execution)
+-		{ runtime.execution.release_reservation_budget(self.retirement_bytes); }
++		{
++			runtime.execution.release_stage_graph_budget(self.metadata_bytes_precharged);
++			self.metadata_bytes_precharged = 0;
++			runtime.execution.release_reservation_budget(self.retirement_bytes);
++		}
+ 		return false;
+ 	}
+ 	self.nodes = allocation;
+@@ -363,6 +365,8 @@
+ 		alloc::free(runtime.allocator, self.nodes);
+ 		if (runtime && runtime.execution)
+ 		{
++			runtime.execution.release_stage_graph_budget(self.metadata_bytes_precharged);
++			self.metadata_bytes_precharged = 0;
+ 			runtime.execution.release_reservation_budget(self.retirement_bytes);
+ 		}
+ 		self.nodes = {};
+@@ -455,16 +459,26 @@
+ 			if (self.retirement_overflow_active)
+ 			{
+ 				execution.failed_stage_retirements[
+-					execution.failed_stage_retirements_len++] = self.retirement_overflow;
+-			}
+-			self.retirement_used = 0;
+-			self.retirement_overflow_active = false;
+-			handed_off = true;
+-		}
++	if (self.reservation && self.owns_reservation)
++	{
++		self.reservation.graph_committed = self.committed;
++		bool reservations_ok = delta_net_stage_reservation_release(
++			self.runtime, self.reservation
++		);
++		self.cleanup_ok = self.cleanup_ok && reservations_ok;
+ 	}
+-	if (handed_off && execution && self.retirement_slots_reserved)
++	if (execution && self.metadata_bytes_precharged)
+ 	{
+-		assert(execution.retirement_slots_reserved >= self.retirement_slots_reserved);
++		execution.release_stage_graph_budget(self.metadata_bytes_precharged);
++		self.metadata_bytes_precharged = 0;
++	}
++	if (execution && self.graph_bytes_precharged)
++	{
++		self.cleanup_ok = self.cleanup_ok
++			&& execution.release_stage_graph_budget_reconciled(
++				self.graph_bytes_precharged);
++		self.graph_bytes_precharged = 0;
++	}
+ 		execution.retirement_slots_reserved -= self.retirement_slots_reserved;
+ 		self.retirement_slots_reserved = 0;
+ 	}

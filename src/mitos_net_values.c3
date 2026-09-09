@@ -68,21 +68,27 @@ fn void delta_net_fail(DeltaNetRuntime* runtime, String message, uint span = 0)
 
 fn bool delta_net_move_port(Net* net, NetRef from, NetRef to)
 {
- if (!net || from == to || !net.ports.contains_ref(from) || !net.ports.contains_ref(to)) { return false; }
+ if (!net || from == to || !net.ports.contains_ref(from) || !net.ports.contains_ref(to)) return false;
  Port* a = net.ports.get_ref(from);
  Port* b = net.ports.get_ref(to);
- if (a.polarity != b.polarity || net.wires.contains_ref(b.wire_id) || delta_net_peer(net, from) == INVALID_NET_REF) { return false; }
+ if (a.polarity != b.polarity || net.wires.contains_ref(b.wire_id)
+  || delta_net_peer(net, from) == INVALID_NET_REF) return false;
  Wire* wire = net.wires.get_ref(a.wire_id);
  if (wire.a == from) { wire.a = to; } else { wire.b = to; }
- b.wire_id = a.wire_id;
- a.wire_id = INVALID_NET_REF;
+ b.wire_id = a.wire_id; a.wire_id = INVALID_NET_REF;
  return true;
 }
 
 fn NetRef delta_net_new_agent(DeltaNetRuntime* runtime, AgentType type, usz arity,
- uint type_id = 0, long payload = 0, usz descriptor = 0)
+ uint type_id = 0, long payload = 0, usz descriptor = 0,
+ DeltaNetStage* owner = null)
 {
  Net* net = runtime.net;
+ if (owner && !delta_net_stage_precharge_growth(owner, 1, arity + 1, 0))
+ {
+  delta_net_fail(runtime, "Could not precharge Delta value agent");
+  return INVALID_NET_REF;
+ }
  if (!is_practical_agent_type(type) || arity > DELTA_NET_MAX_ALTERNATIVES + 3
   || !net.nodes.try_reserve(1) || !net.ports.try_reserve(arity + 1))
  {
@@ -110,8 +116,11 @@ fn NetRef delta_net_new_agent(DeltaNetRuntime* runtime, AgentType type, usz arit
  return result;
 }
 
-fn NetRef delta_net_new_eraser(DeltaNetRuntime* runtime, Polarity polarity = CHILD)
+fn NetRef delta_net_new_eraser(DeltaNetRuntime* runtime, Polarity polarity = CHILD,
+ DeltaNetStage* owner = null)
 {
+ if (owner && !delta_net_stage_precharge_growth(owner, 1, 1, 0))
+ { delta_net_fail(runtime, "Could not precharge Delta eraser"); return INVALID_NET_REF; }
  if (!runtime.net.nodes.try_reserve(1) || !runtime.net.ports.try_reserve(1))
  {
   delta_net_fail(runtime, "Could not reserve Delta eraser"); return INVALID_NET_REF;
@@ -119,8 +128,11 @@ fn NetRef delta_net_new_eraser(DeltaNetRuntime* runtime, Polarity polarity = CHI
  return new_eraser(runtime.net, polarity);
 }
 
-fn NetRef delta_net_new_fan(DeltaNetRuntime* runtime, Polarity polarity = PARENT)
+fn NetRef delta_net_new_fan(DeltaNetRuntime* runtime, Polarity polarity = PARENT,
+ DeltaNetStage* owner = null)
 {
+ if (owner && !delta_net_stage_precharge_growth(owner, 1, 3, 0))
+ { delta_net_fail(runtime, "Could not precharge Delta fan"); return INVALID_NET_REF; }
  if (!runtime.net.nodes.try_reserve(1) || !runtime.net.ports.try_reserve(3))
  {
   delta_net_fail(runtime, "Could not reserve Delta fan"); return INVALID_NET_REF;
@@ -129,11 +141,18 @@ fn NetRef delta_net_new_fan(DeltaNetRuntime* runtime, Polarity polarity = PARENT
 }
 
 fn NetRef delta_net_new_replicator(DeltaNetRuntime* runtime, usz arity,
- Polarity polarity = CHILD, ulong level = 0, bool observable = false, ulong origin = 0)
+ Polarity polarity = CHILD, ulong level = 0, bool observable = false, ulong origin = 0,
+ DeltaNetStage* owner = null)
 {
  Net* net = runtime.net;
- if (arity > DELTA_NET_MAX_ALTERNATIVES + (usz)(observable ? 0 : 1) || (observable && (!arity || !origin || polarity != PARENT))
-  || !net.nodes.try_reserve(1) || !net.ports.try_reserve(arity + 1))
+ if (arity > DELTA_NET_MAX_ALTERNATIVES + (usz)(observable ? 0 : 1)
+  || (observable && (!arity || !origin || polarity != PARENT)))
+ {
+  delta_net_fail(runtime, "Invalid Delta replicator"); return INVALID_NET_REF;
+ }
+ if (owner && !delta_net_stage_precharge_growth(owner, 1, arity + 1, 0))
+ { delta_net_fail(runtime, "Could not precharge Delta replicator"); return INVALID_NET_REF; }
+ if (!net.nodes.try_reserve(1) || !net.ports.try_reserve(arity + 1))
  {
   delta_net_fail(runtime, "Could not reserve Delta replicator"); return INVALID_NET_REF;
  }
@@ -187,6 +206,9 @@ struct DeltaNetStageReservation
 	bool interface_coordinator_owned;
 	bool observation_blocked;
 	usz graph_bytes;
+	usz graph_retained_bytes;
+	usz graph_temporary_bytes;
+	usz graph_growth_remaining;
 	bool graph_committed;
 }
 
@@ -218,10 +240,50 @@ struct DeltaNetStage
 	DeltaNetRetirementRecord retirement_overflow;
 	bool retirement_overflow_active;
 	bool committed;
+	usz graph_bytes_precharged;
+	usz metadata_bytes_precharged;
 	bool owns_reservation;
 	bool cleanup_ok;
 }
 // A non-null reservation is transferred to the stage; the stage owns release
+// on commit or abort. Borrowed contexts must not be passed to this initializer.
+fn bool delta_net_stage_precharge_growth(
+	DeltaNetStage* stage, usz nodes, usz ports, usz wires
+)
+{
+	if (!stage || !stage.runtime || !stage.runtime.execution) return true;
+	usz growth = stage.runtime.net.nodes.additional_retained_bytes(nodes);
+	usz port_growth = stage.runtime.net.ports.additional_retained_bytes(ports);
+	usz wire_growth = stage.runtime.net.wires.additional_retained_bytes(wires);
+	if (growth == usz::max || port_growth == usz::max || wire_growth == usz::max
+		|| port_growth > usz::max - growth
+		|| wire_growth > usz::max - growth - port_growth)
+	{ return false; }
+	growth += port_growth + wire_growth;
+	if (stage.reservation)
+	{
+		if (growth > stage.reservation.graph_growth_remaining) return false;
+		stage.reservation.graph_growth_remaining -= growth;
+		return true;
+	}
+	if (!growth) return true;
+	if (!stage.runtime.execution.reserve_stage_graph_budget(growth)) return false;
+	stage.graph_bytes_precharged += growth;
+	return true;
+}
+fn bool DeltaNetStage.precharge_leaf(&self, DeltaLeafResult result)
+{
+	if (self.runtime && self.runtime.execution)
+	{
+		if (result.payload_bytes
+			&& !self.runtime.execution.reserve_stage_graph_budget(result.payload_bytes))
+		{ return false; }
+		self.metadata_bytes_precharged += result.payload_bytes;
+	}
+	return delta_net_stage_precharge_growth(
+		self, 0, result.ports, result.wires
+	);
+}
 // on commit or abort. Borrowed contexts must not be passed to this initializer.
 fn bool DeltaNetStage.init(
 	&self, DeltaNetRuntime* runtime, usz capacity,
@@ -271,7 +333,12 @@ fn bool DeltaNetStage.init(
 	NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)capacity);
 	if (catch allocation)
 	{
-		if (runtime && runtime.execution) { runtime.execution.release_reservation_budget(self.retirement_bytes); }
+		if (runtime && runtime.execution)
+		{
+			runtime.execution.release_stage_graph_budget(self.metadata_bytes_precharged);
+			self.metadata_bytes_precharged = 0;
+			runtime.execution.release_reservation_budget(self.retirement_bytes);
+		}
 		return false;
 	}
 	self.nodes = allocation;
@@ -280,7 +347,12 @@ fn bool DeltaNetStage.init(
 	if (catch records)
 	{
 		alloc::free(runtime.allocator, self.nodes);
-		if (runtime && runtime.execution) { runtime.execution.release_reservation_budget(self.retirement_bytes); }
+		if (runtime && runtime.execution)
+		{
+			runtime.execution.release_stage_graph_budget(self.metadata_bytes_precharged);
+			self.metadata_bytes_precharged = 0;
+			runtime.execution.release_reservation_budget(self.retirement_bytes);
+		}
 		self.nodes = {};
 		return false;
 	}
@@ -288,7 +360,7 @@ fn bool DeltaNetStage.init(
 	self.retirement_slots_reserved = slot_capacity;
 	if (runtime && runtime.execution)
 	{ runtime.execution.retirement_slots_reserved += slot_capacity; }
-	return true;
+ return true;
 }
 
 fn NetRef DeltaNetStage.keep(&self, NetRef reference)
@@ -358,9 +430,7 @@ fn void DeltaNetStage.deinit(&self)
 		if (!execution
 			|| pending > execution.failed_stage_retirements_capacity
 				- execution.failed_stage_retirements_len)
-		{
-			self.cleanup_ok = false;
-		}
+		{ self.cleanup_ok = false; }
 		else
 		{
 			for (usz i = 0; i < self.retirement_used; i++)
@@ -397,6 +467,18 @@ fn void DeltaNetStage.deinit(&self)
 			self.runtime, self.reservation
 		);
 		self.cleanup_ok = self.cleanup_ok && reservations_ok;
+	}
+	if (execution && self.metadata_bytes_precharged)
+	{
+		execution.release_stage_graph_budget(self.metadata_bytes_precharged);
+		self.metadata_bytes_precharged = 0;
+	}
+	if (execution && self.graph_bytes_precharged)
+	{
+		self.cleanup_ok = self.cleanup_ok
+			&& execution.release_stage_graph_budget_reconciled(
+				self.graph_bytes_precharged);
+		self.graph_bytes_precharged = 0;
 	}
 	if (!self.cleanup_ok) { delta_net_fail(self.runtime, "Could not clean up staged graph"); }
 	alloc::free(self.runtime.allocator, self.nodes);
@@ -690,15 +772,17 @@ fn bool delta_net_prepare_finish(DeltaNetRuntime* runtime, NetRef operation, Del
  NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)op.arity);
  if (catch allocation) { finish.stage.deinit(); delta_net_fail(runtime, "Could not allocate Delta completion erasers"); return false; }
  finish.erasers = allocation;
- finish.call = finish.stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 3, 0, 0, runtime.image.return_call));
+ finish.call = finish.stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, 3, 0, 0, runtime.image.return_call, &finish.stage));
  if (finish.call == INVALID_NET_REF) { delta_net_discard_finish(finish); return false; }
  net.nodes.get_ref(finish.call).agent.practical.semantic_id = op.span ? op.span : p.semantic_id;
  foreach (&eraser : finish.erasers)
  {
-  *eraser = finish.stage.keep(delta_net_new_eraser(runtime));
+  *eraser = finish.stage.keep(delta_net_new_eraser(runtime, CHILD, &finish.stage));
   if (*eraser == INVALID_NET_REF) { delta_net_discard_finish(finish); return false; }
  }
- if (!net.wires.try_reserve(1)) { delta_net_fail(runtime, "Could not reserve Delta completion wire"); delta_net_discard_finish(finish); return false; }
+ if (!delta_net_stage_precharge_growth(&finish.stage, 0, 0, 1)
+  || !net.wires.try_reserve(1))
+ { delta_net_fail(runtime, "Could not reserve Delta completion wire"); delta_net_discard_finish(finish); return false; }
  return true;
 }
 
@@ -855,7 +939,7 @@ fn NetRef delta_net_stage_wrappers(DeltaNetStage* stage, DeltaNetAssignment[] as
  foreach (i, assignment : assignments)
  {
   NetRef wrapper = stage.keep(delta_net_new_agent(stage.runtime, NET_BRANCH_AGENT, 1,
-   type_id, (long)assignment.origin));
+   type_id, (long)assignment.origin, 0, stage));
   if (wrapper == INVALID_NET_REF) { return INVALID_NET_REF; }
   stage.runtime.net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
   wrappers[i] = wrapper;
@@ -1065,6 +1149,7 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
  DeltaNetStage stage;
  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  NetRef[]? copy_allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)count);
  if (catch copy_allocation) { return delta_net_rule_error(runtime, "Could not allocate Delta sharing plan"); }
  NetRef[] copies = copy_allocation;
@@ -1075,7 +1160,8 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
  defer alloc::free(runtime.allocator, children);
  foreach (&copy_slot : copies)
  {
-  NetRef copy = stage.keep(delta_net_new_agent(runtime, source.type, arity, p.type_id, p.payload, p.descriptor));
+  NetRef copy = stage.keep(delta_net_new_agent(runtime, source.type, arity,
+   p.type_id, p.payload, p.descriptor, &stage));
   *copy_slot = copy;
   if (copy == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
   PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
@@ -1109,8 +1195,9 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   usz port_index = (usz)index < pivot ? (usz)index : (usz)index + 1;
   NetRef port = port_index ? p.auxiliaries[port_index - 1] : p.principal;
   Polarity polarity = net.ports.get_ref(port).polarity;
-  NetRef child = stage.keep(count ? delta_net_new_replicator(runtime, count, polarity, rep.delta_level)
-   : delta_net_new_eraser(runtime, polarity));
+  NetRef child = stage.keep(count ? delta_net_new_replicator(
+   runtime, count, polarity, rep.delta_level, false, 0, &stage)
+   : delta_net_new_eraser(runtime, polarity, &stage));
   *child_slot = child;
   if (child == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
   if (count)
@@ -1121,7 +1208,9 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
    { net.ports.get_ref(auxiliary).slot.properties.value.delta_level = net.ports.get_ref(rep.auxiliaries[i]).slot.properties.value.delta_level; }
   }
  }
- if (!net.wires.try_reserve(result.wires)) { return delta_net_rule_error(runtime, "Could not reserve Delta sharing wires"); }
+ if (!delta_net_stage_precharge_growth(&stage, 0, 0, result.wires)
+  || !net.wires.try_reserve(result.wires))
+ { return delta_net_rule_error(runtime, "Could not reserve Delta sharing wires"); }
  if (!delta_net_effect_share(runtime, value, copies, true))
  { return delta_net_rule_error(runtime, "Could not register shared effect authority aliases"); }
  if (source.type == NET_FUNCTION_AGENT && count)
@@ -1187,13 +1276,16 @@ fn DeltaLeafResult delta_net_erase_rule(DeltaNetRuntime* runtime, NetRef value, 
  DeltaNetStage stage;
  if (!stage.init(runtime, count)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  foreach (aux : p.auxiliaries)
  {
-  NetRef fresh = stage.keep(delta_net_new_eraser(runtime, net.ports.get_ref(aux).polarity));
+  NetRef fresh = stage.keep(delta_net_new_eraser(runtime,
+   net.ports.get_ref(aux).polarity, &stage));
   if (fresh == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  }
  foreach (i, aux : p.auxiliaries)
- { (void)delta_net_move_port(net, aux, net.nodes.get_ref(stage.nodes[i]).agent.eraser.principal); }
+ { (void)delta_net_move_port(net, aux,
+   net.nodes.get_ref(stage.nodes[i]).agent.eraser.principal); }
  delta_net_effect_erase(runtime, value);
  if (!delta_net_destroy_checked(runtime, null, value))
  { return delta_net_rule_error(runtime, "Erased value cleanup failed"); }
@@ -1205,11 +1297,11 @@ fn DeltaLeafResult delta_net_erase_rule(DeltaNetRuntime* runtime, NetRef value, 
 
 struct DeltaNetReadback
 {
- DeltaNetRuntime* runtime;
- char[] bytes;
- usz used;
- usz remaining;
- bool measuring;
+	DeltaNetRuntime* runtime;
+	char[] bytes;
+	usz used;
+	usz remaining;
+	bool measuring;
 }
 
 fn bool DeltaNetReadback.append(&self, String text)
@@ -1480,11 +1572,13 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  DeltaNetStage stage;
  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  DeltaNetFinish finish;
  if (!delta_net_prepare_finish(runtime, operation, &finish)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  bool finished = false;
  defer { if (!finished) { delta_net_discard_finish(&finish); } }
- NetRef output = stage.keep(delta_net_new_replicator(runtime, count, PARENT, 0, true, runtime.next_origin));
+ NetRef output = stage.keep(delta_net_new_replicator(
+  runtime, count, PARENT, 0, true, runtime.next_origin, &stage));
  if (output == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  NetRef[]? shares_allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)op.arity + 1);
  if (catch shares_allocation) { return delta_net_rule_error(runtime, "Could not allocate Delta operand sharing plan"); }
@@ -1493,17 +1587,18 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  foreach (i, &share : shares)
  {
   if ((usz)i == position) { *share = INVALID_NET_REF; continue; }
-  *share = stage.keep(delta_net_new_replicator(runtime, count + (usz)(i == op.arity ? 1 : 0)));
+  *share = stage.keep(delta_net_new_replicator(runtime,
+   count + (usz)(i == op.arity ? 1 : 0), CHILD, 0, false, 0, &stage));
   if (*share == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  }
- NetRef[]? branches_allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)rep.auxiliaries.len);
+ usz[]? coordinate_counts_allocation = alloc::new_array_try(runtime.allocator, usz, rep.auxiliaries.len);
+ if (catch coordinate_counts_allocation) { return delta_net_rule_error(runtime, "Could not allocate Delta coordinate plan"); }
+ usz[] coordinate_counts = coordinate_counts_allocation;
+ defer alloc::free(runtime.allocator, coordinate_counts);
+ NetRef[]? branches_allocation = alloc::new_array_try(runtime.allocator, NetRef, rep.auxiliaries.len);
  if (catch branches_allocation) { return delta_net_rule_error(runtime, "Could not allocate Delta alternative plan"); }
  NetRef[] branches = branches_allocation;
  defer alloc::free(runtime.allocator, branches);
- usz[]? counts_allocation = alloc::new_array_try(runtime.allocator, usz, (sz)rep.auxiliaries.len);
- if (catch counts_allocation) { return delta_net_rule_error(runtime, "Could not allocate Delta coordinate plan"); }
- usz[] coordinate_counts = counts_allocation;
- defer alloc::free(runtime.allocator, coordinate_counts);
  DeltaNetLiftIdentity[]? identities_allocation = alloc::new_array_try(runtime.allocator, DeltaNetLiftIdentity, rep.auxiliaries.len);
  if (catch identities_allocation) { return delta_net_rule_error(runtime, "Could not allocate Delta identity port plan"); }
  DeltaNetLiftIdentity[] identities = identities_allocation;
@@ -1517,11 +1612,12 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
   coordinate_counts[i] = used;
   if (!compatible)
   {
-   branches[i] = stage.keep(delta_net_new_eraser(runtime));
+   branches[i] = stage.keep(delta_net_new_eraser(runtime, CHILD, &stage));
    if (branches[i] == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
    continue;
   }
-  branches[i] = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, (usz)op.arity + 2, p.type_id, p.payload, p.descriptor));
+  branches[i] = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT,
+   (usz)op.arity + 2, p.type_id, p.payload, p.descriptor, &stage));
   if (branches[i] == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
   identities[i].function = delta_net_stage_identity(runtime, &stage, &identities[i].value_port);
   if (identities[i].function == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
@@ -1529,18 +1625,22 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
   net.nodes.get_ref(branches[i]).agent.practical.semantic_id = op.span ? op.span : p.semantic_id;
   foreach (assignment : common[:common_count])
   {
-   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, 0, (long)assignment.origin));
+   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT,
+    1, 0, (long)assignment.origin, 0, &stage));
    if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
    net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
   }
   foreach (assignment : assignments[:used])
   {
-   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT, 1, 0, (long)assignment.origin));
+   NetRef wrapper = stage.keep(delta_net_new_agent(runtime, NET_BRANCH_AGENT,
+    1, 0, (long)assignment.origin, 0, &stage));
    if (wrapper == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
    net.nodes.get_ref(wrapper).agent.practical.occurrence_order = assignment.branch;
   }
  }
- if (!net.wires.try_reserve(result.wires)) { return delta_net_rule_error(runtime, "Could not reserve Delta lift wires"); }
+ if (!delta_net_stage_precharge_growth(&stage, 0, 0, result.wires)
+  || !net.wires.try_reserve(result.wires))
+ { return delta_net_rule_error(runtime, "Could not reserve Delta lift wires"); }
  foreach (i, share : shares)
  {
   if ((usz)i == position) { continue; }
@@ -1904,6 +2004,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  DeltaNetStage stage;
  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  DeltaNetFinish finish;
  if (!delta_net_prepare_finish(runtime, operation, &finish)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  bool finished = false;
@@ -2150,6 +2251,7 @@ fn DeltaLeafResult delta_net_observable_share(DeltaNetRuntime* runtime, NetRef v
  DeltaNetStage stage;
  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  for (usz i = 0; i < count; i++)
  {
   if (stage.keep(delta_net_new_replicator(runtime, arity, PARENT, source.delta_level, true, source.origin)) == INVALID_NET_REF)
@@ -2333,6 +2435,7 @@ fn DeltaLeafResult delta_net_function_lift(DeltaNetRuntime* runtime, NetRef func
  DeltaNetStage stage;
  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
  NetRef[]? shares_allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)arity);
  if (catch shares_allocation) { return delta_net_rule_error(runtime, "Could not allocate function capture sharing plan", signature.span); }
  NetRef[] shares = shares_allocation;

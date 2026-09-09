@@ -1,0 +1,180 @@
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::runtime_contract_test::affine_cells_freeze_and_reject_implicit_replication .................................. [FAIL]
+
+ERROR: 'Assert "execution.drive() == DELTA_REDUCTION_DONE" failed.'
+  in std.os.posix.backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.os.backtrace.capture_current (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.builtin.print_backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.panic_test.21004 (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_compiled_net_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_net_and_native_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.affine_cells_freeze_and_reject_implicit_replication (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.default_test_runner (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in main (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in __libc_init_first (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in __libc_start_main (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in _start (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+
+Test failed ^^^ ( runtime_contract_test.c3:345 ) Assert "execution.drive() == DELTA_REDUCTION_DONE" failed.
+
+1 tests run.
+
+Test Result: FAILED: 0 passed, 1 failed, 188 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun --test-filter affine_cells_freeze_and_reject_implicit_replication
+Program completed with exit code 1.
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::runtime_contract_test::affine_cells_freeze_and_reject_implicit_replication .................................. [FAIL]
+
+ERROR: 'Assert "execution.drive() == DELTA_REDUCTION_DONE" failed.'
+  in std.os.posix.backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.os.backtrace.capture_current (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.builtin.print_backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.panic_test.21004 (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_compiled_net_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_net_and_native_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.affine_cells_freeze_and_reject_implicit_replication (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.default_test_runner (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in main (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in __libc_init_first (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in __libc_start_main (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in _start (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+
+Test failed ^^^ ( runtime_contract_test.c3:345 ) Assert "execution.drive() == DELTA_REDUCTION_DONE" failed.
+
+1 tests run.
+
+Test Result: FAILED: 0 passed, 1 failed, 188 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun --test-filter affine_cells_freeze_and_reject_implicit_replication
+Program completed with exit code 1.
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::runtime_contract_test::affine_cells_freeze_and_reject_implicit_replication .................................. DIAG drive status=7 workers=1 mode=0 msg=DIAG precharge graph budget rejected
+[FAIL]
+
+ERROR: 'Assert "diag_status == DELTA_REDUCTION_DONE" failed.'
+  in std.os.posix.backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.os.backtrace.capture_current (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.builtin.print_backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.panic_test.21005 (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_compiled_net_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_net_and_native_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.affine_cells_freeze_and_reject_implicit_replication (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.default_test_runner (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in main (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in __libc_init_first (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in __libc_start_main (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in _start (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+
+Test failed ^^^ ( runtime_contract_test.c3:350 ) Assert "diag_status == DELTA_REDUCTION_DONE" failed.
+
+1 tests run.
+
+Test Result: FAILED: 0 passed, 1 failed, 188 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun --test-filter affine_cells_freeze_and_reject_implicit_replication
+Program completed with exit code 1.
+In file included from lib/mir/mir.h:21,
+                 from lib/mir/mir.c:5:
+lib/mir/mir-interp.c: In function ‘VARR_MIR_val_tlast’:
+lib/mir/mir-varr.h:54:31: note: the ABI of passing union with ‘long double’ has changed in GCC 4.4
+   54 | #define VARR(T) VARR_CONCAT2 (VARR_, T)
+      |                               ^~~~~
+lib/mir/mir-varr.h:52:28: note: in definition of macro ‘VARR_CONCAT2’
+   52 | #define VARR_CONCAT2(A, B) A##B
+      |                            ^
+lib/mir/mir-varr.h:59:18: note: in expansion of macro ‘VARR’
+   59 |   typedef struct VARR (T) { \
+      |                  ^~~~
+lib/mir/mir-varr.h:69:3: note: in expansion of macro ‘VARR_T’
+   69 |   VARR_T (T);                                                                                 \
+      |   ^~~~~~
+lib/mir/mir-interp.c:71:1: note: in expansion of macro ‘DEF_VARR’
+   71 | DEF_VARR (MIR_val_t);
+      | ^~~~~~~~
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::runtime_contract_test::affine_cells_freeze_and_reject_implicit_replication .................................. DIAG drive status=7 workers=1 mode=0 msg=DIAG precharge graph budget rejected
+[FAIL]
+
+========== TEST LOG ============
+delta_net_abstract_machine::runtime_contract_test::affine_cells_freeze_and_reject_implicit_replication
+
+DIAG precharge-growth nodes=0 ports=3 wires=0 growth=0 port_growth=0 wire_growth=0 payload_precharged=96 remaining=0 phase_stage=0
+
+========== TEST END ============
+ERROR: 'Assert "diag_status == DELTA_REDUCTION_DONE" failed.'
+  in std.os.posix.backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.os.backtrace.capture_current (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.builtin.print_backtrace (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.panic_test.21005 (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_compiled_net_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.assert_net_and_native_result (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in delta_net_abstract_machine.runtime_contract_test.affine_cells_freeze_and_reject_implicit_replication (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in std.core.runtime.default_test_runner (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in main (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+  in __libc_init_first (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in __libc_start_main (source unavailable) [/usr/lib/libc.so.6] [inline]
+  in _start (source unavailable) [/tmp/mito-affine-debug/build/testrun] [inline]
+
+Test failed ^^^ ( runtime_contract_test.c3:350 ) Assert "diag_status == DELTA_REDUCTION_DONE" failed.
+
+1 tests run.
+
+Test Result: FAILED: 0 passed, 1 failed, 188 skipped.
+Program linked to executable 'build/testrun'.
+Launching ./build/testrun --test-filter affine_cells_freeze_and_reject_implicit_replication
+Program completed with exit code 1.

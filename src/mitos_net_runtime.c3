@@ -80,7 +80,7 @@ fn NetRef delta_net_stage_call(DeltaNetRuntime* runtime, DeltaNetStage* stage, N
  { delta_net_fail(runtime, "invalid executable Function signature"); return INVALID_NET_REF; }
  DeltaNetSignature* signature = &runtime.image.signatures[value.descriptor];
  usz ports = (usz)signature.parameters.len + (signature.internal ? (usz)1 : (usz)3);
- NetRef call = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, ports, 0, 0, signature.call_operation));
+ NetRef call = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT, ports, 0, 0, signature.call_operation, stage));
  if (call != INVALID_NET_REF) { net.nodes.get_ref(call).agent.practical.semantic_id = signature.span; }
  return call;
 }
@@ -96,13 +96,14 @@ fn NetRef delta_net_stage_continuation(DeltaNetRuntime* runtime, DeltaNetStage* 
   || delta_net_peer(net, op.auxiliaries[value_slot]) != INVALID_NET_REF
   || delta_net_peer(net, op.auxiliaries[handler_slot]) != INVALID_NET_REF)
  { delta_net_fail(runtime, "invalid continuation binder ports"); return INVALID_NET_REF; }
- NetRef value_binding = stage.keep(delta_net_new_replicator(runtime, 1, CHILD, 1));
- NetRef handler_binding = stage.keep(delta_net_new_replicator(runtime, 1, CHILD, 1));
- NetRef first = stage.keep(delta_net_new_fan(runtime));
- NetRef second = stage.keep(delta_net_new_fan(runtime));
+ NetRef value_binding = stage.keep(delta_net_new_replicator(runtime, 1, CHILD, 1, false, 0, stage));
+ NetRef handler_binding = stage.keep(delta_net_new_replicator(runtime, 1, CHILD, 1, false, 0, stage));
+ NetRef first = stage.keep(delta_net_new_fan(runtime, PARENT, stage));
+ NetRef second = stage.keep(delta_net_new_fan(runtime, PARENT, stage));
  NetRef box = stage.keep(delta_net_new_agent(runtime, NET_FUNCTION_AGENT, 1,
-  (uint)mitos::TYPE_ID_FUNCTION, 0, runtime.image.continuation_signature));
- if (runtime.failed || !net.wires.try_reserve(7))
+  (uint)mitos::TYPE_ID_FUNCTION, 0, runtime.image.continuation_signature, stage));
+ if (runtime.failed || !delta_net_stage_precharge_growth(stage, 0, 0, 7)
+  || !net.wires.try_reserve(7))
  { delta_net_fail(runtime, "could not reserve continuation wiring"); return INVALID_NET_REF; }
  Fan* value = &net.nodes.get_ref(first).agent.fan;
  Fan* handler = &net.nodes.get_ref(second).agent.fan;
@@ -362,13 +363,14 @@ fn NetRef delta_net_reusable_tail_continuation(DeltaNetRuntime* runtime,
 fn NetRef delta_net_stage_identity(DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef* value_port = null)
 {
  Net* net = runtime.net;
- NetRef first = stage.keep(delta_net_new_fan(runtime));
- NetRef second = stage.keep(delta_net_new_fan(runtime));
- NetRef eraser = stage.keep(delta_net_new_eraser(runtime));
- NetRef binding = stage.keep(delta_net_new_replicator(runtime, 1, CHILD, 1));
+ NetRef first = stage.keep(delta_net_new_fan(runtime, PARENT, stage));
+ NetRef second = stage.keep(delta_net_new_fan(runtime, PARENT, stage));
+ NetRef eraser = stage.keep(delta_net_new_eraser(runtime, CHILD, stage));
+ NetRef binding = stage.keep(delta_net_new_replicator(runtime, 1, CHILD, 1, false, 0, stage));
  NetRef box = stage.keep(delta_net_new_agent(runtime, NET_FUNCTION_AGENT, 1,
-  (uint)mitos::TYPE_ID_FUNCTION, 0, runtime.image.continuation_signature));
- if (runtime.failed || !net.wires.try_reserve(5))
+  (uint)mitos::TYPE_ID_FUNCTION, 0, runtime.image.continuation_signature, stage));
+ if (runtime.failed || !delta_net_stage_precharge_growth(stage, 0, 0, 5)
+  || !net.wires.try_reserve(5))
  { delta_net_fail(runtime, "could not reserve identity wiring"); return INVALID_NET_REF; }
  Fan* value = &net.nodes.get_ref(first).agent.fan;
  Fan* handler = &net.nodes.get_ref(second).agent.fan;
@@ -427,14 +429,11 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
   { delta_net_fail(runtime, "template graph byte accounting overflow"); return false; }
   graph_bytes += addition;
  }
+ usz graph_retained_bytes = graph_bytes;
  if (count > usz::max / (usz)NetRef::size
   || count * (usz)NetRef::size > usz::max - graph_bytes)
  { delta_net_fail(runtime, "template port-map byte accounting overflow"); return false; }
  graph_bytes += count * (usz)NetRef::size;
- if (stage.nodes.len > usz::max / (usz)NetRef::size
-  || (usz)stage.nodes.len * (usz)NetRef::size > usz::max - graph_bytes)
- { delta_net_fail(runtime, "template staging byte accounting overflow"); return false; }
- graph_bytes += (usz)stage.nodes.len * (usz)NetRef::size;
  if (runtime.execution && !stage.reservation)
  {
   if (!runtime.execution.prepare_stage_reservation(
@@ -443,16 +442,25 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
   { delta_net_fail(runtime, "template graph reservation rejected"); return false; }
   stage.reservation = &stage.owned_reservation;
   stage.owns_reservation = true;
+  stage.owned_reservation.graph_retained_bytes = graph_retained_bytes;
+  stage.owned_reservation.graph_temporary_bytes =
+   graph_bytes - graph_retained_bytes;
+  stage.owned_reservation.graph_bytes += stage.graph_bytes_precharged;
+  stage.owned_reservation.graph_temporary_bytes += stage.graph_bytes_precharged;
+  stage.graph_bytes_precharged = 0;
  }
  NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)count);
  if (catch allocation) { delta_net_fail(runtime, "could not allocate template port mapping"); return false; }
  NetRef[] ports = allocation;
  defer alloc::free(runtime.allocator, ports);
  foreach (&port : ports) { *port = INVALID_NET_REF; }
- ports[prototype.interfaces.get_ref(root).port.id] = destination;
- if (!stage.reservation && (!net.nodes.try_reserve(prototype.nodes.live_count)
-  || !net.ports.try_reserve(prototype.ports.live_count)
-  || !net.wires.try_reserve(prototype.wires.live_count)))
+ports[prototype.interfaces.get_ref(root).port.id] = destination;
+ if (!stage.reservation
+  && (!delta_net_stage_precharge_growth(stage, prototype.nodes.live_count,
+    prototype.ports.live_count, prototype.wires.live_count)
+   || !net.nodes.try_reserve(prototype.nodes.live_count)
+   || !net.ports.try_reserve(prototype.ports.live_count)
+   || !net.wires.try_reserve(prototype.wires.live_count)))
  { delta_net_fail(runtime, "could not reserve finite template records"); return false; }
  for (SlotId id = 0; id < prototype.nodes.next_id; id++)
  {
@@ -469,7 +477,7 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
     ? delta_net_stage_new_fan(runtime,
       prototype.ports.get_ref(source.agent.fan.principal).polarity, stage.reservation)
     : delta_net_new_fan(runtime,
-      prototype.ports.get_ref(source.agent.fan.principal).polarity));
+      prototype.ports.get_ref(source.agent.fan.principal).polarity, stage));
    if (copy == INVALID_NET_REF) { return false; }
    ports[source.agent.fan.left.id] = net.nodes.get_ref(copy).agent.fan.left;
    ports[source.agent.fan.right.id] = net.nodes.get_ref(copy).agent.fan.right;
@@ -478,7 +486,7 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
     ? delta_net_stage_new_eraser(runtime,
       prototype.ports.get_ref(source.agent.eraser.principal).polarity, stage.reservation)
     : delta_net_new_eraser(runtime,
-      prototype.ports.get_ref(source.agent.eraser.principal).polarity));
+      prototype.ports.get_ref(source.agent.eraser.principal).polarity, stage));
   case REPLICATOR:
    Replicator* rep = &source.agent.replicator;
    copy = stage.keep(stage.reservation
@@ -487,7 +495,7 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
       rep.observable, rep.origin, stage.reservation)
     : delta_net_new_replicator(runtime, (usz)rep.auxiliaries.len,
       prototype.ports.get_ref(rep.principal).polarity, rep.delta_level,
-      rep.observable, rep.origin));
+      rep.observable, rep.origin, stage));
    if (copy == INVALID_NET_REF) { return false; }
    net.nodes.get_ref(copy).agent.replicator.status = rep.status;
    old_aux = rep.auxiliaries;
@@ -501,7 +509,7 @@ fn bool delta_net_stage_template(DeltaNetRuntime* runtime, DeltaNetStage* stage,
     ? delta_net_stage_new_agent(runtime, source.type, (usz)data.auxiliaries.len,
       data.type_id, data.payload, data.descriptor, stage.reservation)
     : delta_net_new_agent(runtime, source.type, (usz)data.auxiliaries.len,
-      data.type_id, data.payload, data.descriptor));
+      data.type_id, data.payload, data.descriptor, stage));
    if (copy == INVALID_NET_REF) { return false; }
    PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
    NetRef principal = target.principal;
@@ -718,6 +726,7 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  DeltaNetStage stage;
  if (!stage.init(runtime, staging)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  NetRef[1024] calls @noinit;
  NetRef[1024] arguments @noinit;
  for (usz index = 0; index < applications; index++)
@@ -820,9 +829,9 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   }
   else { (void)delta_net_move_port(net, operation.auxiliaries[index], target); }
  }
+ stage.committed = true;
  if (reused_tail_continuation != INVALID_NET_REF)
  {
-  net.nodes.get_ref(reused_tail_continuation).agent.practical.semantic_id = span;
   NetRef reused_assertion = delta_net_tail_assertion_body(runtime, reused_tail_continuation);
   net.nodes.get_ref(reused_assertion).agent.practical.semantic_id = span;
  }
@@ -842,11 +851,10 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
   { return delta_net_rule_error(runtime, "Wrapped continuation cleanup failed"); }
   wrapped = next;
  }
- if (!delta_net_destroy_checked(runtime, null, function))
+ if (!delta_net_destroy_checked(runtime, &stage, function))
  { return delta_net_rule_error(runtime, "Function cleanup failed"); }
- if (!delta_net_destroy_checked(runtime, null, reference))
+ if (!delta_net_destroy_checked(runtime, &stage, reference))
  { return delta_net_rule_error(runtime, "Application cleanup failed"); }
- stage.committed = true;
  return result;
 }
 
@@ -892,6 +900,7 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
  DeltaNetStage stage;
  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  DeltaNetSignature* signature = &runtime.image.signatures[target.signature];
  NetRef call = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT,
   (usz)metadata.arity + 3, 0, 0, signature.call_operation));
@@ -977,6 +986,7 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  DeltaNetStage stage;
  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  defer stage.deinit();
+ if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  NetRef call = delta_net_stage_call(runtime, &stage, function);
  if (call == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
  PracticalAgent* next = &net.nodes.get_ref(call).agent.practical;
@@ -1454,6 +1464,7 @@ struct DeltaNetExecution
 	DeltaHostService host;
 	DeltaReductionConfig config;
 	DeltaReductionResult reduction;
+	usz published_graph_bytes;
 stable_slot_arena::StableSlotReservationService{Port}* port_reservations;
 	stable_slot_arena::StableSlotReservationService{InterfacePort}* interface_reservations;
 	stable_slot_arena::StableSlotReservationService{Wire}* wire_reservations;
@@ -1526,6 +1537,7 @@ fn bool DeltaNetExecution.initialize_metadata_budget(&self)
 	if (!replicator_net_owned_bytes(&self.net, &graph_bytes)
 		|| host_static > self.config.max_metadata_bytes
 		|| graph_bytes > self.config.max_metadata_bytes - host_static) return false;
+	self.published_graph_bytes = graph_bytes;
 	self.metadata_available_bytes.store((ulong)(
 		self.config.max_metadata_bytes - host_static - graph_bytes));
 	self.metadata_published_limit.store((ulong)self.config.max_metadata_bytes);
@@ -1551,9 +1563,10 @@ fn bool DeltaNetExecution.sync_metadata_limit(&self)
 		ulong current = self.metadata_available_bytes.load();
 		for (;;)
 		{
-			ulong next = current > reduction ? current - reduction : 0;
+			if (current < reduction) return false;
 			ulong expected = current;
-			if (self.metadata_available_bytes.compare_exchange(&expected, next)) break;
+			if (self.metadata_available_bytes.compare_exchange(
+				&expected, current - reduction)) break;
 			current = expected;
 		}
 	}
@@ -1624,6 +1637,53 @@ fn bool DeltaNetExecution.reserve_precharged_retirement_budget(&self, usz bytes)
 {
 	if (!self.try_charge_metadata(bytes)) return false;
 	self.reservation_metadata_committed += bytes;
+	return true;
+}
+
+fn bool DeltaNetExecution.reconcile_graph_budget(&self)
+{
+	usz current;
+	if (!replicator_net_owned_bytes(&self.net, &current)) return false;
+	if (current > self.published_graph_bytes)
+	{
+		usz growth = current - self.published_graph_bytes;
+		ulong available = self.metadata_available_bytes.load();
+		for (;;)
+		{
+			if ((ulong)growth > available) return false;
+			ulong expected = available;
+			if (self.metadata_available_bytes.compare_exchange(
+				&expected, available - (ulong)growth)) break;
+			available = expected;
+		}
+	}
+	else if (self.published_graph_bytes > current)
+	{ self.metadata_available_bytes.add(
+		(ulong)(self.published_graph_bytes - current)); }
+	self.published_graph_bytes = current;
+	return true;
+}
+
+fn bool DeltaNetExecution.release_stage_graph_budget_reconciled(&self, usz bytes)
+{
+	usz current;
+	if (!replicator_net_owned_bytes(&self.net, &current)) return false;
+	if (current > self.published_graph_bytes
+		&& current - self.published_graph_bytes > bytes) return false;
+	assert(self.staged_graph_bytes >= bytes, "staged graph budget accounting underflow");
+	self.staged_graph_bytes -= bytes;
+	self.metadata_dynamic_bytes.sub((ulong)bytes);
+	if (current >= self.published_graph_bytes)
+	{
+		self.metadata_available_bytes.add(
+			(ulong)(bytes - (current - self.published_graph_bytes)));
+	}
+	else
+	{
+		self.metadata_available_bytes.add(
+			(ulong)bytes + (ulong)(self.published_graph_bytes - current));
+	}
+	self.published_graph_bytes = current;
 	return true;
 }
 
@@ -1963,6 +2023,9 @@ fn bool DeltaNetExecution.prepare_stage_reservation(
 	self.staging_active = true;
 	self.begin_stage_observation(out);
 	out.graph_bytes = graph_bytes;
+	out.graph_retained_bytes = graph_bytes;
+	out.graph_temporary_bytes = 0;
+	out.graph_growth_remaining = 0;
 	bool ok = true;
 	if (nodes)
 	{
@@ -2050,9 +2113,9 @@ fn bool delta_net_stage_reservation_release(
 	}
 	if (reservation.graph_bytes)
 	{
-		execution.release_stage_graph_budget(
-			reservation.graph_bytes, reservation.graph_committed
-		);
+		if (!execution.release_stage_graph_budget_reconciled(
+			reservation.graph_bytes))
+		{ return false; }
 		reservation.graph_bytes = 0;
 	}
 	if (reservation.observation_blocked)
@@ -2124,7 +2187,10 @@ fn bool delta_net_destroy_checked(
 	DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef reference
 )
 {
-	if (destroy_node(runtime.net, reference)) return true;
+	if (destroy_node(runtime.net, reference))
+	{
+		return stage || !runtime.execution || runtime.execution.reconcile_graph_budget();
+	}
 	bool retained = stage
 		? stage.record_failed_retirement(reference, DELTA_RETIREMENT_STORAGE_PENDING)
 		: runtime.execution
@@ -2172,7 +2238,7 @@ fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
 		{ return false; }
 		self.failed_stage_retirements_len = index;
 	}
-	return true;
+	return self.reconcile_graph_budget();
 }
 
 // Select Vulkan once, before any drive can publish work. Shader storage is

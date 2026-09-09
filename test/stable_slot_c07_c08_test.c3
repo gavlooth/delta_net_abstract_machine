@@ -195,3 +195,35 @@ main(): IO.wait() end
 	assert(execution.formatted == "\"race\"");
 	assert(execution.host.counters.owned_bytes.load() == 0);
 }
+
+fn void stable_slot_c08_limit_shrink_preserves_debt() @test
+{
+	MitosParseResult parsed = mitos::parse_program(
+		"main() of I64:\n  42\nend\n", mem
+	);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(
+		&parsed.program, mem
+	);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	ulong available = execution.metadata_available_bytes.load();
+	usz old_limit = execution.config.max_metadata_bytes;
+	assert(available > 64);
+	assert(execution.try_charge_metadata(64));
+	execution.config.max_metadata_bytes = 0;
+	assert(!execution.try_charge_metadata(1));
+	execution.release_metadata_charge(64);
+	execution.config.max_metadata_bytes = old_limit;
+	assert(!execution.try_charge_metadata(available + 1));
+	assert(execution.metadata_available_bytes.load() == available);
+}

@@ -3559,3 +3559,44 @@ Signature: openai-codex/gpt-6-astra
 - Current Memcheck: Valgrind 3.25.1 selected stable-slot suite 11/11 passed; 0 errors, 0 bytes in use at exit, 35,490 allocations/frees. Raw output: `.agents/evidence/gp/gp-c08-memcheck-current-raw.txt`.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 10:25 +03:00 — Direct implementation recovery, no subagents
+
+- User instruction: continue directly without subagents. Main took sole source and
+  verification ownership; no live delegated peers remained.
+- Objective: recover the invalid-wire regression in the unfinished C07/C08
+  producer migration before continuing the approved 76-package implementation.
+- Restored concrete baseline omissions: handler continuation-to-invocation wiring
+  in `mitos_net_effects.c3`; bridge-wire and inner auxiliary-port destruction in
+  tail-carrier compaction; value-agent auxiliary payload accounting; common-origin
+  wrappers in lifted alternatives. Removed only accidental core diagnostic edits
+  from `net_operations.c3`, `delta_serial.c3`, and `reductions.c3`.
+- Preserved the Delta abstract machine, independent reference, stable-slot
+  arenas, explicit destruction, generations, and no-GC memory discipline.
+- Verification performed directly:
+  `/home/heefoo/.c3/c3c test --test-filter affine_cells_freeze_and_reject_implicit_replication`
+  passed 1/1; `state_and_cells_round_trip_aot` passed 1/1; `stable_slot_` passed
+  12/12; `bounded_template` passed 3/3. No test-helper filters or trace bypasses
+  were retained.
+- `scripts/run-assurance.sh` completed successfully: 189/189 tests, zero failed or
+  skipped, differential campaign and all six mandatory stateful families passed.
+  Full raw output: `.agents/evidence/gp/main-recovery-assurance.txt`.
+- Fresh public CLI: `examples/cells.mitos` returned 84 on serial and CPU4;
+  `examples/symbolic/main.mitos --threads 4` returned the expected SymbolicResult
+  including `[5, 6, 5, 5, -6]`, total 14 and batch count 4; all commands exited 0.
+- Added an exact ignore entry for the oversized generated mixed-source eraser
+  trace only. The rejected trace remains on disk; source, reports and other
+  evidence are not ignored.
+- Negative memory: the failed migration had deleted ordinary graph semantics.
+  Instrumenting the eventual invalid-wire read did not locate those omissions.
+  Direct comparison against the verified source exposed them. The mixed-source
+  trace and isolated JIT leak are not evidence about this repaired source tree.
+- Coverage: the regression repair is verified; this is not acceptance of all
+  C07/C08 metadata admission, reconciliation, or producer-coverage obligations.
+  Those packages remain open; GP-D through GP-J are not implemented. The tracker
+  again contains exactly 76 packages with obsolete provider-outage blocks removed.
+- Next: finish the remaining budget-conservation obligations against this working
+  checkpoint, then proceed through the existing dependent packages. Earlier
+  all-plan/scaling authorization is unchanged. No CPU/GPU performance claim is made.
+
+Signature: openai-codex/gpt-6-astra

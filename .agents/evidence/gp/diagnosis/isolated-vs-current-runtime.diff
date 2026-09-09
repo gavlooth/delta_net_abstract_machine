@@ -1,0 +1,37 @@
+--- /tmp/mito-affine-debug/src/mitos_net_runtime.c3	2026-09-09 08:06:18.211912388 +0300
++++ src/mitos_net_runtime.c3	2026-09-09 08:09:56.830549634 +0300
+@@ -720,6 +720,7 @@
+  { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+  DeltaNetStage stage;
+  if (!stage.init(runtime, staging)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
++	if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+  defer stage.deinit();
+  NetRef[1024] calls @noinit;
+  NetRef[1024] arguments @noinit;
+@@ -894,6 +895,7 @@
+  if (!commit) { return result; }
+  DeltaNetStage stage;
+  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
++	if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+  defer stage.deinit();
+  DeltaNetSignature* signature = &runtime.image.signatures[target.signature];
+  NetRef call = stage.keep(delta_net_new_agent(runtime, NET_OPERATION_AGENT,
+@@ -979,6 +981,7 @@
+  if (!commit) { return result; }
+  DeltaNetStage stage;
+  if (!stage.init(runtime, nodes)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
++	if (!stage.precharge_leaf(result)) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+  defer stage.deinit();
+  NetRef call = delta_net_stage_call(runtime, &stage, function);
+  if (call == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+@@ -2182,9 +2185,7 @@
+ {
+ 	if (destroy_node(runtime.net, reference))
+ 	{
+-		if (!runtime.execution || runtime.execution.reconcile_graph_budget()) return true;
+-		delta_net_fail(runtime, "DIAG destroy reconcile failed");
+-		return false;
++		return !runtime.execution || runtime.execution.reconcile_graph_budget();
+ 	}
+ 	bool retained = stage
+ 		? stage.record_failed_retirement(reference, DELTA_RETIREMENT_STORAGE_PENDING)

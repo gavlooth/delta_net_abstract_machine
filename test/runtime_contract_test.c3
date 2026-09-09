@@ -5152,6 +5152,7 @@ end
 	malformed.deinit();
 }
 
+
 fn void state_and_cells_round_trip_aot() @test
 {
 	String[2] sources = {
