@@ -442,6 +442,15 @@ fn void generic_stage_false_destroy_retains_parked_storage_until_ack() @test
 		&& execution.failed_stage_retirements[0].status == DELTA_RETIREMENT_STALE_GENERATION
 		&& execution.failed_stage_retirements[255].status == DELTA_RETIREMENT_STALE_GENERATION);
 	execution.failed_stage_retirements_len = 0;
+	usz queue_capacity = execution.failed_stage_retirements_capacity;
+	execution.config.max_metadata_bytes = execution.reservation_metadata_committed;
+	DeltaNetStage budget_rejected;
+	assert(!budget_rejected.init(&execution.runtime, queue_capacity));
+	assert(execution.failed_stage_retirements_len == 0
+		&& execution.failed_stage_retirements_capacity == queue_capacity);
+	execution.config.max_metadata_bytes = 256 * 1024 * 1024;
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
 	DeltaNetStage large_stage;
 	assert(large_stage.init(&execution.runtime, 300));
 	assert(execution.failed_stage_retirements_capacity >= 308);

@@ -89,10 +89,9 @@ New regression:
   - asserts `execution.deinit()` refuses while the pending owner record remains;
   - also forces zero metadata budget before Stage initialization and asserts Stage allocation
     fails atomically with unchanged graph ownership.
-Remaining proof gap is narrowed to direct metadata-budget exhaustion of the external
-no-Stage cleanup queue. Queue preservation with 256 existing obligations and large-stage
-growth are covered; a separate budget-limit rejection of an otherwise mutation-ready queue
-append remains open.
+The queue-preservation and metadata-budget rejection regressions now cover the prior direct
+generic queue exhaustion gap. No remaining C05/C06 proof gap is being carried forward from this
+handoff.
 
 Final C05/C06 injection results
 ------------------------------
