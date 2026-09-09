@@ -3819,3 +3819,65 @@ Signature: openai-codex/gpt-6-astra
   changes as separate Jujutsu history; continue from the verified source.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 16:13 +03:00 — Quiescent CPU credit settlement and temporary String ownership
+
+- Objective/workspace: close the CPU-wave refund/failure boundaries left by
+  checkpoint `56fb7d98`, within GP-C07/C08 in this repository. Preserve that
+  described history. No scheduling policy, worker capability, Delta interaction
+  rule, shader, or performance tuning changed.
+- Task-agent changes: `CpuSettlement` added paired zero-credit admission and
+  settlement at the joined CPU-wave boundary, after workers, claims and node
+  payload retirement are complete, restoring the caller's coordinator lease.
+  `DeltaReductionResult.core_payload_settlement_failed` distinguishes terminal
+  ownership failure from ordinary speculative/prepublication rejection.
+  Frontier propagation preserves committed counts/diagnostics and earlier
+  ordered-error precedence rather than hiding failed settlement as progress.
+- Main changes: temporary String buffers now debit shared metadata before
+  allocation. Their paired disposal frees backing memory before refunding credit;
+  equality and stored-String formatting callers use it. Exact one-byte-short
+  refusal leaves the source value usable; admitted credit remains unavailable
+  to competing work until the returned buffer is freed.
+- `MetadataMutationMap` expanded the existing D01 inventory with transitive
+  interner/registry/index/dispatch/native-epoch writers. It records partial
+  descriptor append before index failure, nested interning that survives an
+  outer failure, and count-only host snapshots as future publication/invalidation
+  obligations. No notifications or metadata source fix are claimed.
+- Verification was completed in an explicit serial sequence: isolated
+  `scripts/run-assurance.sh` as `gp-final-exclusive-assurance` exited zero with
+  **216/216 tests, zero failures/skips**, followed by differential and all six
+  mandatory stateful campaigns; after its exit, two sequential Memcheck filters;
+  after that command's completion, sequential public smokes. Background tool
+  delivery did not overlap these final commands. Earlier overlapping exploratory
+  checks are not used as exclusive/performance evidence.
+- Memcheck: `stable_slot_c08_joined_wave` passed both tests with 104,841
+  allocations/frees; `string_readback_buffer_retains_exact_temporary_credit`
+  passed with 35,183 allocations/frees. Both reported zero errors and zero
+  bytes/blocks at exit. Options were `--error-exitcode=99 --leak-check=full
+  --show-leak-kinds=definite,indirect --errors-for-leak-kinds=definite,indirect`.
+- Final public CPU4 outputs: Cells 84; State `StateResult(6, 5)`; iteration
+  first/second/third then 23; maintained SymbolicResult. The corrected CLI
+  expression `build/mitos eval '"mitos" = "mitos"'` returned True.
+- Failed approaches/fixture corrections: the wave fixture initially introduced
+  a second ROOT, which validation correctly rejected; use RESOURCE_ROOT for
+  the independent retained graph. A multiline C3 conditional required braces.
+  The String disposal function must be public to pair with public acquisition.
+  Initial eval smokes incorrectly passed a main declaration or `==`; canonical
+  eval accepts an expression and equality is `=`. No grammar or validator was
+  weakened and these parse errors were not runtime failures.
+- Evidence/commands: `.agents/evidence/gp/main-wave-readback-exclusive-assurance.txt`
+  contains the full final assurance log;
+  `.agents/evidence/gp/main-wave-readback-proof.txt` records focused tests,
+  final execution order, Memcheck and public commands/results. Canonical progress
+  text now reflects 216 tests and the closed CPU-wave timing boundary.
+- Coverage: all named checks for this bounded increment pass. Accepted roadmap
+  packages remain **20/76 (26.3%)**, not source coverage. C07/C08 complete producer
+  acceptance and later packages remain open; no performance or race-proof
+  acceptance is implied by these tests.
+- Checkpoint/next: the prior CPU-wave refund and terminal-settlement gaps are
+  closed with executable evidence. Continue remaining producer coverage and
+  D01's explicit metadata/indexed-import ownership/publication obligations before
+  enabling incremental notifications. No active test/debugger process, temporary
+  source instrumentation, restart requirement or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

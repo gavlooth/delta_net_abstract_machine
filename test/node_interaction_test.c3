@@ -2956,3 +2956,41 @@ fn void affine_capture_scratch_requires_admission_before_traversal() @test
  assert(execution.formatted == "42");
  assert(execution.deinit());
 }
+
+fn void string_readback_buffer_retains_exact_temporary_credit() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program("main():\n \"mitos\"\nend\n", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ NetRef value = delta_net_abstract_machine::delta_net_value_at(&execution.net,
+  execution.net.interfaces.get_ref(execution.root).port);
+ usz limit = execution.config.max_metadata_bytes;
+ usz occupied = limit - (usz)execution.metadata_available_bytes.load();
+ execution.config.max_metadata_bytes = occupied + 4;
+ char[] bytes;
+ assert(!delta_net_abstract_machine::delta_net_string_bytes(&execution.runtime, value, &bytes));
+ assert(!bytes.len && execution.metadata_available_bytes.load() == 4);
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.failed = false;
+ execution.config.max_metadata_bytes++;
+ assert(delta_net_abstract_machine::delta_net_string_bytes(&execution.runtime, value, &bytes));
+ assert((String)bytes == "mitos");
+ assert(execution.metadata_available_bytes.load() == 0);
+ assert(!execution.reserve_reservation_budget(1));
+ delta_net_abstract_machine::delta_net_free_string_bytes(&execution.runtime, bytes);
+ assert(execution.metadata_available_bytes.load() == 5);
+ execution.config.max_metadata_bytes = limit;
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "\"mitos\"");
+ assert(execution.deinit());
+}

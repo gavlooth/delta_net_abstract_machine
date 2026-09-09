@@ -123,6 +123,9 @@ struct DeltaReductionResult
  ulong steps;
  bool phase_two;
  bool canonical;
+ // Unlike an ordinary speculative rule rejection, failed ownership settlement
+ // cannot fall back to another mutation, even when no diagnostic was published.
+ bool core_payload_settlement_failed;
  char[] diagnostic_buffer;
  DeltaCpuCounters cpu;
 }
@@ -281,6 +284,7 @@ fn bool delta_serial_settle_core_payload(Net* net, DeltaReductionConfig* config,
  DeltaReductionStatus status = config.settle_core_payload(
   net, bytes, config.core_payload_context);
  if (status == DELTA_REDUCTION_DONE) return true;
+ result.core_payload_settlement_failed = true;
  // Cleanup failure cannot replace an earlier allocation/rule diagnostic.
  if (result.status == DELTA_REDUCTION_DONE || result.status == DELTA_REDUCTION_BLOCKED)
  {

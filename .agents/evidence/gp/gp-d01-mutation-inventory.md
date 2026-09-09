@@ -276,17 +276,86 @@ The former statement that all runtime type tables are immutable is incorrect.
 `compile_delta_nets` in `src/mitos_net_compile.c3` constructs and validates method/
 entry graphs and finalizes image signatures/operations before returning the image.
 That compile-time construction is distinct from mutation of a running net.
-Runtime type metadata **can grow** through `delta_net_intern_unary`,
-`delta_net_runtime_type`, constructor inference in `delta_net_data_operation`,
-function result-type resolution, and host `HOST_TYPE` materialization.
-`delta_net_prepare_leaf`/generic-rule preparation also call metadata dispatch;
-`commit=false` means no runnable graph publication, not “all memory is immutable.”
-The transitive registry/cache write closure still needs exact version ownership.
+Runtime type metadata **can grow**. The transitive closure below distinguishes
+descriptor/identity publication, rebuildable lookup indexes, per-call scratch,
+and native eligibility. These are existing writers/observers, **not** implemented
+GP-D notifications or a claim that every metadata client is admitted.
 
-`src/mitos_jit.c3`: `net_native_identity` checks runtime/image pointers, type owner/
-epoch, method counts and generic epochs; `net_native_region_current` compares
-operation/primitive metadata. Failure sets `invalidated` and increments its
-counter. `NetNativeContext.ready` is **code eligibility**, not graph readiness.
+### Registry writers and version owners
+
+| Family and source symbols | Actual writer / phase and visibility | Existing owner / D02–D07 obligation |
+|---|---|---|
+| `src/mitos_types.c3`: `type_registry_append`, `intern_type`, `intern_type_value_type`, `intern_function_type` | Append assigns the next program-local `TypeId`, pushes the descriptor and inserts its key/name/instance buckets. A new ordinary or Function instance publishes its canonical key, layout, arguments or parameter/result/effect signature; successful interning then increments `TypeRegistry.epoch`. An existing-instance hit returns the same ID without incrementing the epoch. | The descriptor list belongs to the program's `TypeRegistry`; `TypeId` alone is not cross-program identity. New interning extends language-visible type identity, not merely a cache. Existing IDs are not rewritten by these interners. Capture program/registry identity and relevant type/signature/layout dependencies; a global epoch rejects stale observations but does not identify exact affected work. |
+| `mitos_types.c3`: `instantiate_type_pattern`, `infer_constructor_instance`, `derive_tagged_layout`, `resolve_type_expr`; `src/mitos_dispatch.c3`: `resolve_method_result_type` | Pattern/result application recursively interns argument types. Constructor inference first matches concrete fields and binds parameters, then interns the result. Tagged layout derivation can instantiate and append nested field types before the outer type completes. ANY/EXACT/VARIABLE result resolution only writes caller-owned output/bindings. | Successful nested interning survives a later outer failure or graph-stage abort; there is no registry rollback tied to `DeltaNetStage`. Account for each actual descriptor publication, not just the final returned type or successful graph rewrite. Result contracts, constructor field/layout checks, Type values, and Spread/Array type-dependent operations consume these observations. |
+| `mitos_types.c3`: `type_registry_prepare_indexes`, `type_registry_register_indexes`, `type_registry_index_descriptor`, `type_registry_clear_indexes`; callers `find_type_by_key`, `find_type_in_module`/`find_type`, and both interners | Lazily allocate/zero/rebuild key, name and instance indexes from descriptors; bucket stores, registry handle replacement, module-owned slot enrollment and release/free are real metadata writes. Lookup or an existing-instance intern hit can rebuild them without adding a type. | Cache capabilities use slot/generation/identity plus `runtime_index_owner` and module-key ownership. Registration assigns an owner if absent and a fresh cache identity; clearing preserves the registry owner. Cache slot lifecycle is guarded, but that guard is not a concurrent descriptor-mutation/observation lease. Rebuilding does not increment `TypeRegistry.epoch` or change language identity. Charge/retire cache storage separately; do not wake language work merely for bucket population, or retain index/descriptor pointers across unowned mutation. |
+| `mitos_types.c3`: `build_type_registry`, `type_registry_bootstrap`, `derive_completed_type_layouts` | Pre-activation construction starts epoch 1, appends nominal/enum descriptors and writes accepted declaration spans, nominal parents and field arrays. Layout completion replaces existing layouts or marks them unsized and may transitively intern field instances. These direct descriptor writes do not individually advance the epoch. | Construction must finish and validate before activation. They are not runtime hot-edit APIs. If same-ID parent/field/layout editing is ever admitted, append-only interning and its epoch increments cannot stand in for a publication/version owner for those edits. |
+| `src/mitos_dispatch.c3`: `build_generic_function_table`, `build_method_descriptor`, `dispatch_constructor_name_insert`, `dispatch_generic_index_insert` | Build canonical method descriptors, append generics/methods, update `method_count` and source-function maps; new generics start epoch 1. Constructor-name and generic-key hash arrays are temporary build indexes freed before return, not live dispatch caches. | `GenericFunctionTable` owns method membership; each `GenericFunction.epoch` is the semantic generic version consumed by native identity checks. The builder does not increment it for each accepted method. Publish the completed program/image, not an individual build insertion; method selection, ambiguity/no-method outcomes, source-function template lookup and effect eligibility depend on this domain. |
+| `src/mitos_delta_lower.c3`: `lower_delta_program`, lambda lowering through `intern_function_type`, `delta_preintern_aggregate_types`; `src/mitos_aot.c3`: `aot_read_types`, `aot_read_methods`; `src/mitos_net_runtime.c3`: `clone_runtime_type_registry` | Lowering establishes a fresh program runtime identity and preinterns signature/aggregate types. AOT hydration directly fills descriptor and method lists and reads serialized epochs; type-registry cloning copies descriptors/epoch but not runtime index handles/owner. These are construction/copy paths, not mutations published into an already running net. | Rebuilt indexes are runtime-local, not serialized language identity. Function interning normalizes/copies its effect row and reads canonical effect keys; it does not register new effects. Seed only after validated activation, with runtime/image identity in addition to numeric epochs. This row does not certify every frontend or external image writer. |
+| `src/mitos_repl.c3`: `repl_prepare_epoch_update`, `ReplEpochUpdate.commit`, `ReplEpochs.clear`, `repl_advance_epoch` | Prepare fingerprints on a newly lowered program, assign its type/effect epochs and per-generic epochs; changed generic fingerprints or explicit replacement advance that generic. Commit updates retained REPL epoch records only after `repl_execute` compiles, initializes and drives successfully. Clear drops fingerprints/generic records and advances type/effect epochs. | REPL-owned semantic history is distinct from in-execution interning growth. `repl_advance_epoch` resets exhausted/zero epochs to 1; interners use plain `epoch++`. Neither is a GP-D nonwrapping version protocol. Future retained preparations must reject lifecycle/identity changes as well as version changes; no epoch-wrap safety is established here. |
+
+`type_registry_append` pushes before `type_registry_index_descriptor` can report
+failure, with no pop/rollback on that branch; its interner caller increments the
+epoch only after append reports success. Thus an error return is not evidence of
+no descriptor/index mutation. D02 must settle or fail closed on this partial-write
+outcome as well as on nested-success/outer-failure; it must not advertise runnable
+graph success. This is an identified publication obligation, not a source fix.
+
+### Dispatch and preparation visibility
+
+- `dispatch_method` performs canonical-key lookup through `find_generic_by_key`,
+  scans applicability (`method_applicable`/`unify_method_pattern`), and compares
+  specificity (`method_more_specific`, tuple relations, `method_head_is_subtype`,
+  `type_is_subtype`). These paths read descriptor/method data and write per-call
+  bindings, candidate arrays, diagnostics and the owned `DispatchResult`.
+  `type_is_subtype_inner` and `resolved_effect_row_satisfies` do not memoize results.
+  There is **no persistent selected-method/subtype dispatch cache in this traced
+  closure**. In particular, calling dispatch from `delta_net_prepare_leaf` or the
+  pre-commit part of `delta_net_generic_rule` does not itself intern a result type
+  or update generic epochs. The lookup indexes above must not be mislabeled a
+  runtime selected-method cache.
+- `delta_net_prepare_leaf` selects a generic/template and checks signature effects,
+  while its constructor branch rejects parametric constructors for preparation.
+  `delta_net_call_rule` returns its probe budget before runtime argument-type
+  derivation and `delta_net_bind_function_types`; the latter resolves the signature
+  result through `resolve_method_result_type`. `delta_net_check_function_types` in
+  `src/mitos_net_iteration.c3`'s forEach path is likewise reached after the
+  `!commit` return. Do not move these checks earlier merely to prepopulate types:
+  their type errors and dependencies must retain earlier error/effect precedence.
+- `delta_net_data_operation` performs constructor inference and Type/Array
+  interning after its probe return, inside staging but before graph completion.
+  `delta_net_runtime_type` recursively inspects Spread branches and interns
+  `Spread of element`; ordinary values return their stored type. Application type
+  arguments, data typeOf/Spread assertions, handler-state and continuation checks,
+  and `delta_net_request_resume` use this helper. Effect-rule type checks are
+  commit-gated; request resume is a coordinator mutation entrance. Metadata may
+  therefore be visible even if later stage reservation, annotation checking or
+  graph construction fails. `commit=false` is not a blanket immutability contract
+  for arbitrary metadata APIs, but these traced phase guards must not be erased.
+- `src/mitos_net_host.c3`: `delta_host_result_node` materializes `HOST_TYPE` through
+  `intern_type_value_type` on the coordinator before the disconnected result is
+  resumed. `delta_host_refresh_types`, at initialization and the mutex-held joined
+  `DeltaHostService.pump` boundary, appends constructor/element rows to
+  `boundary_types` and advances `type_count`. Native completion validation reads
+  that snapshot rather than interning or reading a mutating registry. Its owner is
+  the host service and its cursor is descriptor count, not a content epoch:
+  same-ID descriptor edits would not refresh old rows. Reconcile newly interned
+  types with native validation and preparation dependencies at stable boundaries;
+  snapshot population alone does not publish a graph result.
+
+### Native eligibility invalidation (existing polling, not notifications)
+
+`NetNativeContext.init` in `src/mitos_jit.c3` snapshots runtime/program/image/net
+identity, `runtime_index_owner`, type epoch, method/generic counts and each generic
+epoch, plus operation/primitive regions and image array identities.
+`net_native_identity` compares these on use; `net_native_region_current` compares
+the selected operation/primitive contents. A mismatch latches `invalidated` and
+increments its counter, then rewrite delegates to the generic net path. This is
+context-owned, conservative code invalidation (even a new unrelated interned type
+can trip the type epoch), not an exact affected-preparation subscription.
+Same-count method edits require their semantic epoch/lifecycle owner; counts alone
+are not content versions. A cache rebuild with unchanged owner/type epoch is not
+a type change, although first owner assignment can trip a captured native owner.
+`NetNativeContext.ready` is **code eligibility**, not graph readiness.
 `delta_net_native_prepare` delegates structural classification;
 `delta_net_native_rewrite` can compute scalar kernel output on probe but graph
 construction/finish commit is on the commit path. Include that successful outer
@@ -372,13 +441,17 @@ translated through these mappings; do not notify using it as a host SlotRef.
    construction, finish callers, cleanup failure and retirement retry must be
    explicitly classified. Private stage aborts may currently touch the eraser
    index; they must not become runnable notifications in D02.
-3. Direct metadata writes need distinct version owners: type interning and
-   transitive dispatch/cache updates, handler/closure identity, Cell/resource
-   alias state, request availability/sequence and service progress. The complete
-   transitive registry/index implementation behind `dispatch_method`,
-   `resolve_method_result_type`, and constructor/type interning was not audited
-   here. Compiler/image construction is mapped at finalization, not as an
-   exhaustive inventory of every frontend descriptor write or external image edit.
+3. The transitive registry/dispatch closure is mapped above: append/interner,
+   index lifecycle, method construction, REPL epoch, host snapshot and native
+   invalidation owners are identified. Exact D02/D07 publication/subscriptions
+   remain unimplemented, including partial append/index failure, nested interning
+   surviving graph abort, and epoch/lifecycle exhaustion. Cache rebuild is not
+   language identity change and traced dispatch has no persistent selection cache.
+   Handler/closure identity, Cell/resource alias state, request availability/
+   sequence and service progress still need their distinct notification versions.
+   Compiler/image construction is mapped at finalization and the listed registry
+   writers, not as an exhaustive audit of every frontend descriptor or external
+   image edit.
 4. Indexed import has no exact change log. In particular `delta_vk_import` ignores
    the return of `destroy_node_record` for removed original nodes; do not infer
    successful semantic retirement solely from validated device words. Its
@@ -387,7 +460,7 @@ translated through these mappings; do not notify using it as a host SlotRef.
    Other void/ignored cleanup sites must be classified by their admitted node kind,
    not blanket-certified from a helper name.
 5. Storage API writers/attachment are traced, but no storage-version subscription
-   exists. Arbitrary embedding writes outside these inspected APIs and transitive
+   exists. Arbitrary embedding writes outside these inspected APIs and mapped
    metadata clients are not certified. Such a newly admitted mutation is a release
    blocker, not a cache exception or license for a steady-state full scan.
 6. Host/effect branches and current atomic charging are no longer “awaiting owner

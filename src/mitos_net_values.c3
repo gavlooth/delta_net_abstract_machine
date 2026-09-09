@@ -1151,15 +1151,33 @@ fn bool delta_net_string_bytes(DeltaNetRuntime* runtime, NetRef value, char[]* b
   && mitos_storage::byte_length(&runtime.net.storage, p.storage, &length) != mitos_storage::StorageError.STORAGE_OK)
  { delta_net_fail(runtime, "String has a stale storage owner"); return false; }
  if (length > DELTA_NET_MAX_FORMAT_BYTES) { delta_net_fail(runtime, "String exceeds the bounded readback size"); return false; }
+ if (runtime.execution && !runtime.execution.reserve_reservation_budget(length))
+ { delta_net_fail(runtime, "Could not admit String readback"); return false; }
+ bool transferred = false;
+ defer
+ {
+  if (!transferred && runtime.execution)
+  { runtime.execution.release_reservation_budget(length); }
+ }
  char[]? allocation = alloc::new_array_try(runtime.allocator, char, (sz)length);
  if (catch allocation) { delta_net_fail(runtime, "Could not allocate String readback"); return false; }
  *bytes = allocation;
- if (p.storage == mitos_storage::INVALID_STORAGE_HANDLE) { (*bytes)[..] = ((char[])p.text)[..]; return true; }
- if (mitos_storage::copy_all(&runtime.net.storage, p.storage, *bytes) == mitos_storage::StorageError.STORAGE_OK) { return true; }
- alloc::free(runtime.allocator, *bytes);
- *bytes = {};
- delta_net_fail(runtime, "String has invalid immutable storage");
- return false;
+ if (p.storage == mitos_storage::INVALID_STORAGE_HANDLE) { (*bytes)[..] = ((char[])p.text)[..]; }
+ else if (mitos_storage::copy_all(&runtime.net.storage, p.storage, *bytes) != mitos_storage::StorageError.STORAGE_OK)
+ {
+  alloc::free(runtime.allocator, *bytes);
+  *bytes = {};
+  delta_net_fail(runtime, "String has invalid immutable storage");
+  return false;
+ }
+ transferred = true;
+ return true;
+}
+
+fn void delta_net_free_string_bytes(DeltaNetRuntime* runtime, char[] bytes)
+{
+ alloc::free(runtime.allocator, bytes);
+ if (runtime.execution && bytes.len) { runtime.execution.release_reservation_budget(bytes.len); }
 }
 
 fn bool delta_net_equal(DeltaNetRuntime* runtime, NetRef left, NetRef right, usz* remaining, usz depth = 0)
@@ -1199,9 +1217,9 @@ fn bool delta_net_equal(DeltaNetRuntime* runtime, NetRef left, NetRef right, usz
   char[] lhs;
   char[] rhs;
   if (!delta_net_string_bytes(runtime, left, &lhs)) { return false; }
-  defer alloc::free(runtime.allocator, lhs);
+  defer delta_net_free_string_bytes(runtime, lhs);
   if (!delta_net_string_bytes(runtime, right, &rhs)) { return false; }
-  defer alloc::free(runtime.allocator, rhs);
+  defer delta_net_free_string_bytes(runtime, rhs);
   return lhs.len == rhs.len && (!lhs.len || libc::memcmp(lhs.ptr, rhs.ptr, lhs.len) == 0);
  case CONSTRUCTOR_AGENT:
  case ARRAY_AGENT:
@@ -1533,7 +1551,7 @@ fn bool DeltaNetReadback.value(&self, NetRef value, usz depth = 0)
    if (!delta_net_string_bytes(self.runtime, value, &owned)) { return false; }
    text = (String)owned;
   }
-  defer alloc::free(self.runtime.allocator, owned);
+  defer delta_net_free_string_bytes(self.runtime, owned);
   if (!self.byte('"')) { return false; }
   foreach (c : text)
   {

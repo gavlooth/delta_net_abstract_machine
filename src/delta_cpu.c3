@@ -405,6 +405,11 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
  // without leases, so acquire them here too before taking any claims.
  bool coordinator = pool.net.nodes.has_coordinator();
  if (!coordinator) delta_serial_coordinator_begin(pool.net);
+ if (!delta_serial_reserve_core_payload(pool.net, config, result, 0))
+ {
+  if (!coordinator) delta_serial_coordinator_end(pool.net);
+  return -1;
+ }
  bool valid = true;
  foreach (&job : pool.jobs[:pool.count])
  {
@@ -413,9 +418,10 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
  if (!valid)
  {
   foreach (&job : pool.jobs[:pool.count]) delta_cpu_release(pool.net, job);
-  if (!coordinator) delta_serial_coordinator_end(pool.net);
   result.cpu.stale_claims++;
   delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "CPU wave footprint changed before generation claims");
+  (void)delta_serial_settle_core_payload(pool.net, config, result, 0);
+  if (!coordinator) delta_serial_coordinator_end(pool.net);
   return -1;
  }
  // Publish admitted jobs before waking workers; the coordinator performs no
@@ -445,10 +451,13 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
   result.steps++;
   result.cpu.rewrites++;
  }
+ // Unary identity releases its auxiliary allocation during retirement, not
+ // worker commit. Publish its credit only after all users and claims retire.
+ bool settled = delta_serial_settle_core_payload(pool.net, config, result, 0);
  if (!coordinator) delta_serial_coordinator_end(pool.net);
  result.cpu.batches++;
  pool.frontier_transactions++;
- return 1;
+ return settled ? 1 : -1;
 }
 
 // A mutation invalidates every footprint, even when its active nodes survived:
@@ -593,7 +602,9 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
   // preparations retain siblings, not pointers or pre-mutation footprints.
   if (!config.normalize_lambda && off_order && !practical)
   {
-   DeltaReductionResult administrative = { .allocator = result.allocator,
+   char[512] administrative_diagnostic;
+   DeltaReductionResult administrative = {
+    .diagnostic_buffer = administrative_diagnostic[..],
     .steps = result.steps, .counters = result.counters };
    int rewritten = delta_serial_merge(net, reference, config, &administrative, walk.bytes);
    if (!rewritten) { rewritten = delta_serial_pair(net, reference, config, &administrative, walk.bytes); }
@@ -607,6 +618,17 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
     target = delta_serial_peer(net, root_port);
     administrative.deinit();
     continue;
+   }
+   if (administrative.core_payload_settlement_failed)
+   {
+    // Prepublication/admissibility errors still defer to earlier ordered
+    // work. Failed settlement instead leaves an ownership boundary closed.
+    result.steps = administrative.steps;
+    result.counters = administrative.counters;
+    result.core_payload_settlement_failed = true;
+    delta_serial_error(result, administrative.status, administrative.diagnostic);
+    administrative.deinit();
+    return -1;
    }
    administrative.deinit();
    if (rewritten < 0) { return changed ? 1 : 0; }

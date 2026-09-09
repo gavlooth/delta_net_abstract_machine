@@ -885,3 +885,239 @@ fn void stable_slot_c08_core_replication_admits_payload_without_page_growth() @t
 	assert(execution.metadata_available_bytes.load() + execution.metadata_dynamic_bytes.load()
 		== (ulong)(execution.config.max_metadata_bytes - graph_after - host));
 }
+
+struct StableSlotC08WaveSettlement
+{
+	DeltaNetExecution* execution;
+	DeltaCpuPool* pool;
+	NetRef[2] identities;
+	usz settled;
+	bool fail;
+}
+
+fn DeltaReductionStatus stable_slot_c08_wave_reserve(Net* net, usz bytes, void* context)
+{
+	StableSlotC08WaveSettlement* state = (StableSlotC08WaveSettlement*)context;
+	assert(bytes == 0 && state.execution.metadata_available_bytes.load() == 0);
+	foreach (reference : state.identities) assert(net.nodes.contains_ref(reference));
+	return delta_net_reserve_execution_core_payload(net, bytes, state.execution);
+}
+
+fn DeltaReductionStatus stable_slot_c08_wave_settle(Net* net, usz bytes, void* context)
+{
+	StableSlotC08WaveSettlement* state = (StableSlotC08WaveSettlement*)context;
+	assert(bytes == 0 && net.nodes.has_coordinator());
+	assert(state.pool.active.load() == 0 && state.pool.finished == 2);
+	assert(net.nodes.lifecycle().claimed == 0 && net.ports.lifecycle().claimed == 0
+		&& net.wires.lifecycle().claimed == 0);
+	foreach (reference : state.identities) assert(!net.nodes.contains_ref(reference));
+	assert(state.execution.metadata_available_bytes.load() == 0,
+		"Worker publication and retirement must not expose payload credit before settlement");
+	state.settled++;
+	if (state.fail) return DELTA_REDUCTION_METADATA_LIMIT;
+	return delta_net_settle_execution_core_payload(net, bytes, state.execution);
+}
+
+fn void stable_slot_c08_check_wave_settlement(bool coordinator, bool fail = false)
+{
+	MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	Net* net = &execution.net;
+	DeltaCpuPool pool;
+	assert(delta_cpu_start(&pool, 2, 2, mem));
+	defer delta_cpu_stop(&pool);
+	pool.net = net;
+	StableSlotC08WaveSettlement state = { .execution = &execution, .pool = &pool, .fail = fail };
+	// Construct two disjoint unary identities on a shared collector, as in the
+	// existing mixed CPU-wave witness. Account fixture ownership before admission.
+	NetRef collector = new_practical_agent(net, ARRAY_AGENT, 2);
+	NetRef root = new_interface(net, RESOURCE_ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	connect(net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef[2] values;
+	long[1] deltas = { 0 };
+	foreach (index, &reference : state.identities)
+	{
+		*reference = new_replicator(net, 0, deltas[..], UNPAIRED, PARENT);
+		values[index] = new_practical_agent(net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20 + (long)index);
+		Replicator* rep = &net.nodes.get_ref(*reference).agent.replicator;
+		connect(net, rep.principal, array.auxiliaries[index]);
+		connect(net, rep.auxiliaries[0], net.nodes.get_ref(values[index]).agent.practical.principal);
+	}
+	assert(validate_net(net) && execution.reconcile_graph_budget());
+	usz graph_before;
+	assert(replicator_net_owned_bytes(net, &graph_before));
+	usz competing = (usz)execution.metadata_available_bytes.load();
+	assert(competing > 2 * (usz)NetRef::size && execution.try_charge_metadata(competing));
+	defer execution.release_metadata_charge(competing);
+	DeltaReductionConfig config = execution.config;
+	config.reserve_core_payload = &stable_slot_c08_wave_reserve;
+	config.settle_core_payload = &stable_slot_c08_wave_settle;
+	config.core_payload_context = &state;
+	foreach (index, reference : state.identities)
+		assert(delta_cpu_job(net, reference, net.nodes.get_ref(reference), &config, &pool.jobs[index]));
+	pool.count = 2;
+	if (coordinator) delta_serial_coordinator_begin(net);
+	DeltaReductionResult reduced;
+	int action = delta_cpu_wave(&pool, &config, &reduced, 0);
+	bool retained_coordinator = net.nodes.has_coordinator();
+	if (coordinator) delta_serial_coordinator_end(net);
+	assert(retained_coordinator == coordinator);
+	assert(state.settled == 1 && reduced.steps == 2 && reduced.cpu.rewrites == 2);
+	foreach (index, port : array.auxiliaries)
+		assert(delta_net_peer(net, port) == net.nodes.get_ref(values[index]).agent.practical.principal);
+	assert(validate_net(net));
+	if (fail)
+	{
+		assert(action == -1 && reduced.status == DELTA_REDUCTION_METADATA_LIMIT
+			&& reduced.core_payload_settlement_failed,
+			"A joined mutation with failed settlement must never advertise ordinary progress");
+		assert(execution.metadata_available_bytes.load() == 0);
+		return;
+	}
+	assert(action == 1 && !reduced.core_payload_settlement_failed);
+	usz released = 2 * (usz)NetRef::size;
+	assert(execution.published_graph_bytes == graph_before - released
+		&& execution.metadata_available_bytes.load() == released
+		&& execution.staged_graph_bytes == 0);
+	// Spend the refund immediately through the production admission contract,
+	// without graph reconciliation, drive(), or another unrelated stage cleanup.
+	assert(!execution.try_charge_metadata(released + 1));
+	assert(execution.config.reserve_core_payload(net, released,
+		execution.config.core_payload_context) == DELTA_REDUCTION_DONE);
+	assert(execution.metadata_available_bytes.load() == 0);
+	NetRef next = new_replicator(net, 0, deltas[..], UNPAIRED, PARENT);
+	NetRef last = new_replicator(net, 0, deltas[..], UNPAIRED, CHILD);
+	Replicator* first_rep = &net.nodes.get_ref(next).agent.replicator;
+	Replicator* last_rep = &net.nodes.get_ref(last).agent.replicator;
+	connect(net, first_rep.principal, last_rep.principal);
+	connect(net, first_rep.auxiliaries[0], last_rep.auxiliaries[0]);
+	assert(execution.config.settle_core_payload(net, released,
+		execution.config.core_payload_context) == DELTA_REDUCTION_DONE);
+	assert(execution.published_graph_bytes == graph_before
+		&& execution.metadata_available_bytes.load() == 0 && validate_net(net),
+		"Only the actual freed auxiliary bytes may fund subsequent payload publication");
+}
+
+fn void stable_slot_c08_joined_wave_refunds_payload_before_next_admission() @test
+{
+	stable_slot_c08_check_wave_settlement(false);
+	stable_slot_c08_check_wave_settlement(true);
+}
+
+fn void stable_slot_c08_joined_wave_settlement_failure_is_terminal() @test
+{
+	stable_slot_c08_check_wave_settlement(false, true);
+}
+
+struct StableSlotC08FrontierSettlement
+{
+	NetRef earlier;
+	usz earlier_commits;
+	usz settlements;
+}
+
+fn DeltaLeafResult stable_slot_c08_ordered_frontier_leaf(
+	Net* net, NetRef incoming, bool commit, void* context
+)
+{
+	StableSlotC08FrontierSettlement* state = (StableSlotC08FrontierSettlement*)context;
+	NetRef reference = net.ports.get_ref(incoming).node_id;
+	Node* node = net.nodes.get_ref(reference);
+	if (reference == state.earlier)
+	{
+		if (!commit) return { .status = DELTA_LEAF_REWRITE };
+		state.earlier_commits++;
+		return { .status = DELTA_LEAF_ERROR, .diagnostic = "ordered earlier failure" };
+	}
+	assert(!commit);
+	if (node.type == ARRAY_AGENT)
+	{
+		return { .status = DELTA_LEAF_BLOCKED,
+			.demand_port = node.agent.practical.auxiliaries[0],
+			.demand_ports = node.agent.practical.auxiliaries };
+	}
+	return { .status = DELTA_LEAF_DONE };
+}
+
+fn DeltaReductionStatus stable_slot_c08_frontier_reserve(Net* net, usz bytes, void* context)
+{
+	return DELTA_REDUCTION_DONE;
+}
+
+fn DeltaReductionStatus stable_slot_c08_frontier_settle(Net* net, usz bytes, void* context)
+{
+	StableSlotC08FrontierSettlement* state = (StableSlotC08FrontierSettlement*)context;
+	state.settlements++;
+	return DELTA_REDUCTION_METADATA_LIMIT;
+}
+
+fn void stable_slot_c08_frontier_preserves_prepublication_error_order_but_closes_failed_settlement() @test
+{
+	for (usz scenario = 0; scenario < 2; scenario++)
+	{
+		bool prepublication = scenario == 0;
+		Net net;
+		net.init();
+		defer net.free();
+		StableSlotC08FrontierSettlement state;
+		NetRef collector = new_practical_agent(&net, ARRAY_AGENT, 2);
+		NetRef root = new_interface(&net, ROOT, "");
+		PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+		connect(&net, net.interfaces.get_ref(root).port, array.principal);
+		state.earlier = new_practical_agent(&net, I64_AGENT, 0);
+		connect(&net, array.auxiliaries[0], net.nodes.get_ref(state.earlier).agent.practical.principal);
+		// The second demand exposes an administrative unpaired merge, not an
+		// allocation-free worker identity. Signed overflow rejects before publish.
+		long[1] outer_deltas = { prepublication ? long::max : 1 };
+		long[1] inner_deltas = { 1 };
+		NetRef outer = new_replicator(&net, 0, outer_deltas[..], UNPAIRED, PARENT);
+		NetRef inner = new_replicator(&net, 0, inner_deltas[..], UNPAIRED, PARENT);
+		NetRef value = new_practical_agent(&net, I64_AGENT, 0);
+		Replicator* a = &net.nodes.get_ref(outer).agent.replicator;
+		Replicator* b = &net.nodes.get_ref(inner).agent.replicator;
+		NetRef retained_auxiliary = b.auxiliaries[0];
+		connect(&net, array.auxiliaries[1], a.principal);
+		connect(&net, a.auxiliaries[0], b.principal);
+		connect(&net, retained_auxiliary, net.nodes.get_ref(value).agent.practical.principal);
+		assert(validate_net(&net));
+		DeltaReductionResult reduced = delta_reduce_net_cpu(&net, root, {
+			.workers = 2, .cpu_batch_size = 2, .max_steps = 16,
+			.max_nodes = 256, .max_metadata_bytes = 8 * 1024 * 1024,
+			.leaf = &stable_slot_c08_ordered_frontier_leaf, .leaf_context = &state,
+			.reserve_core_payload = &stable_slot_c08_frontier_reserve,
+			.settle_core_payload = &stable_slot_c08_frontier_settle,
+			.core_payload_context = &state,
+		}, mem);
+		defer reduced.deinit();
+		if (prepublication)
+		{
+			assert(reduced.status == DELTA_REDUCTION_RULE_ERROR
+				&& reduced.diagnostic == "ordered earlier failure");
+			assert(state.earlier_commits == 1 && state.settlements == 0 && reduced.steps == 0);
+			assert(net.nodes.contains_ref(inner) && !reduced.core_payload_settlement_failed,
+				"Speculative merge overflow must not replace the earlier ordered error");
+		}
+		else
+		{
+			assert(reduced.status == DELTA_REDUCTION_METADATA_LIMIT
+				&& reduced.core_payload_settlement_failed);
+			assert(state.earlier_commits == 0 && state.settlements == 1
+				&& reduced.steps == 1 && reduced.counters.unpaired_merge == 1);
+			assert(!net.nodes.contains_ref(inner)
+				&& net.ports.get_ref(retained_auxiliary).node_id == outer,
+				"Published merge settlement failure must stop before another mutation");
+		}
+		assert(validate_net(&net));
+	}
+}
