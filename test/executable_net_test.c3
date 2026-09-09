@@ -414,6 +414,11 @@ fn void generic_stage_false_destroy_retains_parked_storage_until_ack() @test
 		0, 1, 1, 1);
 	assert(parked.error == STORAGE_OK);
 
+	DeltaNetStage overflow_stage;
+	assert(!overflow_stage.init(&execution.runtime, usz::max));
+	assert(overflow_stage.nodes.len == 0 && overflow_stage.retirement_records.len == 0);
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
 	DeltaNetStage stage;
 	assert(stage.init(&execution.runtime, 1));
 	assert(execution.net.nodes.claim(practical));
@@ -428,6 +433,32 @@ fn void generic_stage_false_destroy_retains_parked_storage_until_ack() @test
 	assert(execution.net.nodes.release_claim(practical));
 	assert(execution.retry_failed_stage_retirements());
 	assert(execution.failed_stage_retirements_len == 0);
+	DeltaNetStage first_stage;
+	DeltaNetStage second_stage;
+	assert(first_stage.init(&execution.runtime, 1));
+	assert(second_stage.init(&execution.runtime, 1));
+	first_stage.committed = false;
+	second_stage.committed = false;
+	NetRef first_node = delta_net_abstract_machine::new_eraser(&execution.net, CHILD);
+	NetRef second_node = delta_net_abstract_machine::new_eraser(&execution.net, CHILD);
+	assert(execution.net.nodes.claim(first_node));
+	assert(execution.net.nodes.claim(second_node));
+	first_stage.keep(first_node);
+	second_stage.keep(second_node);
+	assert(!delta_net_abstract_machine::destroy_node(&execution.net, first_node));
+	assert(!delta_net_abstract_machine::destroy_node(&execution.net, second_node));
+	assert(first_stage.record_failed_retirement(
+		first_node, DELTA_RETIREMENT_STORAGE_PENDING));
+	first_stage.committed = true;
+	first_stage.deinit();
+	second_stage.deinit();
+	assert(execution.failed_stage_retirements_len == 2);
+	assert(execution.net.nodes.release_claim(first_node));
+	assert(execution.net.nodes.release_claim(second_node));
+	assert(execution.retry_failed_stage_retirements());
+	assert(execution.failed_stage_retirements_len == 0);
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
 	assert(execution.ensure_failed_retirement_capacity(256));
 	DeltaNetRetirementRecord[] records = execution.failed_stage_retirements;
 	for (usz i = 0; i < 256; i++)

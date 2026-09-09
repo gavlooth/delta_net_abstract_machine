@@ -128,3 +128,15 @@ Final assurance after the overflow-owner fix:
     campaigns passed, ending `assurance: all checks passed`;
   - exact foreach case: PASS, 213.98s in the assurance run and 217.21s in the isolated run,
     both within the 600s bound.
+
+Final multi-live-Stage and C07 boundary regressions:
+  - two live Stages reserve disjoint retirement-slot credits before mutation;
+  - both Stages fail cleanup, one committed and one aborted, and all records arrive in the
+    execution owner without overflow or loss;
+  - unused slot credits are released after each Stage handoff/cancellation;
+  - `usz::max` Stage capacity is rejected before multiplication, reservation, or allocation;
+  - the C07 boundary regression passes with unchanged graph/ownership state.
+
+The final assurance rerun after these source changes again exited 0 with 183/183 tests,
+differential and mandatory stateful campaigns, and `assurance: all checks passed`.
+The large foreach case completed in 216.19s in this final assurance run, within the 600s bound.

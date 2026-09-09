@@ -213,6 +213,9 @@ struct DeltaNetStage
 	usz used;
 	usz retirement_used;
 	usz retirement_bytes;
+	usz retirement_slots_reserved;
+	DeltaNetRetirementRecord retirement_overflow;
+	bool retirement_overflow_active;
 	bool committed;
 	bool owns_reservation;
 	bool cleanup_ok;
@@ -233,14 +236,23 @@ fn bool DeltaNetStage.init(
 		return false;
 	}
 	usz retirement_capacity = capacity < usz::max - 8 ? capacity + 8 : capacity;
+	if (retirement_capacity > usz::max / (usz)DeltaNetRetirementRecord::size)
+	{
+		delta_net_fail(runtime, "Retirement capacity overflow");
+		return false;
+	}
+	usz slot_capacity = retirement_capacity == usz::max
+		? usz::max : retirement_capacity + 1;
 	if (runtime && runtime.execution
-		&& (retirement_capacity > usz::max - runtime.execution.failed_stage_retirements_len
+		&& (slot_capacity > usz::max - runtime.execution.failed_stage_retirements_len
+			|| slot_capacity > usz::max - runtime.execution.retirement_slots_reserved
 			|| !runtime.execution.ensure_failed_retirement_capacity(
-				runtime.execution.failed_stage_retirements_len + retirement_capacity)))
+				runtime.execution.failed_stage_retirements_len
+				+ runtime.execution.retirement_slots_reserved + slot_capacity)))
 	{
 		delta_net_fail(runtime, "Could not reserve staged retirement capacity");
 		return false;
-}
+	}
 	self.retirement_bytes = retirement_capacity * (usz)DeltaNetRetirementRecord::size;
 	if (runtime && runtime.execution
 		&& !runtime.execution.reserve_precharged_retirement_budget(self.retirement_bytes))
@@ -265,6 +277,9 @@ fn bool DeltaNetStage.init(
 		return false;
 	}
 	self.retirement_records = records;
+	self.retirement_slots_reserved = slot_capacity;
+	if (runtime && runtime.execution)
+	{ runtime.execution.retirement_slots_reserved += slot_capacity; }
 	return true;
 }
 
@@ -273,16 +288,23 @@ fn NetRef DeltaNetStage.keep(&self, NetRef reference)
 	if (reference != INVALID_NET_REF) { assert(self.used < self.nodes.len); self.nodes[self.used++] = reference; }
 	return reference;
 }
-
 fn bool DeltaNetStage.record_failed_retirement(
 	&self, NetRef reference, DeltaNetRetirementStatus status
 )
 {
-	if (!self.retirement_records || self.retirement_used >= self.retirement_records.len)
-	{ return false; }
-	self.retirement_records[self.retirement_used++] = {
+	if (self.retirement_records && self.retirement_used < self.retirement_records.len)
+	{
+		self.retirement_records[self.retirement_used++] = {
+			.reference = reference, .status = status,
+		};
+		self.cleanup_ok = false;
+		return true;
+	}
+	if (self.retirement_overflow_active) return false;
+	self.retirement_overflow = {
 		.reference = reference, .status = status,
 	};
+	self.retirement_overflow_active = true;
 	self.cleanup_ok = false;
 	return true;
 }
@@ -318,12 +340,15 @@ fn void DeltaNetStage.deinit(&self)
 			{ net_publish_eraser(self.runtime.net, reference); }
 		}
 	}
-	if (self.retirement_used)
+	usz pending = self.retirement_used
+		+ (self.retirement_overflow_active ? (usz)1 : (usz)0);
+	bool handed_off = pending == 0;
+	DeltaNetExecution* execution = self.runtime.execution;
+	if (pending)
 	{
-		DeltaNetExecution* execution = self.runtime.execution;
 		if (!execution
-			|| execution.failed_stage_retirements_len + self.retirement_used
-				> execution.failed_stage_retirements_capacity)
+			|| pending > execution.failed_stage_retirements_capacity
+				- execution.failed_stage_retirements_len)
 		{
 			self.cleanup_ok = false;
 		}
@@ -334,13 +359,26 @@ fn void DeltaNetStage.deinit(&self)
 				execution.failed_stage_retirements[
 					execution.failed_stage_retirements_len++] = self.retirement_records[i];
 			}
+			if (self.retirement_overflow_active)
+			{
+				execution.failed_stage_retirements[
+					execution.failed_stage_retirements_len++] = self.retirement_overflow;
+			}
 			self.retirement_used = 0;
+			self.retirement_overflow_active = false;
+			handed_off = true;
 		}
 	}
-	if (self.retirement_records && !self.retirement_used)
+	if (handed_off && execution && self.retirement_slots_reserved)
+	{
+		assert(execution.retirement_slots_reserved >= self.retirement_slots_reserved);
+		execution.retirement_slots_reserved -= self.retirement_slots_reserved;
+		self.retirement_slots_reserved = 0;
+	}
+	if (self.retirement_records && !self.retirement_used && !self.retirement_overflow_active)
 	{
 		alloc::free(self.runtime.allocator, self.retirement_records);
-		if (self.runtime.execution) { self.runtime.execution.release_reservation_budget(self.retirement_bytes); }
+		if (execution) { execution.release_reservation_budget(self.retirement_bytes); }
 		self.retirement_records = {};
 	}
 	if (self.reservation && self.owns_reservation)

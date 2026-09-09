@@ -1467,6 +1467,7 @@ struct DeltaNetExecution
 	usz failed_stage_retirements_len;
 	usz failed_stage_retirements_capacity;
 	usz failed_stage_retirements_bytes;
+	usz retirement_slots_reserved;
 	DeltaNetRetirementRecord failed_retirement_overflow;
 	bool failed_retirement_overflow_active;
 	// Failed stage records remain execution-owned until storage/native cleanup
