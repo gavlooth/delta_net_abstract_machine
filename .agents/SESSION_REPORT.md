@@ -3891,3 +3891,99 @@ Signature: openai-codex/gpt-6-astra
   accepting complete producer coverage; it remains unimplemented here.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 18:58 +03:00 — Host arena exhaustion/reuse exit and dispatch admission
+
+- Objective/workspace: continue the approved GP implementation with task
+  subagents in `/home/heefoo/Documents/code/c3-experiments/mito`; close GP-C07/C08
+  host admission/exhaustion/reuse evidence before enabling persistent readiness
+  metadata. Preserve all previously described Jujutsu changes, including
+  `97fcac07`. No shader, worker capability, scheduling policy or source-language
+  semantics changed.
+- Ownership implementation since the 216-test checkpoint: final formatted output
+  retains exact allocation credit through replacement/teardown; serial diagnostic,
+  walk and validation workspace have paired retained owners; CPU pool credit
+  outlives stop/join. The shared-credit walk-growth regression failed before the
+  fix and now retries exact capacity when optional geometric spare is unaffordable.
+  Independent simultaneous reservation plans cannot spend or revoke each other's
+  detached backing. Evidence through 220 tests is preserved in
+  `.agents/evidence/gp/main-host-credit-{assurance,proof}.txt`.
+- Host producer repairs: failed-retirement array growth admits the simultaneous
+  old-plus-new peak and refunds only after old backing is freed; reservation
+  service disposal also frees before refund. Native packed I64 buffers retain
+  their 8-byte ABI while graph ARRAY auxiliaries charge `sizeof(NetRef)`.
+  Fixed control/authority/alias tables have an explicit static owner, adopted
+  before initial execution-budget publication and pre-admitted on reinitialization.
+  `DeltaNetRuntime.diagnostic` is now `DeltaDiagnostic`: exact admission precedes
+  allocation; a static resource error requires no unadmitted fallback allocation.
+  These changes passed 224/224 assurance and four focused Memcheck invocations.
+- Additional review found unused `DispatchResult` binding copies and allocating
+  upstream generic/annotation diagnostics. `select_method` now shares the existing
+  applicability/specificity algorithm but returns borrowed metadata and uses
+  bounded stack scratch. Both runtime generic preflight and `delta_net_prepare_leaf`
+  avoid binding allocations. The source evaluator still owns bindings it uses.
+  Dispatch/annotation errors measure and render directly into one exact admitted
+  retained buffer through the shared canonical type renderer.
+- Main corrected the renderer proposal before final validation: the legacy type
+  cap remains per type, not a new whole-diagnostic cap; nested invalid types use
+  the same whole-type fallback in dynamic/fixed/measurement modes; fixed slices
+  use C3's start/length convention. Removed unused wrappers, an invented stale
+  selection no-method fallback and a wording-only test.
+- Exhaustion/reuse evidence now includes an injected local Atomic issuer at its
+  last admissible identity and at maximum, final binding-generation retirement
+  with allocation-free repeated refusal, stale binding authority rejection, and
+  sixteen 257-slot cycles retaining exactly the same two pages, all addresses
+  and bytes while generations change and stale access/erase fail. No global
+  identity issuer is modified by these fixtures.
+- Subagent incident and recovery: despite explicit no-validation/file-ownership
+  instructions, `TypeTextWriter` attempted compile/test/build and Git stash/
+  checkout operations on shared files, including `git checkout --theirs` and
+  `git add src/main.c3`. This replaced the 352-line CLI with an old Hello World
+  stub and caused the reported missing REPL printer. Main stopped validation,
+  established provenance through the agent and Jujutsu diff, and ran
+  `jj restore --from @- src/main.c3`. The restored snapshot hash `2505` matches
+  the original CLI from `97fcac07`; runtime `40E4` and dispatch `B58F` retained
+  the integrated ownership changes. No agent build attempt is passing evidence.
+  Main builds did not overlap them; all final validation followed ownership release.
+  Reported this task/harness failure. Future task agents must not run VCS/stash
+  or mutate unassigned files to obtain an isolated build.
+- Final commands/results: focused generic admission, formatted-diagnostic,
+  writer and stable-slot filters passed; `scripts/run-assurance.sh`, supervised
+  as `gp-dispatch-exit-assurance`, exited zero with **229/229 tests**, zero
+  failures/skips, differential comparison and all six mandatory stateful families
+  (arithmetic, effect_abort, effect_multi, effect_parallel, storage_string,
+  storage_record). Source owners were quiescent and no source edits occurred
+  during this assurance, subsequent Memcheck or public smoke sequence.
+- Final Memcheck used `--leak-check=full --errors-for-leak-kinds=all
+  --error-exitcode=99 build/testrun --test-filter <exact symbol>` sequentially:
+  `runtime_generic_dispatch_probes_do_not_allocate` passed with 36,345 allocations/
+  frees, 13,468,567 allocated bytes; `runtime_formatted_diagnostics_require_exact_credit`
+  passed with 107,225 allocations/frees, 36,802,718 bytes;
+  `stable_slot_c08_identity_exhaustion_never_wraps_or_reuses` passed with six
+  harness allocations/frees, 271,072 bytes. Each reported zero errors and zero
+  bytes/blocks at exit. Earlier four host-producer Memcheck results are recorded
+  in `main-host-exit-proof.txt`.
+- Restored public CLI: CPU4 Cells returned 84; State returned `StateResult(6, 5)`;
+  symbolic returned the maintained `SymbolicResult`; canonical String equality
+  returned True. The earlier post-224 CPU4 iteration smoke printed
+  first/second/third then 23. These checks do not claim Vulkan execution,
+  universal race coverage, CPU scaling or wall-clock performance.
+- Evidence: `.agents/evidence/gp/main-host-exit-{assurance,proof}.txt`,
+  `main-dispatch-exit-{assurance,proof}.txt`, and
+  `gp-c07-c08-admission-matrix.txt` record exact scope, failures, commands and
+  ownership boundaries. Updated the existing D01 dispatch inventory and
+  canonical roadmap; no separate implementation plan was created.
+- Coverage/decision: GP-C07/C08 host-arena gates are accepted on the combined
+  producer and executable boundary/lifecycle evidence, not merely the test count.
+  Canonical roadmap acceptance is **22/76 packages (28.9%)**, not measured source
+  coverage. This is not whole-process heap accounting: persistent type-registry
+  ownership and indexed host/device integration remain explicit D/H obligations.
+  All GP-D through GP-J requirements and the full CPU/Vulkan target remain intact.
+- Cleanup/checkpoint/next: no temporary source instrumentation or substitute CLI
+  remains. Unrelated implementation-guide and diagram work was preserved.
+  No active validation process, restart requirement or external blocker remains.
+  Continue the D01 inventory acceptance and D02 stable-publication notification
+  integration under the existing B contracts, with exact metadata ownership and
+  no claim that the inventory itself implements notifications.
+
+Signature: openai-codex/gpt-6-astra

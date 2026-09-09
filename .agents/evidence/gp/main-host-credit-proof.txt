@@ -1,0 +1,50 @@
+2026-09-09 — final formatter and reducer workspace admission
+
+Changes exercised:
+- Final formatted result reserves its measured allocation before allocation and
+  transfers credit with String ownership. Failure cleanup frees before refund.
+  Valid next drive retires previous output before affordability; refused entry or
+  teardown retains output. Successful teardown releases it.
+- Serial diagnostics retain 512-byte credit until result deinit. Walk arrays charge
+  only their additional bytes, retain original refund endpoints, and release before
+  replacement. Validation charges its extra scratch, not already-admitted walk.
+- CPU pool bound stays admitted from before startup through stop/join. Existing
+  worker/stack/job byte formulas and scheduling policy are unchanged.
+- Two independent arena reservations coexist; releasing one cannot expose the
+  other's detached backing to ordinary allocation or revoke its spend authority.
+- Optional geometric workspace spare is retried at actual required size when shared
+  native ownership leaves enough credit for exact growth but not geometric growth.
+
+Actual pre-fix reproduction:
+/home/heefoo/.c3/c3c test --test-filter stable_slot_c07_workspace_growth_uses_exact_credit_when_spare_is_unavailable
+Failed at test/stable_slot_c07_c08_test.c3:1594:
+Assert "delta_serial_walk_init(net, &walk, &config, &result)" failed.
+After the exact-size shared-admission fallback: full stable_slot selection passed
+29 tests, zero failures, 191 skipped. No native credit was reclaimed to make spare fit.
+
+Final exclusive sequence (each completed before the next executable command):
+1. scripts/run-assurance.sh, managed as gp-host-credit-final-assurance.
+   220 passed, 0 failed, 0 skipped; differential campaign and mandatory stateful
+   arithmetic/effect_abort/effect_multi/effect_parallel/storage_string/storage_record
+   passed; all checks passed; exit zero.
+   Full output: main-host-credit-assurance.txt.
+2. valgrind --error-exitcode=99 --leak-check=full --show-leak-kinds=definite,indirect --errors-for-leak-kinds=definite,indirect build/testrun --test-filter stable_slot_c07_
+   Seven tests passed; 139,984 allocations/frees, 47,680,168 allocated bytes;
+   zero bytes/blocks at exit and zero errors from zero contexts.
+3. Public CPU4 Cells -> 84; State -> StateResult(6, 5); symbolic -> maintained
+   SymbolicResult; all exit zero. Commands use build/mitos run with --threads 4.
+4. valgrind with the same options and
+   --test-filter stable_slot_c08_cpu_workspace_survives_joined_wave_until_pool_stop
+   One test passed; 35,001 allocations/frees, 12,094,907 allocated bytes;
+   zero bytes/blocks at exit and zero errors from zero contexts.
+   Two earlier mistyped CPU workspace filters ran ZERO tests and are excluded.
+
+Gated indexed work:
+No Vulkan source change landed. Source investigation established that staged type
+registry copies transfer persistent ownership at import; their credit cannot be
+refunded as workspace. Existing indexed diagnostics/export/import/validation need
+simultaneous host peak admission and checked retirement, within canonical GP-H
+(which requires C/D/E single-lane proofs). A test for the unimplemented Vulkan
+contract was removed; it is not included in the 220 tests. No Vulkan-wide shared
+ledger, indexed lifetime, notification, concurrency or performance acceptance is
+claimed by this host-arena evidence.

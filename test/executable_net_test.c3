@@ -38,6 +38,94 @@ fn void assert_net_result(String source, String expected,
  assert(execution.reduction.counters.beta > 0);
 }
 
+fn void effect_control_requires_exact_metadata_admission_and_releases_once() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program("main() of I64: 42 end", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ TrackingAllocator tracker;
+ tracker.init(mem);
+ defer tracker.free();
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, &tracker));
+ defer execution.deinit();
+ usz graph_bytes;
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_bytes));
+ usz control_bytes = (usz)DeltaNetEffectControl::size
+  + execution.runtime.effects.authorities.len * (usz)DeltaNetAuthority::size
+  + execution.runtime.effects.aliases.len * (usz)DeltaNetAuthorityAlias::size;
+ assert(control_bytes > 1 && execution.effect_control_bytes == control_bytes);
+ ulong available = execution.metadata_available_bytes.load();
+ ulong dynamic = execution.metadata_dynamic_bytes.load();
+ usz committed = execution.reservation_metadata_committed;
+ sz allocated = tracker.allocated();
+ assert(available + dynamic + graph_bytes + execution.host.retained_static_bytes_unlocked()
+  + control_bytes == execution.config.max_metadata_bytes,
+  "Initial admission must include every live fixed effect-control allocation");
+ for (usz cycle = 0; cycle < 2; cycle++)
+ {
+  assert(execution.runtime.effects.used == 0 && execution.runtime.effects.alias_count == 0
+   && execution.runtime.effects.request_count == 0);
+  delta_net_abstract_machine::delta_net_effects_deinit(&execution.runtime);
+  assert(!execution.runtime.effects && execution.effect_control_bytes == 0);
+  assert(execution.metadata_available_bytes.load() == available + control_bytes
+   && execution.metadata_dynamic_bytes.load() == dynamic
+   && execution.reservation_metadata_committed == committed
+   && tracker.allocated() == allocated - (sz)control_bytes,
+   "Retiring empty effect control must release exactly its allocation-sized credit");
+  sz allocations = tracker.allocation_count();
+  delta_net_abstract_machine::delta_net_effects_deinit(&execution.runtime);
+  assert(execution.metadata_available_bytes.load() == available + control_bytes
+   && execution.metadata_dynamic_bytes.load() == dynamic
+   && tracker.allocated() == allocated - (sz)control_bytes
+   && tracker.allocation_count() == allocations,
+   "Repeated effect-control disposal must not refund the same credit twice");
+  usz competing = (usz)available + 1;
+  assert(execution.try_charge_native_metadata(competing));
+  assert(execution.metadata_available_bytes.load() == control_bytes - 1);
+  assert(!delta_net_abstract_machine::delta_net_effects_init(&execution.runtime));
+  assert(!execution.runtime.effects && execution.effect_control_bytes == 0
+   && !execution.runtime.failed
+   && execution.metadata_available_bytes.load() == control_bytes - 1
+   && execution.metadata_dynamic_bytes.load() == dynamic + competing
+   && execution.reservation_metadata_committed == committed
+   && tracker.allocated() == allocated - (sz)control_bytes
+   && tracker.allocation_count() == allocations,
+   "One-short effect admission must retain neither allocation nor metadata credit");
+  execution.release_metadata_charge(1);
+  competing--;
+  assert(delta_net_abstract_machine::delta_net_effects_init(&execution.runtime));
+  assert(execution.runtime.effects && execution.effect_control_bytes == control_bytes
+   && execution.metadata_available_bytes.load() == 0
+   && execution.metadata_dynamic_bytes.load() == dynamic + competing
+   && execution.reservation_metadata_committed == committed
+   && tracker.allocated() == allocated,
+   "Exact effect-control admission must retain its static credit until disposal");
+  assert(!execution.try_charge_native_metadata(1));
+  execution.release_metadata_charge(competing);
+  assert(execution.metadata_available_bytes.load() == available
+   && execution.metadata_dynamic_bytes.load() == dynamic);
+ }
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(execution.deinit());
+ assert(!execution.runtime.effects && execution.effect_control_bytes == 0
+  && execution.metadata_dynamic_bytes.load() == 0
+  && execution.reservation_metadata_committed == 0
+  && tracker.allocated() == 0 && tracker.allocation_count() == 0,
+  "Recovered execution teardown must release every effect-control and result owner");
+ assert(execution.deinit());
+ assert(tracker.allocated() == 0 && tracker.allocation_count() == 0
+  && execution.effect_control_bytes == 0 && execution.metadata_dynamic_bytes.load() == 0);
+}
+
 fn NetRef advance_to_cell_creation(DeltaNetExecution* execution,
  mitos::TypeId* element, mitos::TypeId* cell_type) @private
 {
@@ -164,7 +252,8 @@ end
  assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
  assert(graph_after == graph_before);
  assert(execution.net.interfaces.additional_retained_bytes(1) == root_growth);
- assert(execution.metadata_available_bytes.load() == plan_charge + root_growth - 1);
+ assert(execution.metadata_available_bytes.load() + execution.runtime.diagnostic.workspace_bytes
+  == plan_charge + root_growth - 1);
  assert(delta_net_abstract_machine::validate_net(&execution.net));
  execution.runtime.diagnostic.deinit();
  execution.runtime.failed = false;
@@ -180,7 +269,8 @@ end
  assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
  assert(execution.published_graph_bytes == graph_after);
  assert(execution.metadata_available_bytes.load() + execution.metadata_dynamic_bytes.load()
-  == execution.config.max_metadata_bytes - graph_after - execution.host.retained_static_bytes_unlocked());
+  == execution.config.max_metadata_bytes - graph_after - execution.host.retained_static_bytes_unlocked()
+   - execution.effect_control_bytes);
  for (SlotId id = 0; id < execution.net.interfaces.next_id; id++)
  {
   if (!execution.net.interfaces.contains_id(id)) { continue; }
@@ -288,11 +378,14 @@ end
  usz graph_after;
  assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
  assert(graph_after == graph_before);
- assert(execution.reservation_metadata_committed == reservations_before);
- assert(execution.metadata_dynamic_bytes.load() == dynamic_before);
+ assert(execution.reservation_metadata_committed
+  == reservations_before + execution.runtime.diagnostic.workspace_bytes);
+ assert(execution.metadata_dynamic_bytes.load()
+  == dynamic_before + execution.runtime.diagnostic.workspace_bytes);
  assert(execution.retirement_slots_reserved == 0 && execution.failed_stage_retirements_len == 0);
  assert(execution.staged_graph_bytes == 0 && execution.observation_allowed());
- assert(execution.metadata_available_bytes.load() == stage_charge + budget.payload_bytes - 1);
+ assert(execution.metadata_available_bytes.load() + execution.runtime.diagnostic.workspace_bytes
+  == stage_charge + budget.payload_bytes - 1);
  assert(delta_net_abstract_machine::validate_net(&execution.net));
  execution.runtime.diagnostic.deinit();
  execution.runtime.failed = false;
@@ -421,7 +514,8 @@ fn void effect_payload_precharge_abort_releases_stage_ownership() @test
 	assert(execution.runtime.failed);
 	assert(execution.retirement_slots_reserved == credits_before);
 	assert(execution.failed_stage_retirements_len == pending_before);
-	assert(execution.reservation_metadata_committed == committed_before);
+	assert(execution.reservation_metadata_committed
+		== committed_before + execution.runtime.diagnostic.workspace_bytes);
 	assert(execution.staged_graph_bytes == staged_before);
 	usz graph_after;
 	assert(delta_net_abstract_machine::replicator_net_owned_bytes(
@@ -475,10 +569,13 @@ fn void stage_node_list_requires_exact_temporary_metadata_credit() @test
 	assert(execution.runtime.failed);
 	assert(execution.retirement_slots_reserved == credits_before);
 	assert(execution.failed_stage_retirements_len == 0);
-	assert(execution.reservation_metadata_committed == reservations_before);
+	assert(execution.reservation_metadata_committed
+		== reservations_before + execution.runtime.diagnostic.workspace_bytes);
 	assert(execution.staged_graph_bytes == staged_before);
-	assert(execution.metadata_dynamic_bytes.load() == dynamic_before);
-	assert(execution.metadata_available_bytes.load() == temporary_bytes - 1);
+	assert(execution.metadata_dynamic_bytes.load()
+		== dynamic_before + execution.runtime.diagnostic.workspace_bytes);
+	assert(execution.metadata_available_bytes.load() + execution.runtime.diagnostic.workspace_bytes
+		== temporary_bytes - 1);
 	usz graph_after;
 	assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
 	assert(graph_after == graph_before);
@@ -1207,7 +1304,8 @@ fn void bounded_reserved_constructor_partial_failures_are_atomic() @test
 		&execution.net, &graph_after));
 	assert(graph_after == graph_before);
 	assert(execution.net.node_payload_bytes == payload_before);
-	assert(execution.reservation_metadata_committed == metadata_before);
+	assert(execution.reservation_metadata_committed
+		== metadata_before + execution.runtime.diagnostic.workspace_bytes);
 	assert(delta_net_abstract_machine::validate_net(&execution.net));
 }
 
@@ -1469,3 +1567,56 @@ fn void generic_stage_false_destroy_retains_parked_storage_until_ack() @test
 	assert(execution.deinit());
 }
 
+fn void runtime_diagnostic_retains_admitted_message_or_reports_resource_failure() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program("main() of I64:\n 42\nend\n", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ usz available = (usz)execution.metadata_available_bytes.load();
+ ulong dynamic = execution.metadata_dynamic_bytes.load();
+ String first_error = "original execution failure";
+ usz competing = available - first_error.len + 1;
+ assert(execution.try_charge_native_metadata(competing));
+ delta_net_abstract_machine::delta_net_fail(&execution.runtime, first_error);
+ assert(execution.runtime.failed && execution.runtime.diagnostic.message.len
+  && execution.runtime.diagnostic.message != first_error);
+ assert(execution.metadata_available_bytes.load() == first_error.len - 1
+  && execution.metadata_dynamic_bytes.load() == dynamic + competing);
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.diagnostic.deinit();
+ assert(execution.metadata_available_bytes.load() == first_error.len - 1);
+ execution.runtime.failed = false;
+ execution.release_metadata_charge(1);
+ competing--;
+ delta_net_abstract_machine::delta_net_fail(&execution.runtime, first_error);
+ assert(execution.runtime.failed && execution.runtime.diagnostic.message == first_error);
+ assert(execution.metadata_available_bytes.load() == 0);
+ assert(!execution.try_charge_native_metadata(1));
+ delta_net_abstract_machine::delta_net_fail(&execution.runtime, "later execution failure");
+ assert(execution.runtime.diagnostic.message == first_error
+  && execution.metadata_available_bytes.load() == 0);
+ execution.staging_active = true;
+ assert(!execution.deinit());
+ assert(execution.runtime.diagnostic.message == first_error
+  && execution.metadata_available_bytes.load() == 0);
+ execution.staging_active = false;
+ execution.runtime.diagnostic.deinit();
+ execution.runtime.diagnostic.deinit();
+ assert(execution.metadata_available_bytes.load() == first_error.len
+  && execution.metadata_dynamic_bytes.load() == dynamic + competing);
+ execution.release_metadata_charge(competing);
+ assert(execution.metadata_available_bytes.load() == available);
+ execution.runtime.failed = false;
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ assert(execution.formatted == "42");
+ assert(execution.deinit());
+}

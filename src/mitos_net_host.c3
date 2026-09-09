@@ -849,17 +849,20 @@ fn NetRef delta_host_scalar_result(
 )
 {
 	DeltaNetStage stage;
-	if (!stage.init(runtime, 1)) return INVALID_NET_REF;
-	defer stage.deinit();
-	DeltaLeafResult budget = {
-		.nodes = 1, .ports = arity + 1, .wires = 0, .payload_bytes = 0
-	};
-	if (!stage.precharge_leaf(budget)) { return INVALID_NET_REF; }
-	NetRef result = stage.keep(delta_net_new_agent(
-		runtime, kind, arity, type_id, payload, descriptor, &stage));
-	if (result == INVALID_NET_REF) { return result; }
-	stage.committed = true;
-	return result;
+	NetRef result;
+	{
+		if (!stage.init(runtime, 1)) { return INVALID_NET_REF; }
+		defer stage.deinit();
+		DeltaLeafResult budget = {
+			.nodes = 1, .ports = arity + 1, .wires = 0, .payload_bytes = 0
+		};
+		if (!stage.precharge_leaf(budget)) { return INVALID_NET_REF; }
+		result = stage.keep(delta_net_new_agent(
+			runtime, kind, arity, type_id, payload, descriptor, &stage));
+		if (result == INVALID_NET_REF) { return result; }
+		stage.committed = true;
+	}
+	return stage.cleanup_ok ? result : INVALID_NET_REF;
 }
 
 fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* value)
@@ -880,51 +883,68 @@ fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* valu
   return delta_host_scalar_result(runtime, TYPE_VALUE_AGENT, 0, (uint)type, (long)value.represented_type);
  case HOST_STRING:
   DeltaNetStage string_stage;
-  if (!string_stage.init(runtime, 1)) { return INVALID_NET_REF; }
-  defer string_stage.deinit();
-  DeltaLeafResult string_budget = {
-   .nodes = 1, .ports = 1, .wires = 0, .payload_bytes = (usz)value.bytes.len
-  };
-  if (!string_stage.precharge_leaf(string_budget))
-  { return INVALID_NET_REF; }
-  node = string_stage.keep(delta_net_new_agent(
-   runtime, STRING_AGENT, 0, (uint)value.type_id, 0, 0, &string_stage));
-  if (node == INVALID_NET_REF) { return node; }
-  PracticalAgent* p = &runtime.net.nodes.get_ref(node).agent.practical;
-  p.text = ((String)value.bytes).copy(mem); p.owns_text = true;
-  net_account_node_payload_allocate(runtime.net, runtime.net.nodes.get_ref(node), (usz)value.bytes.len);
-  string_stage.committed = true;
-  return node;
+  {
+   if (!string_stage.init(runtime, 1)) { return INVALID_NET_REF; }
+   defer string_stage.deinit();
+   DeltaLeafResult string_budget = {
+    .nodes = 1, .ports = 1, .wires = 0, .payload_bytes = (usz)value.bytes.len
+   };
+   if (!string_stage.precharge_leaf(string_budget))
+   { return INVALID_NET_REF; }
+   node = string_stage.keep(delta_net_new_agent(
+    runtime, STRING_AGENT, 0, (uint)value.type_id, 0, 0, &string_stage));
+   if (node == INVALID_NET_REF) { return node; }
+   char[]? allocation = alloc::new_array_try(mem, char, value.bytes.len);
+   if (catch allocation)
+   {
+    delta_net_fail(runtime, "Could not allocate native String result");
+    return INVALID_NET_REF;
+   }
+   char[] bytes = allocation;
+   bytes[..] = value.bytes[..];
+   PracticalAgent* p = &runtime.net.nodes.get_ref(node).agent.practical;
+   p.text = (String)bytes; p.owns_text = true;
+   net_account_node_payload_allocate(runtime.net, runtime.net.nodes.get_ref(node), (usz)bytes.len);
+   string_stage.committed = true;
+  }
+  return string_stage.cleanup_ok ? node : INVALID_NET_REF;
  case HOST_BUFFER:
   mitos::TypeDescriptor* type = mitos::type_descriptor(&runtime.program.types, value.type_id);
   if (!type || type.constructor != mitos::TYPE_ID_ARRAY || type.arguments.len != 1 || type.arguments[0] != value.element_type) { return INVALID_NET_REF; }
-  if (value.count == usz::max || value.count > usz::max / 8) { return INVALID_NET_REF; }
+  if (value.count > (usz::max - 1) / 2
+   || value.count > usz::max / (usz)NetRef::size) { return INVALID_NET_REF; }
   DeltaNetStage stage;
-  if (!stage.init(runtime, value.count + 1)) { return INVALID_NET_REF; }
-  defer stage.deinit();
-  DeltaLeafResult buffer_budget = {
-   .nodes = value.count + 1, .ports = value.count + 1,
-   .wires = value.count, .payload_bytes = value.count * 8
-  };
-  if (!stage.precharge_leaf(buffer_budget)) { return INVALID_NET_REF; }
-  if (!delta_net_stage_precharge_growth(&stage, 0, 0, value.count)
-   || !runtime.net.wires.try_reserve(value.count)) { return INVALID_NET_REF; }
-  node = stage.keep(delta_net_new_agent(
-   runtime, ARRAY_AGENT, value.count, (uint)value.type_id, 0, 0, &stage));
-  if (node == INVALID_NET_REF) { return node; }
-  for (usz i = 0; i < value.count; i++)
   {
-   long scalar; ((char*)&scalar)[:8] = value.bytes[i * 8:8];
-   NetRef element = stage.keep(delta_net_new_agent(
-    runtime, I64_AGENT, 0, (uint)value.element_type, scalar, 0, &stage));
-   if (element == INVALID_NET_REF) { return element; }
-   connect(runtime.net, delta_net_principal(runtime.net, element), runtime.net.nodes.get_ref(node).agent.practical.auxiliaries[i]);
+   if (!stage.init(runtime, value.count + 1)) { return INVALID_NET_REF; }
+   defer stage.deinit();
+   // The native payload stays packed eight-byte scalars; the graph owns
+   // one NetRef per array auxiliary, not one native scalar per element.
+   DeltaLeafResult buffer_budget = {
+    .nodes = value.count + 1, .ports = value.count * 2 + 1,
+    .wires = value.count, .payload_bytes = value.count * (usz)NetRef::size
+   };
+   if (!stage.precharge_leaf(buffer_budget)) { return INVALID_NET_REF; }
+   if (!delta_net_stage_precharge_growth(&stage, buffer_budget.nodes, 0, 0)
+    || !runtime.net.nodes.try_reserve(buffer_budget.nodes)
+    || !runtime.net.ports.try_reserve(buffer_budget.ports)
+    || !runtime.net.wires.try_reserve(buffer_budget.wires)) { return INVALID_NET_REF; }
+   node = stage.keep(delta_net_new_agent(
+    runtime, ARRAY_AGENT, value.count, (uint)value.type_id, 0, 0, &stage));
+   if (node == INVALID_NET_REF) { return node; }
+   for (usz i = 0; i < value.count; i++)
+   {
+    long scalar; ((char*)&scalar)[:8] = value.bytes[i * 8:8];
+    NetRef element = stage.keep(delta_net_new_agent(
+     runtime, I64_AGENT, 0, (uint)value.element_type, scalar, 0, &stage));
+    if (element == INVALID_NET_REF) { return element; }
+    connect(runtime.net, delta_net_principal(runtime.net, element), runtime.net.nodes.get_ref(node).agent.practical.auxiliaries[i]);
+   }
+   stage.committed = true;
   }
-  stage.committed = true;
-  return node;
+  return stage.cleanup_ok ? node : INVALID_NET_REF;
  case HOST_RESOURCE:
+  DeltaNetStage resource_stage;
   {
-   DeltaNetStage resource_stage;
    if (!resource_stage.init(runtime, 1)) { return INVALID_NET_REF; }
    defer resource_stage.deinit();
    DeltaLeafResult resource_budget = {
@@ -938,14 +958,12 @@ fn NetRef delta_host_result_node(DeltaHostService* service, DeltaHostValue* valu
    if (!delta_net_authorize(runtime, node, { .kind = NET_AUTH_RESOURCE, .state = NET_AUTH_LIVE,
     .result_type = value.type_id, .resource_slot = value.resource.slot }))
    {
-    if (!delta_net_destroy_checked(runtime, &resource_stage, node))
-    { return INVALID_NET_REF; }
     return INVALID_NET_REF;
    }
    service.resources[value.resource.slot].leases++;
    resource_stage.committed = true;
-   return node;
   }
+  return resource_stage.cleanup_ok ? node : INVALID_NET_REF;
  }
 }
 

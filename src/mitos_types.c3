@@ -1827,6 +1827,86 @@ fn bool type_is_subtype(TypeRegistry* registry, TypeId candidate, TypeId expecte
 	return type_is_subtype_inner(registry, candidate, expected, null);
 }
 
+// A null dynamic output and empty buffer measure only. Fixed output never
+// allocates; length counts appended bytes, independently of a DString prefix.
+struct MitosTextWriter
+{
+	DString* dynamic;
+	char[] buffer;
+	usz length;
+	bool failed;
+}
+
+fn void MitosTextWriter.append_string(&self, String text)
+{
+	if (self.failed) return;
+	if (text.len > usz::max - self.length
+		|| (!self.dynamic && self.buffer.len
+			&& (self.length > self.buffer.len || text.len > self.buffer.len - self.length)))
+	{
+		self.failed = true;
+		return;
+	}
+	if (self.dynamic) { self.dynamic.append_string(text); }
+	else if (self.buffer.len) { self.buffer[self.length:text.len] = text[..]; }
+	self.length += text.len;
+}
+
+fn bool text_writer_append_type_id(
+	TypeRegistry* registry, MitosTextWriter* writer, TypeId id, usz depth, usz start
+) @private
+{
+	if (writer.failed || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
+	TypeDescriptor* descriptor = type_descriptor(registry, id);
+	usz used = writer.length - start;
+	if (!descriptor || used > MITOS_MAX_TYPE_FORMAT_BYTES
+		|| descriptor.name.len > MITOS_MAX_TYPE_FORMAT_BYTES - used) return false;
+	writer.append_string(descriptor.name);
+	if (descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
+	{
+		writer.append_string(" of (");
+		foreach (index, parameter : descriptor.function_parameters)
+		{
+			if (index) writer.append_string(", ");
+			if (!text_writer_append_type_id(registry, writer, parameter, depth + 1, start)) return false;
+		}
+		writer.append_string(") -> ");
+		return text_writer_append_type_id(registry, writer, descriptor.function_result, depth + 1, start);
+	}
+	if (descriptor.kind != TYPE_DESCRIPTOR_INSTANCE) return !writer.failed;
+	writer.append_string(" of ");
+	if (descriptor.arguments.len > 1) writer.append_string("(");
+	foreach (index, argument : descriptor.arguments)
+	{
+		if (index) writer.append_string(", ");
+		if (!text_writer_append_type_id(registry, writer, argument, depth + 1, start)) return false;
+	}
+	if (descriptor.arguments.len > 1) writer.append_string(")");
+	return !writer.failed && writer.length - start <= MITOS_MAX_TYPE_FORMAT_BYTES;
+}
+
+fn void append_formatted_type(TypeRegistry* registry, MitosTextWriter* writer, TypeId id)
+{
+	if (writer.failed) return;
+	// Validate/count first so invalid nested types produce the same whole-type
+	// fallback in dynamic, fixed and measurement modes, never a partial prefix.
+	MitosTextWriter measured;
+	if (!text_writer_append_type_id(registry, &measured, id, 0, 0))
+	{
+		writer.append_string("<invalid or excessively deep type>");
+		return;
+	}
+	if (measured.length > usz::max - writer.length
+		|| (!writer.dynamic && writer.buffer.len
+			&& (writer.length > writer.buffer.len || measured.length > writer.buffer.len - writer.length)))
+	{
+		writer.failed = true;
+		return;
+	}
+	if (!writer.dynamic && !writer.buffer.len) { writer.length += measured.length; return; }
+	if (!text_writer_append_type_id(registry, writer, id, 0, writer.length)) { writer.failed = true; }
+}
+
 fn bool append_type_pattern(DString* output, TypeExpr* expression, usz depth) @private
 {
 	if (!expression || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
@@ -1858,40 +1938,12 @@ fn String format_type_expr(TypeExpr* expression, Allocator allocator = mem)
 	return result;
 }
 
-fn bool append_type_id(TypeRegistry* registry, DString* output, TypeId id, usz depth) @private
-{
-	if (depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
-	TypeDescriptor* descriptor = type_descriptor(registry, id);
-	if (!descriptor || output.str_view().len + descriptor.name.len > MITOS_MAX_TYPE_FORMAT_BYTES) return false;
-	output.append_string(descriptor.name);
-	if (descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
-	{
-		output.append_string(" of (");
-		foreach (index, parameter : descriptor.function_parameters)
-		{
-			if (index) output.append_string(", ");
-			if (!append_type_id(registry, output, parameter, depth + 1)) return false;
-		}
-		output.append_string(") -> ");
-		return append_type_id(registry, output, descriptor.function_result, depth + 1);
-	}
-	if (descriptor.kind != TYPE_DESCRIPTOR_INSTANCE) return true;
-	output.append_string(" of ");
-	if (descriptor.arguments.len > 1) output.append_string("(");
-	foreach (index, argument : descriptor.arguments)
-	{
-		if (index) output.append_string(", ");
-		if (!append_type_id(registry, output, argument, depth + 1)) return false;
-	}
-	if (descriptor.arguments.len > 1) output.append_string(")");
-	return output.str_view().len <= MITOS_MAX_TYPE_FORMAT_BYTES;
-}
-
 fn String format_type(TypeRegistry* registry, TypeId id, Allocator allocator = mem)
 {
 	DString output;
 	output.init(allocator);
-	if (!append_type_id(registry, &output, id, 0))
+	MitosTextWriter writer = { .dynamic = &output };
+	if (!text_writer_append_type_id(registry, &writer, id, 0, 0))
 	{
 		output.free();
 		return "<invalid or excessively deep type>".copy(allocator);
@@ -1899,6 +1951,15 @@ fn String format_type(TypeRegistry* registry, TypeId id, Allocator allocator = m
 	String result = output.copy_str(allocator);
 	output.free();
 	return result;
+}
+
+fn void append_runtime_annotation_diagnostic(TypeRegistry* registry, MitosTextWriter* writer, TypeId actual, TypeId expected)
+{
+	if (!writer || writer.failed) return;
+	writer.append_string("type assertion failed: expected ");
+	append_formatted_type(registry, writer, expected);
+	writer.append_string(", received ");
+	append_formatted_type(registry, writer, actual);
 }
 
 fn bool validate_runtime_annotation(
@@ -1910,18 +1971,12 @@ fn bool validate_runtime_annotation(
 )
 {
 	if (type_is_subtype(registry, actual, expected)) return true;
-	String actual_name = format_type(registry, actual, registry.allocator);
-	String expected_name = format_type(registry, expected, registry.allocator);
 	DString message;
 	message.init(registry.allocator);
-	message.append_string("type assertion failed: expected ");
-	message.append_string(expected_name);
-	message.append_string(", received ");
-	message.append_string(actual_name);
+	MitosTextWriter writer = { .dynamic = &message };
+	append_runtime_annotation_diagnostic(registry, &writer, actual, expected);
 	diagnostic.init(registry.allocator, message.str_view(), span);
 	message.free();
-	alloc::free(registry.allocator, actual_name);
-	alloc::free(registry.allocator, expected_name);
 	return false;
 }
 

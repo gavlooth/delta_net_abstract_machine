@@ -868,6 +868,43 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  return result;
 }
 
+fn DeltaLeafResult delta_net_dispatch_error(
+ DeltaNetRuntime* runtime, mitos::GenericFunction* generic, mitos::TypeId[] actual,
+ mitos::DispatchSelection* selected, uint span
+) @private
+{
+ if (runtime.failed) { return delta_net_rule_error(runtime, runtime.diagnostic.message, span); }
+ mitos::MitosTextWriter measured;
+ mitos::append_dispatch_diagnostic(&runtime.program.methods, &runtime.program.types,
+  generic.name, actual, selected, &measured);
+ if (measured.failed)
+ { return delta_net_rule_error(runtime, "Delta dispatch diagnostic exceeds addressable size", span); }
+ if (!runtime.execution)
+ {
+  DString message;
+  message.init(runtime.allocator);
+  defer message.free();
+  mitos::MitosTextWriter output = { .dynamic = &message };
+  mitos::append_dispatch_diagnostic(&runtime.program.methods, &runtime.program.types,
+   generic.name, actual, selected, &output);
+  return delta_net_rule_error(runtime, message.str_view(), span);
+ }
+ mitos::MitosSpan location;
+ if (span && span <= runtime.program.spans.len) { location = runtime.program.spans[span - 1]; }
+ runtime.failed = true;
+ if (runtime.diagnostic.allocate_admitted(runtime.allocator, measured.length, location,
+  &delta_net_reserve_diagnostic, &delta_net_release_execution_workspace, runtime.execution))
+ {
+  mitos::MitosTextWriter output = { .buffer = (char[])runtime.diagnostic.message };
+  mitos::append_dispatch_diagnostic(&runtime.program.methods, &runtime.program.types,
+   generic.name, actual, selected, &output);
+  // Metadata is coordinator-owned throughout measurement and rendering.
+  assert(!output.failed && output.length == measured.length);
+ }
+ return { .status = DELTA_LEAF_ERROR, .demand_port = INVALID_NET_REF,
+  .diagnostic = runtime.diagnostic.message };
+}
+
 fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef reference, bool commit)
 {
  Net* net = runtime.net;
@@ -888,12 +925,10 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
   actual[index] = delta_net_value_type(net, value);
  }
  mitos::GenericFunction* generic = &runtime.program.methods.generics[(sz)metadata.target];
- mitos::MitosSpan location;
- if (span && span <= runtime.program.spans.len) { location = runtime.program.spans[span - 1]; }
- mitos::DispatchResult selected = mitos::dispatch_method(&runtime.program.methods,
-  &runtime.program.types, generic.name, actual[:(sz)metadata.arity], runtime.allocator, location, &generic.key);
- defer selected.deinit();
- if (!selected.matched) { return delta_net_rule_error(runtime, selected.diagnostic.message, span); }
+ mitos::DispatchSelection selected = mitos::select_method(&runtime.program.methods,
+  &runtime.program.types, actual[:(sz)metadata.arity], &generic.key);
+ if (selected.status != mitos::DispatchSelectionStatus.DISPATCH_MATCHED)
+ { return delta_net_dispatch_error(runtime, generic, actual[:(sz)metadata.arity], &selected, span); }
  usz function_index = generic.methods[(sz)selected.method_index].function_index;
  DeltaNetTemplate* target;
  foreach (&method : runtime.image.methods)
@@ -1214,11 +1249,9 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
    actual[index] = delta_net_value_type(net, value);
   }
   mitos::GenericFunction* generic = &runtime.program.methods.generics[(sz)metadata.target];
-  mitos::DispatchResult selected = mitos::dispatch_method(&runtime.program.methods,
-   &runtime.program.types, generic.name, actual[:(sz)metadata.arity],
-   runtime.allocator, {}, &generic.key);
-  defer selected.deinit();
-  if (!selected.matched) return false;
+  mitos::DispatchSelection selected = mitos::select_method(&runtime.program.methods,
+   &runtime.program.types, actual[:(sz)metadata.arity], &generic.key);
+  if (selected.status != mitos::DispatchSelectionStatus.DISPATCH_MATCHED) return false;
   usz function = generic.methods[(sz)selected.method_index].function_index;
   foreach (&method : runtime.image.methods)
   {
@@ -1484,6 +1517,7 @@ struct DeltaNetExecution
 	DeltaReductionConfig config;
 	DeltaReductionResult reduction;
 	usz published_graph_bytes;
+	usz effect_control_bytes;
 stable_slot_arena::StableSlotReservationService{Port}* port_reservations;
 	stable_slot_arena::StableSlotReservationService{InterfacePort}* interface_reservations;
 	stable_slot_arena::StableSlotReservationService{Wire}* wire_reservations;
@@ -1542,7 +1576,10 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
   .arena_reservation_context = self,
   .reserve_core_payload = &delta_net_reserve_execution_core_payload,
   .settle_core_payload = &delta_net_settle_execution_core_payload,
-  .core_payload_context = self };
+  .core_payload_context = self,
+  .reserve_workspace = &delta_net_reserve_execution_workspace,
+  .release_workspace = &delta_net_release_execution_workspace,
+  .workspace_context = self };
 	// Failed-retirement capacity is grown only by Stage.init before mutation.
 	if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
 	{ delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
@@ -1628,16 +1665,33 @@ fn DeltaReductionStatus delta_net_settle_execution_core_payload(
  return DELTA_REDUCTION_METADATA_LIMIT;
 }
 
+fn bool delta_net_reserve_execution_workspace(usz bytes, void* context) @private
+{
+ DeltaNetExecution* execution = (DeltaNetExecution*)context;
+ if (!execution || !execution.initialized || execution.runtime.failed
+  || execution.failed_stage_reservation_active) return false;
+ return execution.reserve_reservation_budget(bytes);
+}
+
+fn void delta_net_release_execution_workspace(usz bytes, void* context) @private
+{
+ DeltaNetExecution* execution = (DeltaNetExecution*)context;
+ execution.release_reservation_budget(bytes);
+}
+
 fn bool DeltaNetExecution.initialize_metadata_budget(&self)
 {
 	usz host_static = self.host.retained_static_bytes_unlocked();
+	usz control_bytes = delta_net_effect_control_bytes(&self.runtime);
 	usz graph_bytes;
 	if (!replicator_net_owned_bytes(&self.net, &graph_bytes)
 		|| host_static > self.config.max_metadata_bytes
-		|| graph_bytes > self.config.max_metadata_bytes - host_static) return false;
+		|| control_bytes > self.config.max_metadata_bytes - host_static
+		|| graph_bytes > self.config.max_metadata_bytes - host_static - control_bytes) return false;
 	self.published_graph_bytes = graph_bytes;
+	self.effect_control_bytes = control_bytes;
 	self.metadata_available_bytes.store((ulong)(
-		self.config.max_metadata_bytes - host_static - graph_bytes));
+		self.config.max_metadata_bytes - host_static - control_bytes - graph_bytes));
 	self.metadata_published_limit.store((ulong)self.config.max_metadata_bytes);
 	self.metadata_budget_initialized.store(1);
 	return true;
@@ -1842,8 +1896,8 @@ fn bool DeltaNetExecution.ensure_port_reservations(&self)
 	stable_slot_arena::StableSlotReservationService{Port}* service = &storage[0];
 	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
 	{
-		self.release_reservation_budget(table_bytes);
 		alloc::free(self.allocator, storage);
+		self.release_reservation_budget(table_bytes);
 		return false;
 	}
 	service.metadata_budget_bytes = self.config.max_metadata_bytes;
@@ -1869,8 +1923,8 @@ fn bool DeltaNetExecution.ensure_wire_reservations(&self)
 	stable_slot_arena::StableSlotReservationService{Wire}* service = &storage[0];
 	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
 	{
-		self.release_reservation_budget(table_bytes);
 		alloc::free(self.allocator, storage);
+		self.release_reservation_budget(table_bytes);
 		return false;
 	}
 	service.metadata_budget_bytes = self.config.max_metadata_bytes;
@@ -1896,8 +1950,8 @@ fn bool DeltaNetExecution.ensure_node_reservations(&self)
 	stable_slot_arena::StableSlotReservationService{Node}* service = &storage[0];
 	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
 	{
-		self.release_reservation_budget(table_bytes);
 		alloc::free(self.allocator, storage);
+		self.release_reservation_budget(table_bytes);
 		return false;
 	}
 	service.metadata_budget_bytes = self.config.max_metadata_bytes;
@@ -1923,8 +1977,8 @@ fn bool DeltaNetExecution.ensure_interface_reservations(&self)
 	stable_slot_arena::StableSlotReservationService{InterfacePort}* service = &storage[0];
 	if (!service.init(self.allocator, 4, self.config.max_metadata_bytes))
 	{
-		self.release_reservation_budget(table_bytes);
 		alloc::free(self.allocator, storage);
+		self.release_reservation_budget(table_bytes);
 		return false;
 	}
 	service.metadata_budget_bytes = self.config.max_metadata_bytes;
@@ -2241,17 +2295,18 @@ fn bool DeltaNetExecution.retry_failed_stage_cleanup(&self)
 }
 fn bool DeltaNetExecution.ensure_failed_retirement_capacity(&self, usz required)
 {
-	if (required <= self.failed_stage_retirements_capacity) return true;
-	if (required > (usz)sz::max / (usz)DeltaNetRetirementRecord::size) return false;
+	if (required <= self.failed_stage_retirements_capacity) { return true; }
+	if (required > (usz)sz::max / (usz)DeltaNetRetirementRecord::size) { return false; }
 	usz bytes = required * (usz)DeltaNetRetirementRecord::size;
-	if (bytes < self.failed_stage_retirements_bytes) return false;
-	usz delta = bytes - self.failed_stage_retirements_bytes;
-	if (!self.reserve_precharged_retirement_budget(delta)) return false;
+	if (bytes < self.failed_stage_retirements_bytes) { return false; }
+	// Replacement briefly owns both arrays; the old backing remains charged
+	// until its records have transferred and its allocation has been freed.
+	if (!self.reserve_precharged_retirement_budget(bytes)) { return false; }
 	DeltaNetRetirementRecord[]? records =
 		alloc::new_array_try(self.allocator, DeltaNetRetirementRecord, (sz)required);
 	if (catch records)
 	{
-		self.release_reservation_budget(delta);
+		self.release_reservation_budget(bytes);
 		return false;
 	}
 	if (self.failed_stage_retirements)
@@ -2259,6 +2314,7 @@ fn bool DeltaNetExecution.ensure_failed_retirement_capacity(&self, usz required)
 		records[..self.failed_stage_retirements_len] =
 			self.failed_stage_retirements[..self.failed_stage_retirements_len];
 		alloc::free(self.allocator, self.failed_stage_retirements);
+		self.release_reservation_budget(self.failed_stage_retirements_bytes);
 	}
 	self.failed_stage_retirements = records;
 	self.failed_stage_retirements_capacity = required;
@@ -2407,30 +2463,36 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
   || self.failed_stage_reservation_active || self.failed_stage_retirements_len
   || self.runtime.net != &self.net
   || self.runtime.program != &self.metadata
-  || self.host.runtime != &self.runtime)
+  || self.host.runtime != &self.runtime
+  || self.config.reserve_workspace && !self.config.release_workspace
+  || !self.config.reserve_workspace && self.config.release_workspace)
  { return DELTA_REDUCTION_RULE_ERROR; }
+ delta_net_free_string_bytes(&self.runtime, (char[])self.formatted);
+ self.formatted = {};
+ self.reduction.deinit();
  usz host_bytes = self.host.retained_bytes();
  if (host_bytes >= self.config.max_metadata_bytes
-  || self.reservation_metadata_committed > self.config.max_metadata_bytes - host_bytes
-  || host_bytes + self.reservation_metadata_committed >= self.config.max_metadata_bytes)
+  || self.effect_control_bytes > self.config.max_metadata_bytes - host_bytes
+  || self.reservation_metadata_committed >=
+   self.config.max_metadata_bytes - host_bytes - self.effect_control_bytes)
  { return DELTA_REDUCTION_METADATA_LIMIT; }
  if (!self.host.start())
  { delta_net_fail(&self.runtime, "Could not start bounded native host workers"); return DELTA_REDUCTION_RULE_ERROR; }
- alloc::free(self.allocator, self.formatted);
- self.formatted = {};
  for (;;)
  {
   bool progress = self.host.pump();
   if (self.runtime.failed) { return DELTA_REDUCTION_RULE_ERROR; }
-  if (self.reduction.allocator) { self.reduction.deinit(); }
+  self.reduction.deinit();
   DeltaReductionConfig config = self.config;
   config.max_steps = self.steps < config.max_steps ? config.max_steps - self.steps : 0;
   host_bytes = self.host.retained_bytes();
   if (host_bytes >= config.max_metadata_bytes
-   || self.reservation_metadata_committed > config.max_metadata_bytes - host_bytes
-   || host_bytes + self.reservation_metadata_committed >= config.max_metadata_bytes)
+   || self.effect_control_bytes > config.max_metadata_bytes - host_bytes
+   || self.reservation_metadata_committed >=
+    config.max_metadata_bytes - host_bytes - self.effect_control_bytes)
   { return DELTA_REDUCTION_METADATA_LIMIT; }
-  config.max_metadata_bytes -= host_bytes + self.reservation_metadata_committed;
+  config.max_metadata_bytes -= host_bytes + self.effect_control_bytes
+   + self.reservation_metadata_committed;
   if (self.vulkan_session.owner)
   {
    DeltaVulkanCounters batch;
@@ -2506,32 +2568,32 @@ fn bool DeltaNetExecution.deinit(&self)
    usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{InterfacePort}::size
     + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{InterfacePort}::size;
    self.interface_reservations.free();
-   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.interface_reservations);
+   self.release_reservation_budget(table_bytes);
   }
   if (self.node_reservations)
   {
    usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Node}::size
     + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Node}::size;
    self.node_reservations.free();
-   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.node_reservations);
+   self.release_reservation_budget(table_bytes);
   }
   if (self.wire_reservations)
   {
    usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Wire}::size
     + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Wire}::size;
    self.wire_reservations.free();
-   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.wire_reservations);
+   self.release_reservation_budget(table_bytes);
   }
   if (self.port_reservations)
   {
    usz table_bytes = (usz)stable_slot_arena::StableSlotReservationService{Port}::size
     + 4 * (usz)stable_slot_arena::StableSlotReservationRecord{Port}::size;
    self.port_reservations.free();
-   self.release_reservation_budget(table_bytes);
    alloc::free(self.allocator, self.port_reservations);
+   self.release_reservation_budget(table_bytes);
   }
   if (self.failed_stage_retirements)
   {
@@ -2544,8 +2606,8 @@ fn bool DeltaNetExecution.deinit(&self)
   self.metadata.types.deinit();
   self.runtime.diagnostic.deinit();
  }
- if (self.reduction.allocator) { self.reduction.deinit(); }
- alloc::free(self.allocator, self.formatted);
+ self.reduction.deinit();
+ if (self.formatted.ptr) { delta_net_free_string_bytes(&self.runtime, (char[])self.formatted); }
  *self = {};
  return true;
 }

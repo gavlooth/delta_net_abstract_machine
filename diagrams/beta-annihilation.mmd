@@ -1,13 +1,17 @@
 flowchart TB
   subgraph Before[Before fan annihilation]
-    direction LR
-    B[Abstraction body external: PARENT] --- AB[Abstraction body port: CHILD]
-    AV[Abstraction variable port: PARENT] --- V[Variable external: CHILD]
-    AF[Abstraction fan principal: PARENT]
-    APP[Application fan principal: CHILD]
-    R[Application result port: PARENT] --- C[Result-context external: CHILD]
-    AG[Application argument port: CHILD] --- N[Argument external: PARENT]
-    AF --- APP
+    direction TB
+    B[Abstraction body external: PARENT] --- AB[LEFT / auxiliary 1: CHILD body]
+    V[Variable external: CHILD] --- AV[RIGHT / auxiliary 2: PARENT variable]
+    AB --- AF((Abstraction fan))
+    AV --- AF
+    AF --- AP[Principal: PARENT]
+    AP --- PP[Principal: CHILD]
+    PP --- APP((Application fan))
+    APP --- R[LEFT / auxiliary 1: PARENT result]
+    R --- C[Result-context external: CHILD]
+    APP --- AG[RIGHT / auxiliary 2: CHILD argument]
+    AG --- N[Argument external: PARENT]
   end
 
   subgraph After[After annihilation]

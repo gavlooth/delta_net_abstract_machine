@@ -93,6 +93,9 @@ struct DeltaReductionConfig
  DeltaCorePayloadAdmission reserve_core_payload;
  DeltaCorePayloadAdmission settle_core_payload;
  void* core_payload_context;
+ DeltaWorkspaceReserve reserve_workspace;
+ DeltaWorkspaceRelease release_workspace;
+ void* workspace_context;
 }
 
 struct DeltaRuleCounters
@@ -127,6 +130,9 @@ struct DeltaReductionResult
  // cannot fall back to another mutation, even when no diagnostic was published.
  bool core_payload_settlement_failed;
  char[] diagnostic_buffer;
+ usz workspace_bytes;
+ DeltaWorkspaceRelease release_workspace;
+ void* workspace_context;
  DeltaCpuCounters cpu;
 }
 
@@ -135,6 +141,7 @@ fn bool DeltaReductionResult.ok(&self) => self.status == DELTA_REDUCTION_DONE;
 fn void DeltaReductionResult.deinit(&self)
 {
  if (self.allocator) alloc::free(self.allocator, self.diagnostic_buffer);
+ if (self.workspace_bytes) self.release_workspace(self.workspace_bytes, self.workspace_context);
  *self = {};
 }
 
@@ -158,6 +165,9 @@ struct DeltaSerialWalk @private
  usz bytes;
  bool cycle;
  Allocator allocator;
+ usz workspace_bytes;
+ DeltaWorkspaceRelease release_workspace;
+ void* workspace_context;
 }
 
 fn void DeltaSerialWalk.free(&self)
@@ -167,6 +177,7 @@ fn void DeltaSerialWalk.free(&self)
  alloc::free(self.allocator, self.nodes_seen);
  alloc::free(self.allocator, self.erasers.references);
  alloc::free(self.allocator, self.erasers.positions);
+ if (self.workspace_bytes) self.release_workspace(self.workspace_bytes, self.workspace_context);
  *self = {};
 }
 
@@ -178,6 +189,25 @@ fn void delta_serial_error(DeltaReductionResult* result,
  if (length > (usz)result.diagnostic_buffer.len) length = result.diagnostic_buffer.len;
  if (length) result.diagnostic_buffer[:length] = message[:length];
  result.diagnostic = (String)result.diagnostic_buffer[:length];
+}
+
+fn bool delta_serial_reserve_workspace(DeltaReductionConfig* config,
+ DeltaReductionResult* result, usz bytes) @private
+{
+ if (!config.reserve_workspace && !config.release_workspace) return true;
+ if (!config.reserve_workspace || !config.release_workspace)
+ {
+  result.status = DELTA_REDUCTION_RULE_ERROR;
+  result.diagnostic = "Delta workspace reservation requires paired reserve and release callbacks";
+  return false;
+ }
+ if (bytes && !config.reserve_workspace(bytes, config.workspace_context))
+ {
+  result.status = DELTA_REDUCTION_METADATA_LIMIT;
+  result.diagnostic = "Delta workspace metadata byte budget exhausted";
+  return false;
+ }
+ return true;
 }
 
 fn NetRef delta_serial_principal(Node* node) @private
@@ -393,7 +423,31 @@ fn bool delta_serial_walk_init(Net* net, DeltaSerialWalk* walk,
  // No traversal is live here. Release old allocations before acquiring their
  // replacements: the charged scratch is the actual peak, not two copies.
  if (walk.allocator) walk.free();
- *walk = { .allocator = result.allocator, .bytes = bytes };
+ // The estimate already includes the separately retained diagnostic buffer.
+ usz workspace_bytes = bytes - 512;
+ DeltaReductionStatus prior_status = result.status;
+ String prior_diagnostic = result.diagnostic;
+ if (!delta_serial_reserve_workspace(config, result, workspace_bytes))
+ {
+  if (result.status != DELTA_REDUCTION_METADATA_LIMIT
+   || (port_capacity == ports && node_capacity == nodes)) return false;
+  // Shared admission can reject optional spare capacity even when the static
+  // bound permits it. Preserve already admitted native work and try only the
+  // actual requirement, just as for the static metadata bound above.
+  port_capacity = ports;
+  node_capacity = nodes;
+  if (!delta_serial_walk_bytes(ports, nodes, erasers, &bytes)
+   || !delta_serial_reserve(net, config, result, bytes, 0, 0, 0, 0, false))
+  { return false; }
+  workspace_bytes = bytes - 512;
+  if (!delta_serial_reserve_workspace(config, result, workspace_bytes)) return false;
+  result.status = prior_status;
+  result.diagnostic = prior_diagnostic;
+ }
+ *walk = { .allocator = result.allocator, .bytes = bytes,
+  .workspace_bytes = config.reserve_workspace ? workspace_bytes : 0,
+  .release_workspace = config.release_workspace,
+  .workspace_context = config.workspace_context };
  DeltaSerialVisit[]? pending_visits = alloc::new_array_try(result.allocator, DeltaSerialVisit, (sz)(port_capacity * 2));
  if (catch pending_visits) { return false; }
  walk.pending = pending_visits;
@@ -456,7 +510,19 @@ fn bool delta_serial_checkpoint(Net* net, NetRef root_interface,
  }
  if (!delta_serial_reserve(net, config, result, bytes, 0, 0, 0, 0, false)) return false;
  if (!net.interfaces.contains_ref(root_interface)
-  || net.interfaces.get_ref(root_interface).type != ROOT || !validate_net(net))
+  || net.interfaces.get_ref(root_interface).type != ROOT)
+ {
+  delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "Malformed Delta graph: ownership, polarity, generations, wires, or payload invariants failed");
+  return false;
+ }
+ // Only the validator's extra footprint is new ownership; scratch already
+ // includes the admitted walk and diagnostic allocations.
+ usz workspace_bytes = bytes - scratch;
+ if (!delta_serial_reserve_workspace(config, result, workspace_bytes)) return false;
+ DeltaWorkspaceRelease release_workspace = config.release_workspace;
+ void* workspace_context = config.workspace_context;
+ defer if (release_workspace && workspace_bytes) release_workspace(workspace_bytes, workspace_context);
+ if (!validate_net(net))
  {
   delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "Malformed Delta graph: ownership, polarity, generations, wires, or payload invariants failed");
   return false;
@@ -1017,14 +1083,21 @@ fn DeltaReductionResult delta_serial_run(Net* net, NetRef root_interface,
  DeltaReductionConfig config, Allocator allocator, DeltaCpuPool* cpu, bool* entered) @private
 {
  DeltaReductionResult result = { .allocator = allocator, .status = DELTA_REDUCTION_BLOCKED };
+ if (!delta_serial_reserve_workspace(&config, &result, 0)) return result;
  if (!allocator || config.max_metadata_bytes < 512)
  {
   result.status = allocator ? DELTA_REDUCTION_METADATA_LIMIT : DELTA_REDUCTION_ALLOCATION_FAILED;
   return result;
  }
+ if (!delta_serial_reserve_workspace(&config, &result, 512)) return result;
+ result.workspace_bytes = config.reserve_workspace ? 512 : 0;
+ result.release_workspace = config.release_workspace;
+ result.workspace_context = config.workspace_context;
  char[]? pending_diagnostic_buffer = alloc::new_array_try(allocator, char, 512);
  if (catch pending_diagnostic_buffer)
  {
+  result.deinit();
+  result.allocator = allocator;
   result.status = DELTA_REDUCTION_ALLOCATION_FAILED;
   return result;
  }

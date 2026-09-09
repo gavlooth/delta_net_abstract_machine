@@ -764,6 +764,8 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
 fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
  DeltaReductionConfig config, Allocator allocator = mem)
 {
+ DeltaReductionResult result = { .status = DELTA_REDUCTION_BLOCKED };
+ if (!delta_serial_reserve_workspace(&config, &result, 0)) return result;
  uint workers = config.workers;
  if (!workers)
  {
@@ -783,6 +785,12 @@ fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
    .diagnostic = "CPU worker stacks and scheduler records exceed the metadata budget" }; }
  if (!allocator) return { .status = DELTA_REDUCTION_ALLOCATION_FAILED,
   .diagnostic = "CPU reduction requires an allocator" };
+ if (!delta_serial_reserve_workspace(&config, &result, bytes)) return result;
+ // This lexical owner outlives pool stop, including partial startup failure.
+ // Snapshot the refund endpoint rather than consulting mutable configuration.
+ DeltaWorkspaceRelease release_workspace = config.release_workspace;
+ void* workspace_context = config.workspace_context;
+ defer if (release_workspace) release_workspace(bytes, workspace_context);
  DeltaCpuPool pool;
  if (!delta_cpu_start(&pool, workers, capacity, allocator))
  { return { .status = DELTA_REDUCTION_ALLOCATION_FAILED,
@@ -791,7 +799,7 @@ fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
  // Retained worker/job allocations are charged on every serial/practical
  // reserve as well as every worker wave, by reducing the available budget.
  config.max_metadata_bytes -= bytes;
- DeltaReductionResult result = delta_reduce_net_internal(net, root_interface, config, allocator, &pool);
+ result = delta_reduce_net_internal(net, root_interface, config, allocator, &pool);
  result.cpu.workers_started = workers;
  // Read only the joined work flag, not the still-live worker epoch record.
  foreach (&worker : pool.workers) if (worker.used) result.cpu.workers_used++;

@@ -129,7 +129,7 @@ struct DeltaNetRuntime
 	DeltaHostService* host;
 	DeltaNetEffectControl* effects;
 	DeltaNetExecution* execution;
-	mitos::MitosDiagnostic diagnostic;
+	DeltaDiagnostic diagnostic;
 	bool failed;
 	// Runtime-only origin allocator; source assignment origins are unchanged.
 	ulong next_origin;

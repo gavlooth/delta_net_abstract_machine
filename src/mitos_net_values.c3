@@ -63,7 +63,19 @@ fn void delta_net_fail(DeltaNetRuntime* runtime, String message, uint span = 0)
  runtime.failed = true;
  mitos::MitosSpan location;
  if (runtime.program && span && span <= runtime.program.spans.len) { location = runtime.program.spans[span - 1]; }
- runtime.diagnostic.init(runtime.allocator, message, location);
+ if (runtime.execution)
+ {
+  (void)runtime.diagnostic.init_admitted(runtime.allocator, message, location,
+   &delta_net_reserve_diagnostic, &delta_net_release_execution_workspace,
+   runtime.execution);
+ }
+ else { runtime.diagnostic.init(runtime.allocator, message, location); }
+}
+
+fn bool delta_net_reserve_diagnostic(usz bytes, void* context) @private
+{
+ // Error reporting is allowed after runtime.failed has closed graph mutation.
+ return ((DeltaNetExecution*)context).reserve_reservation_budget(bytes);
 }
 
 fn bool delta_net_move_port(Net* net, NetRef from, NetRef to)
@@ -974,12 +986,30 @@ fn NetRef delta_net_unwrap(Net* net, NetRef value)
 
 fn bool delta_net_assert_type(DeltaNetRuntime* runtime, mitos::TypeId actual, mitos::TypeId expected, uint span = 0)
 {
- mitos::MitosDiagnostic diagnostic;
+ if (mitos::type_is_subtype(&runtime.program.types, actual, expected)) { return true; }
+ if (runtime.failed) { return false; }
  mitos::MitosSpan location;
  if (span && span <= runtime.program.spans.len) { location = runtime.program.spans[span - 1]; }
- if (mitos::validate_runtime_annotation(&runtime.program.types, actual, expected, &diagnostic, location)) { return true; }
- delta_net_fail(runtime, diagnostic.message, span);
- diagnostic.deinit();
+ if (!runtime.execution)
+ {
+  mitos::MitosDiagnostic diagnostic;
+  (void)mitos::validate_runtime_annotation(&runtime.program.types, actual, expected, &diagnostic, location);
+  delta_net_fail(runtime, diagnostic.message, span);
+  diagnostic.deinit();
+  return false;
+ }
+ mitos::MitosTextWriter measured;
+ mitos::append_runtime_annotation_diagnostic(&runtime.program.types, &measured, actual, expected);
+ if (measured.failed)
+ { delta_net_fail(runtime, "Delta type diagnostic exceeds addressable size", span); return false; }
+ runtime.failed = true;
+ if (runtime.diagnostic.allocate_admitted(runtime.allocator, measured.length, location,
+  &delta_net_reserve_diagnostic, &delta_net_release_execution_workspace, runtime.execution))
+ {
+  mitos::MitosTextWriter output = { .buffer = (char[])runtime.diagnostic.message };
+  mitos::append_runtime_annotation_diagnostic(&runtime.program.types, &output, actual, expected);
+  assert(!output.failed && output.length == measured.length);
+ }
  return false;
 }
 
@@ -1592,13 +1622,26 @@ fn String delta_net_format_value(DeltaNetRuntime* runtime, NetRef value)
 {
  DeltaNetReadback output = { .runtime = runtime, .remaining = DELTA_NET_MAX_READ_NODES, .measuring = true };
  if (!output.value(value)) { return {}; }
- char[]? allocation = alloc::new_array_try(runtime.allocator, char, (sz)output.used);
+ usz length = output.used;
+ if (runtime.execution && !runtime.execution.reserve_reservation_budget(length))
+ { delta_net_fail(runtime, "Could not admit formatted Delta result"); return {}; }
+ bool transferred = false;
+ defer
+ {
+  if (!transferred)
+  {
+   if (output.bytes.ptr) { delta_net_free_string_bytes(runtime, output.bytes); }
+   else if (runtime.execution) { runtime.execution.release_reservation_budget(length); }
+  }
+ }
+ char[]? allocation = alloc::new_array_try(runtime.allocator, char, (sz)length);
  if (catch allocation) { delta_net_fail(runtime, "Could not allocate formatted Delta result"); return {}; }
  output.bytes = allocation;
  output.used = 0;
  output.remaining = DELTA_NET_MAX_READ_NODES;
  output.measuring = false;
- if (!output.value(value)) { alloc::free(runtime.allocator, output.bytes); return {}; }
+ if (!output.value(value)) { return {}; }
+ transferred = true;
  return (String)output.bytes;
 }
 

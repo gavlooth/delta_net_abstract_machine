@@ -875,27 +875,31 @@ or handwritten leaf-only benchmark may substitute for that result.
 ## Granular execution plan (GP)
 
 Status: **implementation in progress**. GP-A and GP-B specification deliverables
-are accepted; GP-C01 through GP-C06 have implementation and executable evidence.
-GP-C07/C08 remain open while metadata admission and producer coverage are completed.
+are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
 GP-D through GP-J are not implemented or accepted. The checked packages below do
-not imply CPU scaling or Vulkan performance acceptance.
+not imply whole-process heap accounting, CPU scaling or Vulkan performance acceptance.
 
 Evidence: `.agents/evidence/gp/baseline/`, `contracts/GP-B-corrected.md`,
 the C01/C02/C03/C04 proof files and `gp-c05-c06-final-handoff.txt`.
-Direct recovery restored omitted graph semantics and passed full 189-test assurance;
-the subsequent native-binding accounting fix passed full 190-test assurance.
-The publication/admission checkpoints pass full 216-test assurance plus differential
-and mandatory stateful campaigns. Nested stages settle shared credit without
-premature refunds; core auxiliary allocation has execution-owned admission/settlement;
-failed retirement preserves published replacements. Joined CPU waves settle freed
-payload before subsequent admission and distinguish settlement failure from ordinary
-speculative rejection. Effect-plan, affine-capture and String readback scratch is
-admitted before allocation. Evidence:
-`.agents/evidence/gp/main-wave-readback-exclusive-assurance.txt`,
-`main-wave-readback-proof.txt`, and the earlier publication/core-admission proofs.
-C07/C08 remain open for complete producer coverage; the expanded D01 mutation
-inventory is a handoff, not notification implementation or acceptance.
-See `.agents/SESSION_REPORT.md` for chronological checkpoints and qualifications.
+The host-exit checkpoint passes **229/229 tests**, differential comparison and
+all mandatory stateful campaigns. Nested stage/core/joined-wave settlement,
+temporary/final String ownership, serial and CPU workspace lifetimes, fixed
+effect control, failed-retirement replacement peaks, native buffer auxiliaries
+and runtime diagnostics have admitted owners. Generic selection no longer
+allocates unused bindings; formatted runtime errors render into one exact
+admitted retained buffer. Exhaustion witnesses cover slot/token/issuer/binding
+generation limits; sixteen 257-slot reuse cycles preserve the same two pages,
+addresses and retained bytes while rejecting stale generations.
+Evidence: `main-host-credit-proof.txt`, `main-host-exit-proof.txt`,
+`main-dispatch-exit-proof.txt` and their full assurance transcripts under
+`.agents/evidence/gp/`; producer scope and exclusions are explicit in
+`gp-c07-c08-admission-matrix.txt`. Persistent runtime type-registry ownership and
+indexed host/device integration remain the recorded D/H obligations, not an
+implied global-memory pass. The expanded D01 mutation inventory is a handoff,
+not notification implementation or acceptance. The CLI was recovered from
+preserved Jujutsu history after an out-of-scope subagent Git operation; final
+assurance and public smokes used the restored executable.
+See `.agents/SESSION_REPORT.md` for chronological evidence and qualifications.
 
 ### Preservation boundary and verified starting point
 
@@ -1075,11 +1079,11 @@ cleanup and reuse have executable evidence before workers allocate through them.
   Audit and repair cleanup-failure propagation at every affected caller before
   admitting that rule family. Preserve allocator/deallocator and thread ownership
   across stealing; route disposal to its owner when the allocator is thread-bound.
-- [ ] **GP-C07 — Verify capacity and generation exhaustion.** Exercise page
+- [x] **GP-C07 — Verify capacity and generation exhaustion.** Exercise page
   boundaries, free-list exhaustion, generation maximum and exact byte limits.
   Check: deterministic refusal precedes partial publication; no wrapping IDs,
   uncharged staging memory, raised quota or oversized reservation false pass.
-- [ ] **GP-C08 — Verify bounded reuse over repeated reductions.** Exercise
+- [x] **GP-C08 — Verify bounded reuse over repeated reductions.** Exercise
   repeated allocation/erasure and teardown with retained users. Check: reuse
   follows the existing explicit lifecycle, page addresses stay stable, teardown
   waits for users, and no whole-heap reachability collector is needed.

@@ -3,11 +3,18 @@ module delta_net_abstract_machine;
 import delta_net_abstract_machine::mitos;
 import std::collections::list;
 
+// Non-graph buffers retain their admission until their final owner retires.
+alias DeltaWorkspaceReserve = fn bool(usz, void*);
+alias DeltaWorkspaceRelease = fn void(usz, void*);
+
 struct DeltaDiagnostic
 {
  Allocator allocator;
  String message;
  mitos::MitosSpan span;
+ usz workspace_bytes;
+ DeltaWorkspaceRelease release_workspace;
+ void* workspace_context;
 }
 
 fn DeltaDiagnostic* DeltaDiagnostic.init(
@@ -25,10 +32,51 @@ fn DeltaDiagnostic* DeltaDiagnostic.init(
  return self;
 }
 
+fn bool DeltaDiagnostic.init_admitted(
+ &self, Allocator allocator, String message, mitos::MitosSpan span,
+ DeltaWorkspaceReserve reserve, DeltaWorkspaceRelease release, void* context
+)
+{
+ if (!self.allocate_admitted(allocator, message.len, span, reserve, release, context))
+ { return false; }
+ ((char[])self.message)[..] = ((char[])message)[..];
+ return true;
+}
+
+fn bool DeltaDiagnostic.allocate_admitted(
+ &self, Allocator allocator, usz bytes, mitos::MitosSpan span,
+ DeltaWorkspaceReserve reserve, DeltaWorkspaceRelease release, void* context
+)
+{
+ *self = { .span = span };
+ if (!reserve || !release)
+ {
+  self.message = "Incomplete Delta diagnostic metadata admission";
+  return false;
+ }
+ if (bytes > (usz)sz::max || !reserve(bytes, context))
+ {
+  self.message = "Delta diagnostic metadata limit exceeded";
+  return false;
+ }
+ char[]? buffer = alloc::new_array_try(allocator, char, (sz)bytes);
+ if (catch buffer)
+ {
+  release(bytes, context);
+  self.message = "Could not allocate Delta diagnostic";
+  return false;
+ }
+ *self = { .allocator = allocator, .message = (String)buffer, .span = span,
+  .workspace_bytes = bytes, .release_workspace = release,
+  .workspace_context = context };
+ return true;
+}
+
 fn void DeltaDiagnostic.deinit(&self)
 {
-	if (!self.allocator) return;
-	alloc::free(self.allocator, self.message);
+	if (self.allocator) { alloc::free(self.allocator, self.message); }
+	if (self.release_workspace && self.workspace_bytes)
+	{ self.release_workspace(self.workspace_bytes, self.workspace_context); }
 	*self = { };
 }
 

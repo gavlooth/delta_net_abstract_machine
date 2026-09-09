@@ -60,9 +60,27 @@ struct DeltaNetEffectControl
  ulong ordered_commits;
 }
 
+fn usz delta_net_effect_control_bytes(DeltaNetRuntime* runtime)
+{
+ if (!runtime || !runtime.effects) { return 0; }
+ return (usz)DeltaNetEffectControl::size
+  + runtime.effects.authorities.len * (usz)DeltaNetAuthority::size
+  + runtime.effects.aliases.len * (usz)DeltaNetAuthorityAlias::size;
+}
+
 fn bool delta_net_effects_init(DeltaNetRuntime* runtime)
 {
  if (!runtime || runtime.effects || !runtime.net || !runtime.image || !runtime.program) { return false; }
+ usz bytes = (usz)DeltaNetEffectControl::size
+  + DELTA_NET_EFFECT_LIMIT * (usz)DeltaNetAuthority::size
+  + DELTA_NET_EFFECT_ALIAS_LIMIT * (usz)DeltaNetAuthorityAlias::size;
+ bool admitted = runtime.execution && runtime.execution.metadata_budget_initialized.load();
+ if (admitted && !runtime.execution.reserve_reservation_budget(bytes)) { return false; }
+ bool initialized = false;
+ defer
+ {
+  if (admitted && !initialized) { runtime.execution.release_reservation_budget(bytes); }
+ }
  DeltaNetEffectControl[]? allocated = alloc::new_array_try(runtime.allocator, DeltaNetEffectControl, 1);
  if (catch allocated) { return false; }
  DeltaNetEffectControl[] storage = allocated;
@@ -76,6 +94,13 @@ fn bool delta_net_effects_init(DeltaNetRuntime* runtime)
  if (catch aliases) { alloc::free(runtime.allocator, control.authorities); alloc::free(runtime.allocator, control); return false; }
  control.aliases = aliases;
  runtime.effects = control;
+ if (admitted)
+ {
+  runtime.execution.reservation_metadata_committed -= bytes;
+  runtime.execution.metadata_dynamic_bytes.sub((ulong)bytes);
+  runtime.execution.effect_control_bytes = bytes;
+ }
+ initialized = true;
  return true;
 }
 
@@ -88,6 +113,11 @@ fn void delta_net_effects_deinit(DeltaNetRuntime* runtime)
  alloc::free(control.allocator, control.aliases);
  alloc::free(control.allocator, control);
  runtime.effects = null;
+ if (runtime.execution && runtime.execution.effect_control_bytes)
+ {
+  runtime.execution.metadata_available_bytes.add((ulong)runtime.execution.effect_control_bytes);
+  runtime.execution.effect_control_bytes = 0;
+ }
 }
 
 fn bool delta_net_effect_control_valid(DeltaNetRuntime* runtime)

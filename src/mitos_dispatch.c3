@@ -103,6 +103,27 @@ struct DispatchResult
 	MitosDiagnostic diagnostic;
 }
 
+enum DispatchSelectionStatus : char
+{
+	DISPATCH_MATCHED,
+	DISPATCH_MISSING_GENERIC,
+	DISPATCH_NO_METHOD,
+	DISPATCH_AMBIGUOUS,
+}
+
+/**
+ * Borrowed selection metadata. `conflict` aliases a method type-variable
+ * name owned by the table; it must not be freed or retained past the table.
+ */
+struct DispatchSelection
+{
+	DispatchSelectionStatus status;
+	usz generic_index;
+	usz method_index;
+	usz ambiguous_index;
+	String conflict;
+}
+
 
 fn bool GenericFunctionBuildResult.ok(&self) => self.diagnostics.len == 0;
 
@@ -1356,20 +1377,12 @@ fn bool method_more_specific(
 	return strict;
 }
 
-fn void append_concrete_tuple(TypeRegistry* registry, DString* message, TypeId[] actual)
-{
-	message.append_string("(");
-	foreach (index, type : actual)
-	{
-		if (index) message.append_string(", ");
-		String name = format_type(registry, type, registry.allocator);
-		message.append_string(name);
-		alloc::free(registry.allocator, name);
-
-	}
-	message.append_string(")");
-}
-fn void append_method_pattern(TypeRegistry* registry, DString* output, MethodTypePattern* pattern, usz depth = 0) @private
+fn void append_method_pattern_text(
+	TypeRegistry* registry,
+	MitosTextWriter* output,
+	MethodTypePattern* pattern,
+	usz depth = 0
+) @private
 {
 	if (depth >= MITOS_MAX_TYPE_FORMAT_DEPTH)
 	{
@@ -1381,9 +1394,7 @@ fn void append_method_pattern(TypeRegistry* registry, DString* output, MethodTyp
 		case METHOD_PATTERN_ANY: output.append_string("Any");
 		case METHOD_PATTERN_VARIABLE: output.append_string(pattern.name);
 		case METHOD_PATTERN_EXACT:
-			String name = format_type(registry, pattern.type_id, registry.allocator);
-			output.append_string(name);
-			alloc::free(registry.allocator, name);
+			append_formatted_type(registry, output, pattern.type_id);
 		case METHOD_PATTERN_APPLICATION:
 			TypeDescriptor* descriptor = type_descriptor(registry, pattern.type_id);
 			output.append_string(descriptor ? descriptor.name : "<invalid>");
@@ -1392,52 +1403,68 @@ fn void append_method_pattern(TypeRegistry* registry, DString* output, MethodTyp
 			foreach (index, &argument : pattern.arguments)
 			{
 				if (index) output.append_string(", ");
-				append_method_pattern(registry, output, argument, depth + 1);
+				append_method_pattern_text(registry, output, argument, depth + 1);
 			}
 			if (pattern.arguments.len > 1) output.append_string(")");
 		default:
 	}
 }
 
-fn void append_method_signature(TypeRegistry* registry, DString* output, String name, MethodDescriptor* method)
+fn void append_concrete_tuple_text(TypeRegistry* registry, MitosTextWriter* message, TypeId[] actual) @private
+{
+	message.append_string("(");
+	foreach (index, type : actual)
+	{
+		if (index) message.append_string(", ");
+		append_formatted_type(registry, message, type);
+	}
+	message.append_string(")");
+}
+
+fn void append_method_signature_text(
+	TypeRegistry* registry,
+	MitosTextWriter* output,
+	String name,
+	MethodDescriptor* method
+) @private
 {
 	output.append_string(name);
 	output.append_string("(");
 	foreach (index, &parameter : method.parameters)
 	{
 		if (index) output.append_string(", ");
-		append_method_pattern(registry, output, parameter);
+		append_method_pattern_text(registry, output, parameter);
 	}
 	output.append_string(")");
 }
 
-fn DispatchResult dispatch_method(
+fn void append_concrete_tuple(TypeRegistry* registry, DString* message, TypeId[] actual)
+{
+	MitosTextWriter writer = { .dynamic = message };
+	append_concrete_tuple_text(registry, &writer, actual);
+}
+
+fn void append_method_signature(TypeRegistry* registry, DString* output, String name, MethodDescriptor* method)
+{
+	MitosTextWriter writer = { .dynamic = output };
+	append_method_signature_text(registry, &writer, name, method);
+}
+
+// Selection borrows metadata and uses bounded stack scratch; only the evaluator
+// consumer materializes bindings after selecting the winning method.
+fn DispatchSelection select_method(
 	GenericFunctionTable* table,
 	TypeRegistry* registry,
-	String name,
 	TypeId[] actual,
-	Allocator allocator = mem,
-	MitosSpan span = { },
 	SymbolKey* canonical_generic = null
 )
 {
-	DispatchResult result = { .allocator = allocator };
+	DispatchSelection selection = { .status = DISPATCH_MISSING_GENERIC };
 	usz generic_index;
 	GenericFunction* generic = find_generic_by_key(
 		table, canonical_generic, &generic_index
 	);
-	if (!generic)
-	{
-		DString message;
-		message.init(allocator);
-		message.append_string("MethodError: no generic function '");
-		message.append_string(name);
-		message.append_string("' for argument types ");
-		append_concrete_tuple(registry, &message, actual);
-		result.diagnostic.init(allocator, message.str_view(), span);
-		message.free();
-		return result;
-	}
+	if (!generic) return selection;
 	usz[MITOS_MAX_METHODS] applicable @noinit;
 	usz applicable_count = 0;
 	String first_conflict = "";
@@ -1452,22 +1479,12 @@ fn DispatchResult dispatch_method(
 		}
 		else if (first_conflict.len == 0 && conflict.len) first_conflict = conflict;
 	}
+	selection.generic_index = generic_index;
 	if (!applicable_count)
 	{
-		DString message;
-		message.init(allocator);
-		message.append_string("MethodError: '");
-		message.append_string(name);
-		message.append_string("' has no method for ");
-		append_concrete_tuple(registry, &message, actual);
-		if (first_conflict.len)
-		{
-			message.append_string("; conflicting binding for type variable ");
-			message.append_string(first_conflict);
-		}
-		result.diagnostic.init(allocator, message.str_view(), span);
-		message.free();
-		return result;
+		selection.status = DISPATCH_NO_METHOD;
+		selection.conflict = first_conflict;
+		return selection;
 	}
 	usz selected = applicable[0];
 	foreach (other_index : applicable[1:(sz)(applicable_count - 1)])
@@ -1494,30 +1511,109 @@ fn DispatchResult dispatch_method(
 				registry, &generic.methods[(sz)other_index], &generic.methods[(sz)ambiguous]
 			)) ambiguous = other_index;
 		}
+		selection.status = DISPATCH_AMBIGUOUS;
+		selection.method_index = selected;
+		selection.ambiguous_index = ambiguous;
+		return selection;
+	}
+	selection.status = DISPATCH_MATCHED;
+	selection.method_index = selected;
+	return selection;
+}
+
+// Render borrowed selection metadata through the shared canonical type renderer.
+fn void append_dispatch_diagnostic(
+	GenericFunctionTable* table,
+	TypeRegistry* registry,
+	String name,
+	TypeId[] actual,
+	DispatchSelection* selection,
+	MitosTextWriter* output
+)
+{
+	if (!selection || selection.status == DISPATCH_MATCHED) return;
+	if (selection.status == DISPATCH_MISSING_GENERIC)
+	{
+		output.append_string("MethodError: no generic function '");
+		output.append_string(name);
+		output.append_string("' for argument types ");
+		append_concrete_tuple_text(registry, output, actual);
+		return;
+	}
+	GenericFunction* generic = (usz)table.generics.len() > selection.generic_index
+		? &table.generics[(sz)selection.generic_index] : null;
+	if (selection.status == DISPATCH_NO_METHOD)
+	{
+		output.append_string("MethodError: '");
+		output.append_string(name);
+		output.append_string("' has no method for ");
+		append_concrete_tuple_text(registry, output, actual);
+		if (selection.conflict.len)
+		{
+			output.append_string("; conflicting binding for type variable ");
+			output.append_string(selection.conflict);
+		}
+		return;
+	}
+	if (selection.status != DISPATCH_AMBIGUOUS || !generic
+		|| selection.method_index >= (usz)generic.methods.len()
+		|| selection.ambiguous_index >= (usz)generic.methods.len())
+	{
+		output.failed = true;
+		return;
+	}
+	output.append_string("AmbiguousMethodError: '");
+	output.append_string(name);
+	output.append_string("' has incomparable maximal candidates: ");
+	append_method_signature_text(
+		registry, output, name, &generic.methods[(sz)selection.method_index]
+	);
+	output.append_string("; ");
+	append_method_signature_text(
+		registry, output, name, &generic.methods[(sz)selection.ambiguous_index]
+	);
+}
+
+fn DispatchResult dispatch_method(
+	GenericFunctionTable* table,
+	TypeRegistry* registry,
+	String name,
+	TypeId[] actual,
+	Allocator allocator = mem,
+	MitosSpan span = { },
+	SymbolKey* canonical_generic = null
+)
+{
+	DispatchResult result = { .allocator = allocator };
+	DispatchSelection selection = select_method(table, registry, actual, canonical_generic);
+	if (selection.status != DISPATCH_MATCHED)
+	{
 		DString message;
 		message.init(allocator);
-		message.append_string("AmbiguousMethodError: '");
-		message.append_string(name);
-		message.append_string("' has incomparable maximal candidates: ");
-		append_method_signature(registry, &message, name, &generic.methods[(sz)selected]);
-		message.append_string("; ");
-		append_method_signature(registry, &message, name, &generic.methods[(sz)ambiguous]);
+		MitosTextWriter writer = { .dynamic = &message };
+		append_dispatch_diagnostic(table, registry, name, actual, &selection, &writer);
 		result.diagnostic.init(allocator, message.str_view(), span);
 		message.free();
 		return result;
 	}
+	GenericFunction* generic = &table.generics[(sz)selection.generic_index];
 	TypeBinding[MITOS_MAX_METHOD_VARIABLES] temporary @noinit;
 	usz binding_count;
 	String conflict;
-	method_applicable(registry, &generic.methods[(sz)selected], actual, temporary[..], &binding_count, &conflict);
+	// The selection probe above deliberately discards per-candidate bindings; only the
+	// evaluator consumer materializes owned bindings, exactly once, for the winner.
+	method_applicable(
+		registry, &generic.methods[(sz)selection.method_index],
+		actual, temporary[..], &binding_count, &conflict
+	);
 	TypeBinding[] owned = alloc::new_array(allocator, TypeBinding, (sz)binding_count);
 	foreach (index, &binding : temporary[:(sz)binding_count])
 	{
 		owned[index] = { .variable = binding.variable.copy(allocator), .type_id = binding.type_id };
 	}
 	result.matched = true;
-	result.generic_index = generic_index;
-	result.method_index = selected;
+	result.generic_index = selection.generic_index;
+	result.method_index = selection.method_index;
 	result.bindings = owned;
 	return result;
 }

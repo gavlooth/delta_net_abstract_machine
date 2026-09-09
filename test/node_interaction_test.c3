@@ -1586,6 +1586,38 @@ fn void stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset()
 	NetRef after_abort = net.interfaces.push({ });
 	assert(net.interfaces.erase(after_abort));
 
+	// Independent plans must coexist; revoking one cannot expose the other's
+	// detached backing to ordinary allocation or invalidate its spend authority.
+	StableSlotReservation{InterfacePort} left_plan;
+	StableSlotReservation{InterfacePort} right_plan;
+	assert(service.reserve(&binding, 2, &left_plan));
+	assert(service.reserve(&binding, 2, &right_plan));
+	assert(service.lifecycle(&binding, &reserved, &reported_ledger_bytes));
+	assert(reserved == 4);
+	NetRef left_live;
+	NetRef right_live;
+	assert(service.spend(&binding, &left_plan, { }, &left_live));
+	assert(service.spend(&binding, &right_plan, { }, &right_live));
+	assert(left_live != right_live);
+	StableSlotReservation{InterfacePort} revoked_left = left_plan;
+	assert(service.release(&binding, &left_plan));
+	assert(!service.release(&binding, &revoked_left));
+	assert(service.lifecycle(&binding, &reserved, &reported_ledger_bytes));
+	assert(reserved == 1);
+	NetRef concurrent_ordinary = net.interfaces.push({ });
+	NetRef right_remaining;
+	assert(service.spend(&binding, &right_plan, { }, &right_remaining));
+	assert(right_remaining != concurrent_ordinary && right_remaining != left_live
+		&& right_remaining != right_live && concurrent_ordinary != left_live
+		&& concurrent_ordinary != right_live);
+	assert(service.release(&binding, &right_plan));
+	assert(service.lifecycle(&binding, &reserved, &reported_ledger_bytes));
+	assert(reserved == 0);
+	assert(net.interfaces.erase(left_live));
+	assert(net.interfaces.erase(right_live));
+	assert(net.interfaces.erase(concurrent_ordinary));
+	assert(net.interfaces.erase(right_remaining));
+
 	// Service ownership is an authority gate; another service cannot consume
 	// or release a handle from this binding.
 	StableSlotReservationService{InterfacePort} second_service;
@@ -2875,7 +2907,8 @@ fn void effect_wire_list_requires_exact_temporary_admission() @test
  DeltaNetEffectPlan plan;
  assert(!plan.init(&execution.runtime, 1));
  assert(execution.retirement_slots_reserved == 0);
- assert(execution.metadata_available_bytes.load() == temporary - 1);
+ assert(execution.metadata_available_bytes.load()
+  + execution.runtime.diagnostic.workspace_bytes == temporary - 1);
  execution.runtime.diagnostic.deinit();
  execution.runtime.failed = false;
  execution.config.max_metadata_bytes++;
@@ -2942,7 +2975,8 @@ fn void affine_capture_scratch_requires_admission_before_traversal() @test
  assert(!delta_net_abstract_machine::delta_net_effect_claim_affine_captures(
   &execution.runtime, input, owners[..], 1, &conflict));
  assert(owners[authority_index] == 0);
- assert(execution.metadata_available_bytes.load() == bytes - 1);
+ assert(execution.metadata_available_bytes.load()
+  + execution.runtime.diagnostic.workspace_bytes == bytes - 1);
  execution.runtime.diagnostic.deinit();
  execution.runtime.failed = false;
  execution.config.max_metadata_bytes++;
@@ -2979,7 +3013,8 @@ fn void string_readback_buffer_retains_exact_temporary_credit() @test
  execution.config.max_metadata_bytes = occupied + 4;
  char[] bytes;
  assert(!delta_net_abstract_machine::delta_net_string_bytes(&execution.runtime, value, &bytes));
- assert(!bytes.len && execution.metadata_available_bytes.load() == 4);
+ assert(!bytes.len && execution.metadata_available_bytes.load()
+  + execution.runtime.diagnostic.workspace_bytes == 4);
  execution.runtime.diagnostic.deinit();
  execution.runtime.failed = false;
  execution.config.max_metadata_bytes++;
@@ -2992,5 +3027,124 @@ fn void string_readback_buffer_retains_exact_temporary_credit() @test
  execution.config.max_metadata_bytes = limit;
  assert(execution.drive() == DELTA_REDUCTION_DONE);
  assert(execution.formatted == "\"mitos\"");
+ assert(execution.deinit());
+}
+
+fn void native_buffer_materialization_requires_exact_graph_payload_credit() @test
+{
+ mitos::MitosParseResult parsed = mitos::parse_program("main() of I64:\n 42\nend\n", mem);
+ defer parsed.deinit();
+ assert(parsed.ok());
+ mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(&parsed.program, mem);
+ defer lowered.deinit();
+ assert(lowered.ok());
+ mitos::TypeId[1] arguments = { mitos::TYPE_ID_I64 };
+ mitos::TypeId array_type;
+ assert(mitos::intern_type(&lowered.program.types, mitos::TYPE_ID_ARRAY,
+  arguments[..], &array_type));
+ DeltaNetCompileResult compiled = delta_net_abstract_machine::compile_delta_nets(
+  &lowered.program, &parsed.program, mem);
+ defer compiled.deinit();
+ assert(compiled.ok());
+ DeltaNetExecution execution;
+ assert(execution.init(&lowered.program, &compiled.image, mem));
+ assert(execution.drive() == DELTA_REDUCTION_DONE);
+ NetObservationLease lease;
+ execution.net.begin_observation_lease(&lease);
+ NetRef root_port = execution.net.interfaces.get_ref(execution.root).port;
+ Port original_port = *execution.net.ports.get_ref(root_port);
+ Wire original_wire = *execution.net.wires.get_ref(original_port.wire_id);
+ NetRef original = delta_net_abstract_machine::delta_net_value_at(&execution.net, root_port);
+ PracticalAgent original_value = execution.net.nodes.get_ref(original).agent.practical;
+ long[3] scalars = { long::min, 42, long::max };
+ usz count = scalars.len;
+ DeltaHostValue value = {
+  .kind = HOST_BUFFER, .type_id = array_type, .element_type = mitos::TYPE_ID_I64,
+  .bytes = ((char*)&scalars)[:scalars.len * long::size],
+  .count = count, .stride = 8, .alignment = 8
+ };
+ // Warm both arena pages and the retained failed-retirement table. No
+ // unrelated staged graph credit may hide the native/graph payload mismatch.
+ assert(execution.net.nodes.try_reserve(count + 1));
+ assert(execution.net.ports.try_reserve(count * 2 + 1));
+ assert(execution.net.wires.try_reserve(count));
+ assert(execution.reconcile_graph_budget());
+ DeltaNetStage warm;
+ assert(warm.init(&execution.runtime, count + 1));
+ warm.deinit();
+ assert(warm.cleanup_ok && execution.staged_graph_bytes == 0);
+ usz graph_before;
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_before));
+ usz nodes = execution.net.nodes.live_count;
+ usz ports = execution.net.ports.live_count;
+ usz wires = execution.net.wires.live_count;
+ ulong available = execution.metadata_available_bytes.load();
+ ulong dynamic = execution.metadata_dynamic_bytes.load();
+ usz committed = execution.reservation_metadata_committed;
+ usz temporary = (count + 9) * (usz)DeltaNetRetirementRecord::size
+  + (count + 1) * (usz)NetRef::size;
+ usz payload = count * (usz)NetRef::size;
+ assert(available >= temporary + payload);
+ usz competing = (usz)available - temporary - payload + 1;
+ assert(execution.try_charge_metadata(competing));
+ assert(delta_net_abstract_machine::delta_host_result_node(&execution.host, &value)
+  == delta_net_abstract_machine::INVALID_NET_REF);
+ assert(!execution.runtime.failed && execution.observation_allowed());
+ assert(execution.net.nodes.live_count == nodes
+  && execution.net.ports.live_count == ports && execution.net.wires.live_count == wires);
+ assert_port_preserved(&execution.net, root_port, original_port);
+ assert_wire_preserved(&execution.net, original_port.wire_id, original_wire);
+ assert_practical_preserved(&execution.net, original, I64_AGENT, original_value);
+ assert(execution.metadata_available_bytes.load() == temporary + payload - 1
+  && execution.metadata_dynamic_bytes.load() == dynamic + competing
+  && execution.reservation_metadata_committed == committed
+  && execution.staged_graph_bytes == 0);
+ execution.release_metadata_charge(1);
+ competing--;
+ NetRef result = delta_net_abstract_machine::delta_host_result_node(&execution.host, &value);
+ assert(result != delta_net_abstract_machine::INVALID_NET_REF);
+ assert(!execution.runtime.failed && execution.observation_allowed());
+ PracticalAgent* array = &execution.net.nodes.get_ref(result).agent.practical;
+ assert(execution.net.nodes.get_ref(result).type == ARRAY_AGENT
+  && array.type_id == (uint)array_type && array.auxiliaries.len == count);
+ NetRef[3] elements;
+ foreach (i, port : array.auxiliaries)
+ {
+  NetRef element = delta_net_abstract_machine::delta_net_value_at(&execution.net, port);
+  elements[i] = element;
+  Node* node = execution.net.nodes.get_ref(element);
+  assert(node.type == I64_AGENT && node.agent.practical.type_id == (uint)mitos::TYPE_ID_I64
+   && node.agent.practical.payload == scalars[i]);
+ }
+ usz graph_after;
+ assert(delta_net_abstract_machine::replicator_net_owned_bytes(&execution.net, &graph_after));
+ assert(graph_after == graph_before + payload
+  && execution.published_graph_bytes == graph_after);
+ assert(execution.metadata_available_bytes.load() == temporary
+  && execution.metadata_dynamic_bytes.load() == dynamic + competing
+  && execution.reservation_metadata_committed == committed
+  && execution.staged_graph_bytes == 0);
+ assert(execution.try_charge_metadata(temporary));
+ assert(!execution.try_charge_metadata(1),
+  "The returned graph must retain its auxiliary payload credit after Stage cleanup");
+ execution.release_metadata_charge(temporary);
+ foreach (element : elements)
+ {
+  assert(delta_net_abstract_machine::delta_net_destroy_checked(&execution.runtime, null, element));
+ }
+ assert(delta_net_abstract_machine::delta_net_destroy_checked(&execution.runtime, null, result));
+ assert(execution.published_graph_bytes == graph_before
+  && execution.metadata_available_bytes.load() == temporary + payload);
+ assert(execution.try_charge_metadata(payload));
+ execution.release_metadata_charge(payload + competing);
+ assert(execution.metadata_available_bytes.load() == available
+  && execution.metadata_dynamic_bytes.load() == dynamic
+  && execution.reservation_metadata_committed == committed);
+ assert_port_preserved(&execution.net, root_port, original_port);
+ assert_wire_preserved(&execution.net, original_port.wire_id, original_wire);
+ assert_practical_preserved(&execution.net, original, I64_AGENT, original_value);
+ assert(delta_net_abstract_machine::validate_net(&execution.net));
+ execution.net.end_observation_lease(&lease);
+ assert(execution.drive() == DELTA_REDUCTION_DONE && execution.formatted == "42");
  assert(execution.deinit());
 }

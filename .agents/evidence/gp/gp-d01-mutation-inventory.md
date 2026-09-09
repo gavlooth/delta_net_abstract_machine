@@ -1,10 +1,11 @@
 # GP-D01 runtime readiness mutation inventory (current-source handoff)
 
-Snapshot: 2026-09-09, refreshed from source while C07/C08 ownership work is in
-progress. **GP-C07/C08 remain open; GP-D behavior is not enabled or accepted.**
-This handoff replaces the stale host/effect hold rows. It records mutation families,
-actual direct-write forms, existing observation hooks, and unresolved integration
-work; neither symbol discovery nor grep counts establish notification completeness.
+Snapshot: 2026-09-09, refreshed from current host source and the stopped
+`agent://VulkanHostOwnership` indexed-source handoff. **This inventory does not
+decide GP-C07/C08 acceptance; GP-D behavior is not enabled or accepted.**
+It records mutation families, actual direct-write forms, existing observation
+hooks, and unresolved integration work; neither symbol discovery nor test/grep
+counts establish notification completeness.
 Source references below use file and symbol names rather than moving line ranges.
 No tests, builds, linters, or formatters were run for this documentation refresh.
 
@@ -80,10 +81,14 @@ the stable slot arenas to implement notifications.
   `wire_values`, clears consumed back-references, and sets `dead_wires`;
   `delta_cpu_commit` applies the allocation-free admitted rule. `delta_cpu_wave`
   joins every participant before releasing claims, erasing dead wires/internal
-  ports, and calling `destroy_node_record`. The joined, retired wave is the
-  publication point; worker stores and the wave epoch are not readiness events.
-  Its captured footprint is useful input to a change record, but cannot cover
-  coordinator practical mutations that are not worker jobs.
+  ports, and calling `destroy_node_record`. It now reserves core-payload ownership
+  before claims and calls `delta_serial_settle_core_payload` after joined
+  retirement, including the unary identity's released auxiliary allocation;
+  stale-claim failure also settles after releasing claims. Successful settlement
+  is required for wave success. The joined, retired, settled wave is the host
+  publication boundary; worker stores and the wave epoch are not readiness events.
+  Its captured footprint cannot cover coordinator practical mutations that are
+  not worker jobs, and settlement does not emit a GP-D notification.
 
 ## Private stages, templates, runtime dispatch, and value rewrites
 
@@ -239,6 +244,25 @@ state. These are admission/lifetime events to include in progress accounting;
 they do not implement readiness notification, and their presence does not close
 C07/C08 producer coverage or exhaustion/reuse evidence.
 
+Current host ownership is more specific than an unowned “workspace” category:
+`delta_serial_reserve_workspace` uses paired execution callbacks; the serial
+result diagnostic and walk capture their own refund endpoint, checkpoint scratch
+has lexical ownership, and the CPU pool's lexical charge outlives worker stop,
+including partial startup failure. Freeing precedes refund. Core payload settlement
+uses `release_stage_graph_budget_reconciled`; failure retains its graph credit in
+the existing failed-stage reservation owner and fails closed. In
+`mitos_net_values.c3`, `delta_net_format_value` measures, admits and allocates the
+bounded output; `DeltaNetExecution.formatted` retains that charge until
+`delta_net_free_string_bytes` on replacement/teardown. These are current host
+lifetimes, not the unadmitted indexed scratch/diagnostics described below.
+
+`replicator_net_owned_bytes` is the graph footprint used by initialization and
+core/stage settlement; it does not measure `runtime.program.types`. Persistent
+registry admission and final retirement therefore cannot be inferred from graph
+settlement, nor can a successful imported registry be refunded as temporary
+workspace. That is an H/D ownership integration boundary, not a request to add
+another allocator or arena in GP-C.
+
 ## Storage bytes, leases, and graph attachment
 
 Source: `src/mitos_storage.c3`.
@@ -290,7 +314,7 @@ GP-D notifications or a claim that every metadata client is admitted.
 | `mitos_types.c3`: `type_registry_prepare_indexes`, `type_registry_register_indexes`, `type_registry_index_descriptor`, `type_registry_clear_indexes`; callers `find_type_by_key`, `find_type_in_module`/`find_type`, and both interners | Lazily allocate/zero/rebuild key, name and instance indexes from descriptors; bucket stores, registry handle replacement, module-owned slot enrollment and release/free are real metadata writes. Lookup or an existing-instance intern hit can rebuild them without adding a type. | Cache capabilities use slot/generation/identity plus `runtime_index_owner` and module-key ownership. Registration assigns an owner if absent and a fresh cache identity; clearing preserves the registry owner. Cache slot lifecycle is guarded, but that guard is not a concurrent descriptor-mutation/observation lease. Rebuilding does not increment `TypeRegistry.epoch` or change language identity. Charge/retire cache storage separately; do not wake language work merely for bucket population, or retain index/descriptor pointers across unowned mutation. |
 | `mitos_types.c3`: `build_type_registry`, `type_registry_bootstrap`, `derive_completed_type_layouts` | Pre-activation construction starts epoch 1, appends nominal/enum descriptors and writes accepted declaration spans, nominal parents and field arrays. Layout completion replaces existing layouts or marks them unsized and may transitively intern field instances. These direct descriptor writes do not individually advance the epoch. | Construction must finish and validate before activation. They are not runtime hot-edit APIs. If same-ID parent/field/layout editing is ever admitted, append-only interning and its epoch increments cannot stand in for a publication/version owner for those edits. |
 | `src/mitos_dispatch.c3`: `build_generic_function_table`, `build_method_descriptor`, `dispatch_constructor_name_insert`, `dispatch_generic_index_insert` | Build canonical method descriptors, append generics/methods, update `method_count` and source-function maps; new generics start epoch 1. Constructor-name and generic-key hash arrays are temporary build indexes freed before return, not live dispatch caches. | `GenericFunctionTable` owns method membership; each `GenericFunction.epoch` is the semantic generic version consumed by native identity checks. The builder does not increment it for each accepted method. Publish the completed program/image, not an individual build insertion; method selection, ambiguity/no-method outcomes, source-function template lookup and effect eligibility depend on this domain. |
-| `src/mitos_delta_lower.c3`: `lower_delta_program`, lambda lowering through `intern_function_type`, `delta_preintern_aggregate_types`; `src/mitos_aot.c3`: `aot_read_types`, `aot_read_methods`; `src/mitos_net_runtime.c3`: `clone_runtime_type_registry` | Lowering establishes a fresh program runtime identity and preinterns signature/aggregate types. AOT hydration directly fills descriptor and method lists and reads serialized epochs; type-registry cloning copies descriptors/epoch but not runtime index handles/owner. These are construction/copy paths, not mutations published into an already running net. | Rebuilt indexes are runtime-local, not serialized language identity. Function interning normalizes/copies its effect row and reads canonical effect keys; it does not register new effects. Seed only after validated activation, with runtime/image identity in addition to numeric epochs. This row does not certify every frontend or external image writer. |
+| `src/mitos_delta_lower.c3`: `lower_delta_program`, lambda lowering through `intern_function_type`, `delta_preintern_aggregate_types`; `src/mitos_aot.c3`: `aot_read_types`, `aot_read_methods`; `src/mitos_net_runtime.c3`: `clone_runtime_type_registry` | Lowering establishes a fresh program runtime identity and preinterns signature/aggregate types. AOT hydration directly fills descriptor and method lists and reads serialized epochs. Registry cloning deep-copies descriptors/epoch and nested owned fields, but not runtime index handles/owner; the clone is private until its caller installs it. Unlike initial construction, `delta_vk_import` can replace a running program's registry with this clone (boundary below). | Rebuilt indexes are runtime-local, not serialized language identity. Function interning normalizes/copies its effect row and reads canonical effect keys; it does not register new effects. Seed initial construction only after validated activation; registry replacement separately requires persistent ownership and identity publication, not just numeric epoch comparison. This row does not certify every frontend or external image writer. |
 | `src/mitos_repl.c3`: `repl_prepare_epoch_update`, `ReplEpochUpdate.commit`, `ReplEpochs.clear`, `repl_advance_epoch` | Prepare fingerprints on a newly lowered program, assign its type/effect epochs and per-generic epochs; changed generic fingerprints or explicit replacement advance that generic. Commit updates retained REPL epoch records only after `repl_execute` compiles, initializes and drives successfully. Clear drops fingerprints/generic records and advances type/effect epochs. | REPL-owned semantic history is distinct from in-execution interning growth. `repl_advance_epoch` resets exhausted/zero epochs to 1; interners use plain `epoch++`. Neither is a GP-D nonwrapping version protocol. Future retained preparations must reject lifecycle/identity changes as well as version changes; no epoch-wrap safety is established here. |
 
 `type_registry_append` pushes before `type_registry_index_descriptor` can report
@@ -302,17 +326,18 @@ graph success. This is an identified publication obligation, not a source fix.
 
 ### Dispatch and preparation visibility
 
-- `dispatch_method` performs canonical-key lookup through `find_generic_by_key`,
+- `select_method` performs canonical-key lookup through `find_generic_by_key`,
   scans applicability (`method_applicable`/`unify_method_pattern`), and compares
   specificity (`method_more_specific`, tuple relations, `method_head_is_subtype`,
-  `type_is_subtype`). These paths read descriptor/method data and write per-call
-  bindings, candidate arrays, diagnostics and the owned `DispatchResult`.
-  `type_is_subtype_inner` and `resolved_effect_row_satisfies` do not memoize results.
-  There is **no persistent selected-method/subtype dispatch cache in this traced
-  closure**. In particular, calling dispatch from `delta_net_prepare_leaf` or the
-  pre-commit part of `delta_net_generic_rule` does not itself intern a result type
-  or update generic epochs. The lookup indexes above must not be mislabeled a
-  runtime selected-method cache.
+  `type_is_subtype`). It uses bounded stack scratch and returns borrowed
+  selection metadata. Both `delta_net_prepare_leaf` and `delta_net_generic_rule`
+  use it without allocating unused binding copies. The source evaluator's
+  `dispatch_method` delegates to this algorithm and materializes the bindings
+  its consumer needs. `type_is_subtype_inner` and `resolved_effect_row_satisfies`
+  do not memoize results: there is no persistent selected-method/subtype cache
+  in this traced closure. These probes do not intern a result type or update
+  generic epochs. Runtime dispatch/annotation diagnostics measure and render
+  directly into one admitted retained buffer; they are not readiness mutations.
 - `delta_net_prepare_leaf` selects a generic/template and checks signature effects,
   while its constructor branch rejects parametric constructors for preparation.
   `delta_net_call_rule` returns its probe budget before runtime argument-type
@@ -391,16 +416,36 @@ to caller words; failed submissions are drained before freeing device resources.
 These are indexed-buffer publication boundaries, not host Net notifications.
 
 `src/delta_vulkan.c3:delta_vk_import` prepares type/authority mappings, auxiliary
-arrays/text and arena capacity before host mutation. It pushes mapped roots/nodes/
-ports/wires, releases/replaces old payload vectors, assigns **whole Node/Port/Wire
-records**, erases removed original port/wire generations, and updates/removes
-interfaces. `src/delta_vulkan_effects.c3:delta_vk_commit_authorities` rebuilds aliases,
-updates authority state/root/holder/ordered commits, and performs final native
-resource releases. `src/delta_vulkan_image.c3:delta_vk_stage_types` validates and
-remaps appended types; import temporarily installs the staged registry and restores
-it if preparation fails. The successful import plus caller `next_origin` and device
-boundary/request publication is the host-facing boundary. An indexed ID must be
-translated through these mappings; do not notify using it as a host SlotRef.
+arrays/text and arena capacity before its first **graph** publication (root/node/
+port/wire pushes). Registry replacement already occurs during preparation; thus
+“before host mutation” would be too broad. Import releases/replaces old payload
+vectors, assigns **whole Node/Port/Wire records**, erases removed original port/
+wire generations, and updates/removes interfaces.
+
+| Existing boundary / owner | Concrete partial-state or lifetime finding | D01 coverage / remaining D02–H obligation |
+|---|---|---|
+| `delta_vulkan_image.c3:delta_vk_stage_types`; `mitos_net_runtime.c3:clone_runtime_type_registry` | With appended device types, staging deep-clones a materialized registry, allocates forward/reverse arrays of `max_types + 1`, interns device instances (which can recursively intern field instances), clones again into the staged registry, and allocates/reorders an owned descriptor array. Device IDs are retained while extra materialized instances are mapped after them. Original, materialized and staged registry storage can coexist. | The identity writer and simultaneous lifetimes are inventoried. H/D still needs a bounded persistent registry footprint/admission owner and explicit old/new retirement; descriptor arrays, nested descriptor allocations and runtime-local indexes cannot be treated as only graph payload or only temporary maps. This is not a new GP-C allocator. |
+| `delta_vulkan.c3:delta_vk_import` staged-type install/defer | Temporarily replaces `runtime.program.types` before authority/import allocation checks. Preparation failure deinitializes the staged registry and restores the original. Success sets `types_committed` and deinitializes the original; the replacement survives import. Diagnostic-only staging does not install this registry. | Separate registry identity publication from completed graph publication. Graph accounting via `reserve_core_payload`/`settle_core_payload` does not own the persistent registry. Retained metadata observers, host type snapshots and native identity checks must reconcile replacement and old-registry retirement before dependent work can use it. No such notification/subscription contract is implemented. |
+| `delta_vk_import` owners, node/port/wire/root maps, auxiliary/text descriptors and payloads, `try_reserve` | Scratch, fresh auxiliary vectors and fresh text allocate without shared execution admission. Sequential arena reserves may leave retained capacity on a later refusal, even before graph pushes. After pushes begin, removed-node `destroy_node_record` results are discarded while surviving records are overwritten. | Partial preparation is not “no allocation,” and validated indexed words are not successful semantic retirement. H requires admission before first graph publication, retaining actual arena/payload growth as graph credit; reuse the existing graph-credit and Stage failed-retirement/reservation owners rather than refunding retained memory as workspace. Prove prepublication retirement safety or retain checked failure ownership; no exact imported change log exists. |
+| `delta_vulkan_effects.c3:delta_vk_prepare_authorities`, `delta_vk_commit_authorities`; `delta_reduce_net_vulkan` caller | Preparation authenticates the unchanged host manifest and original generations. Commit rebuilds aliases, installs Cell/resumption state/root/holder and ordered commits, and releases final native resource leases. Caller then reconciles `next_origin` and the device request boundary. | A successful host-facing import boundary includes graph, registry, authority/resource and caller request/origin publication. Its no-failure-after-publication assumption remains to be discharged for every admitted payload/authority family. An indexed ID must pass through host mappings; it is not a host SlotRef. |
+
+The stopped investigation made no source changes and its proposed test was removed.
+Additional unchanged HOST producers are `delta_vk_error` (new diagnostic copy
+before old free), detailed type/generic diagnostics (staged registry, format and
+message copies, plus `runtime.diagnostic`'s retained copy), indexed export words
+from `mitos_vulkan_net_create`, and graph/template validation `calloc` scratch in
+`mitos_vulkan_net.c`/`mitos_vulkan_template_validation.inc`. Export's optional growth
+uses the configured ceiling, not a reservation of simultaneous execution HOST
+credit. H must bound the combined export/import/validation/payload/arena/registry
+peak; the pure C `layout` helper is an existing basis for exact nonallocating size
+calculation, not an implemented admission API. An available-quota snapshot does
+not replace atomic reservation. Device-resident cache/session/driver allocations
+remain separate H/I work.
+
+Canonical GP-H explicitly owns these existing export/import and effect boundaries
+and requires GP-C/GP-D/GP-E single-lane proofs before implementation. D01 includes
+their mutation and ownership inventory now; it does not bypass that gate or make
+indexed reconciliation an immediate host D02 implementation slice.
 
 ## Existing scan/invalidation hooks: useful, not GP-D implementation
 
@@ -452,52 +497,58 @@ translated through these mappings; do not notify using it as a host SlotRef.
    Compiler/image construction is mapped at finalization and the listed registry
    writers, not as an exhaustive audit of every frontend descriptor or external
    image edit.
-4. Indexed import has no exact change log. In particular `delta_vk_import` ignores
-   the return of `destroy_node_record` for removed original nodes; do not infer
-   successful semantic retirement solely from validated device words. Its
-   no-failure-after-first-publication assumption and eligibility restrictions must
-   be discharged for each admitted payload/authority family before D02 integration.
+4. Indexed import's raw writes, registry replacement and authority/resource
+   reconciliation are inventoried above, including partial allocation and ignored
+   retirement failure. Exact change logging, persistent registry admission/
+   retirement, simultaneous HOST peak admission and checked graph retirement
+   remain H/D integration obligations, gated by H's C/D/E single-lane proofs.
    Other void/ignored cleanup sites must be classified by their admitted node kind,
    not blanket-certified from a helper name.
 5. Storage API writers/attachment are traced, but no storage-version subscription
    exists. Arbitrary embedding writes outside these inspected APIs and mapped
    metadata clients are not certified. Such a newly admitted mutation is a release
    blocker, not a cache exception or license for a steady-state full scan.
-6. Host/effect branches and current atomic charging are no longer “awaiting owner
-   refresh,” but concurrent C07/C08 producer/admission fixes still require their
-   owner's executable evidence. This document does not seal them or assert that
-   stale/cancel/failure/teardown cases have passed validation.
+6. Current CPU core settlement and host formatted/workspace ownership are mapped
+   above. Host assurance and proof outputs belong to
+   `main-host-credit-assurance.txt` and `main-host-credit-proof.txt` in this evidence
+   directory; this refresh runs no validation and makes no C07/C08 acceptance
+   decision. Indexed HOST admission gaps are not evidence that those host fixes
+   are absent, and host test counts are not evidence that indexed gaps are closed.
 
-## Smallest D02 integration surface
+## D01 inventory coverage versus implementation
 
-This is the proposed next cut, not an existing API or acceptance claim:
+The named D01 families are covered at mutation-family/source-owner level: wiring,
+node kind/value and direct record writes, templates, sharing/erasure, handlers,
+suspension, native completion and indexed import. Registry/dispatch identity,
+storage attachment and native invalidation readers/writers are also distinguished.
+This covers the inventory/handoff obligation, **not** an exhaustive instrumented
+path proof or a checkbox decision. Canonical D01's “uninstrumented mutation path
+is a release blocker” overlaps D02's implementation boundary: whether that
+wording must be discharged before marking D01 is an explicit acceptance ambiguity
+for the milestone owner, not permission to narrow inventory to host-only paths.
 
-1. Give the existing execution/stage/owned CPU-job path one bounded, charged
-   **outer-publication change accumulator**. Record generation-bearing old/new
-   endpoints, created/retired references and named metadata-domain changes. Use
-   the existing reservation/retirement ownership rather than another arena or
-   semantic root. Reserve notification capacity before the first irreversible
-   mutation; a completed change must not be droppable on overflow.
-2. Instrument common topology primitives (`connect`, `disconnect`, `splice`,
-   `delta_net_move_port`, stage connect and destruction) as **record-only**
-   operations, plus explicit direct owner/slot/kind/vector/payload/authority
-   writers listed above. Helpers without an execution observer must continue to
-   support the independent serial reference; they must not become scheduler
-   adapters. Do not turn private construction or metadata scratch into work.
-3. Flush only at the complete coordinator leaf/core rewrite or joined CPU-wave
-   boundary, after outer metadata changes and settled cleanup. Add explicit
-   service events for request publish/resume/cancel/retire and coordinator host
-   materialization; fold nested effect/finish/template stages into that outer
-   record. Preserve a failed-publication/retirement outcome without advertising
-   runnable success. Observe initial compile/activation once, not per constructor.
-4. Treat Vulkan as a separate validated lease producer: initially collect the
-   exact host mappings changed by import and publish after graph, authority,
-   type and request-boundary reconciliation. This does not instrument device
-   incremental discovery or accept GP-H/I. The shared C/GLSL family list above
-   remains mandatory when device-side notifications are introduced.
-5. Keep current serial discovery/checkpoints independent while wiring the
-   notification contract. A one-bit dirty flag or global epoch can invalidate
-   everything but cannot satisfy exact affected-work delivery. Establish bounded
-   fan-out, duplicate handling and metadata ownership before D03–D07 consumers;
-   compare admissible obligations at stable boundaries in D08, then remove
-   steady-state oracle scans only under D09. Do not claim acceptance from this map.
+D02 notifications and exact publication footprints, D04 subscriptions, D07
+metadata versions/invalidation and D08 differential obligations remain
+unimplemented. H's indexed ownership/admission/reconciliation fixes are later
+gated implementation obligations even though their existing writers belong in
+D01 now. No family may be enabled as an uninstrumented cache exception.
+
+## Smallest host D02 publication-domain and nested-owner surfaces
+
+These are the existing owner surfaces the handoff exposes after the C accounting
+proofs, not a new API, implementation plan or acceptance claim:
+
+| Publication domain | Smallest existing host owner surface / required distinction |
+|---|---|
+| Completed graph rewrite | `DeltaNetExecution`, coordinator practical/core rule entry/exit, and the joined/retired/settled `delta_cpu_wave`. `connect`/`disconnect`/`splice`, move/stage-connect, destruction and direct owner/slot/kind/vector/payload stores provide record-only old/new generation-bearing references under that outer owner; they cannot individually enqueue intermediate work. Charged bounded change ownership must precede irreversible mutation and cannot silently drop successful publication. |
+| Nested private construction and failed retirement | `DeltaNetStage`, `DeltaNetEffectPlan.commit`, prepare/commit-finish, template/continuation stages, iteration callers and disconnected host result construction. Their local flags transfer cleanup ownership, not scheduler publication. The enclosing rule owns final moves, Cell post-plan holder/root installation, authority/order updates and settlement; `delta_net_request_resume` owns rooted host-result publication. Existing failed-retirement/reservation owners retain cleanup failure without runnable-success notification; private abort emits no runnable work. |
+| Registry/language identity, distinct from graph success | `runtime.program.types` interners/partial append and registry lifecycle, program/image identity, semantic generic/effect epochs, host-service type snapshot and native eligibility observers. Nested successful interning may survive graph abort, so graph-commit-only flushing would lose real metadata changes. Exact versions/subscriptions must distinguish descriptor publication or registry replacement from rebuildable lookup indexes and transient dispatch/format scratch; graph credit is not persistent registry credit. |
+| Authority, suspension and service progress | Coordinator effect control (Cell/resumption/resource aliases, handler/closure identities, ordered commits), active request publish/resume/cancel and `DeltaHostService.pump` materialization/retirement. Native callbacks only publish authenticated completion/resource state under service ownership; they do not mutate graph arenas. Request sequence/capacity and authority states are distinct from slot generations and storage tokens. |
+| Initial activation and external owned storage | Completed compile/image/runtime activation seeds graph discovery once, not per constructor. Storage record/owner/view identity and policy remain storage-owned; graph attachment publishes through the enclosing coordinator. No storage-version subscription is implemented. |
+
+Keep the independent serial reference and current checkpoints intact. The later
+D03–D07 consumers still require bounded fan-out, duplicate handling, exact versions
+and metadata ownership; a dirty bit/global epoch is not exact affected-work
+delivery. D08 compares stable-boundary obligations before D09 removes steady-state
+oracle scans. The indexed lease/import boundary remains the separately gated H
+producer described above, not another nested host stage to enable ahead of H.
