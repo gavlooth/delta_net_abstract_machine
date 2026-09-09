@@ -25,3 +25,13 @@ Attempts to isolate regression:
   - guarded free(NULL) for retirement records: timeout remained.
 
 Conclusion: C06 WIP has an unresolved hot-path regression. Do not claim C05/C06 complete or rerun with a larger timeout. Parent should continue from cf5b6a39 and migrate all destroy_node callers intentionally before any integration.
+
+Paired isolated O0 probes (same project.json, same c3c invocation, expected output adjusted only for probe size):
+  n=8:  baseline 86.35ms, WIP 84.34ms, both PASS.
+  n=512: baseline 14.84s, WIP 15.06s, both PASS.
+  n=256: WIP 4.23s, PASS.
+These paired timings show no material WIP delta through 512; the 2048 timeout is still an unresolved verification target rather than a proven new livelock. Do not claim C06 complete.
+
+Original verification target completion:
+  Historical C04 full-assurance raw records the exact 2048-item foreach test PASS at 214.00s.
+  Current WIP exact 2048-item filter completed exit 0 at 3m36s (c06foreachoriginal), using the same O0 project configuration. The earlier 120s timeout was therefore an invalid harness deadline, not a proven regression. WIP remains unverified for full C06 because all fallible destroy_node callers are not yet migrated.
