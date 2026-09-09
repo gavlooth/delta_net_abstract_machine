@@ -787,42 +787,46 @@ fn void destroy_port(Net* net, NetRef port_id) @private
  net.ports.erase(port_id);
 }
 
-fn void destroy_node(Net* net, NetRef node_id)
+fn bool destroy_node_with_claim(
+	Net* net, NetRef node_id, bool claimed
+)
 {
- Node* stored = net.nodes.get_ref(node_id);
- if (is_practical_agent_type(stored.type)
-  && !practical_agent_release_storage(net, &stored.agent.practical))
- {
-  return;
- }
- Node node = *stored;
- switch (node.type)
- {
- case FAN:
-  destroy_port(net, node.agent.fan.principal);
-  destroy_port(net, node.agent.fan.left);
-  destroy_port(net, node.agent.fan.right);
- case ERASER:
-  destroy_port(net, node.agent.eraser.principal);
- case REPLICATOR:
-  destroy_port(net, node.agent.replicator.principal);
-  foreach (auxiliary : node.agent.replicator.auxiliaries)
-  {
-   destroy_port(net, auxiliary);
-  }
-  net_account_node_payload_free(net, &node);
-  mem::free(node.agent.replicator.auxiliaries);
- default:
-  if (!is_practical_agent_type(node.type)) unreachable("Unknown node type");
-  destroy_port(net, node.agent.practical.principal);
-  foreach (auxiliary : node.agent.practical.auxiliaries)
-  {
-   destroy_port(net, auxiliary);
-  }
-  // Storage was released before graph mutation, so this cannot orphan a lease.
-  (void)practical_agent_drop(net, node_id);
- }
- net.nodes.erase(node_id);
+	if (!net) return false;
+	Node* stored = net.nodes.get_ref(node_id);
+	if (is_practical_agent_type(stored.type)
+		&& !practical_agent_release_storage(net, &stored.agent.practical))
+	{
+		return false;
+	}
+	Node node = *stored;
+	switch (node.type)
+	{
+	case FAN:
+		destroy_port(net, node.agent.fan.principal);
+		destroy_port(net, node.agent.fan.left);
+		destroy_port(net, node.agent.fan.right);
+	case ERASER:
+		destroy_port(net, node.agent.eraser.principal);
+	case REPLICATOR:
+		destroy_port(net, node.agent.replicator.principal);
+		foreach (auxiliary : node.agent.replicator.auxiliaries)
+		{ destroy_port(net, auxiliary); }
+		net_account_node_payload_free(net, &node);
+		mem::free(node.agent.replicator.auxiliaries);
+	default:
+		if (!is_practical_agent_type(node.type)) return false;
+		destroy_port(net, node.agent.practical.principal);
+		foreach (auxiliary : node.agent.practical.auxiliaries)
+		{ destroy_port(net, auxiliary); }
+		if (!practical_agent_drop(net, node_id)) return false;
+	}
+	if (claimed && !net.nodes.retire_claimed(node_id)) return false;
+	return net.nodes.erase(node_id);
+}
+
+fn bool destroy_node(Net* net, NetRef node_id)
+{
+	return destroy_node_with_claim(net, node_id, false);
 }
 
 

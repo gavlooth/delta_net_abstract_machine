@@ -851,6 +851,17 @@ fn Type* StableSlotArena.find_ref(&self, SlotRef reference) @inline
 	return &slot.value;
 }
 
+fn SlotState StableSlotArena.state_of(&self, SlotRef reference)
+{
+	assert(self.allocator != null, "stable slot arena is not initialized");
+	lock_arena(self);
+	defer unlock_arena(self);
+	StableSlot* slot = slot_unlocked(self, reference.id);
+	if (!slot || slot.generation != reference.generation)
+	{ return SLOT_STATE_FREE; }
+	return slot.state;
+}
+
 // Coordinator-only migration path. Unlike get_ref(), this accepts a retired
 // slot so its value can be cleaned up before erase(). It must not be used by
 // workers because it cannot detect an ID that was freed and reused.

@@ -1449,8 +1449,10 @@ struct DeltaNetExecution
 	// until an owner retry confirms release/unbind. It is never treated as free.
 	DeltaNetStageReservation failed_stage_reservation;
 	bool failed_stage_reservation_active;
-	// Coordinator observation lease: arena/network observers must not snapshot
-	// while a staged prefix owns live slots; it ends only on commit or abort.
+	DeltaNetRetirementRecord[] failed_stage_retirements;
+	// Failed stage records remain execution-owned until storage/native cleanup
+	// succeeds; their generation refs are never guessed or silently discarded.
+	usz failed_stage_retirements_len;
 	bool staging_active;
 	// Owns immutable linked kernels/device across host boundaries; no graph lease
 	// survives a reduction. Host workers must stop before this session is freed.
@@ -1532,7 +1534,9 @@ fn bool DeltaNetExecution.reserve_stage_graph_budget(&self, usz bytes)
 
 fn bool DeltaNetExecution.observation_allowed(&self)
 {
-	return self.initialized && !self.staging_active;
+	return self.initialized && !self.staging_active
+		&& !self.failed_stage_reservation_active
+		&& self.failed_stage_retirements_len == 0;
 }
 
 fn void DeltaNetExecution.release_stage_graph_budget(&self, usz bytes)
@@ -1944,24 +1948,44 @@ fn bool delta_net_stage_reservation_release(
 }
 
 fn bool DeltaNetExecution.retry_failed_stage_cleanup(&self)
-// Owner-only retry for fail-closed cleanup obligations. Until this succeeds,
-// staging_active, observer exclusion, handles, and credits remain retained.
-// If corruption makes retry impossible, execution stays poisoned and deinit
-// refuses to free it; the caller must abandon the execution owner rather than
-// claim the retained reservation is released.
 {
-	if (!self.failed_stage_reservation_active) return true;
-	return delta_net_stage_reservation_release(
-		&self.runtime, &self.failed_stage_reservation);
+	if (self.failed_stage_reservation_active
+		&& !delta_net_stage_reservation_release(
+			&self.runtime, &self.failed_stage_reservation))
+	{ return false; }
+	return self.retry_failed_stage_retirements();
+}
+
+fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
+{
+	while (self.failed_stage_retirements_len)
+	{
+		usz index = self.failed_stage_retirements_len - 1;
+		DeltaNetRetirementRecord* record = &self.failed_stage_retirements[index];
+		if (record.status == DELTA_RETIREMENT_STALE_GENERATION)
+		{ return false; }
+		if (!self.net.nodes.contains_ref(record.reference))
+		{
+			record.status = DELTA_RETIREMENT_STALE_GENERATION;
+			return false;
+		}
+		if (!destroy_node_with_claim(
+			&self.net, record.reference, record.claimed))
+		{ return false; }
+		self.failed_stage_retirements_len = index;
+	}
+	alloc::free(self.allocator, self.failed_stage_retirements);
+	self.failed_stage_retirements = {};
+	return true;
 }
 
 // Select Vulkan once, before any drive can publish work. Shader storage is
-// borrowed only by this call; no caller mutation can replace retained pipelines.
 fn bool DeltaNetExecution.init_vulkan(&self, uint[] spirv, uint device_index = uint::max)
 {
  if (!self.initialized || self.started || self.vulkan_session.owner
   || self.runtime.net != &self.net || self.runtime.program != &self.metadata)
  { return false; }
+
  char[512] message;
  int status = self.vulkan_session.init(spirv, device_index, message[..]);
  if (!status) { return true; }
@@ -2016,10 +2040,10 @@ fn bool delta_net_publish_device_boundary(DeltaNetExecution* self) @private
 fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 {
  if (!self.initialized || self.runtime.failed || self.staging_active
+  || self.failed_stage_reservation_active || self.failed_stage_retirements_len
   || self.runtime.net != &self.net
-  || self.runtime.program != &self.metadata || self.host.runtime != &self.runtime)
- { return DELTA_REDUCTION_RULE_ERROR; }
- if (self.vulkan_session.owner && self.vulkan_session.owner != &self.vulkan_session)
+  || self.runtime.program != &self.metadata
+  || self.host.runtime != &self.runtime)
  { return DELTA_REDUCTION_RULE_ERROR; }
  usz host_bytes = self.host.retained_bytes();
  if (host_bytes >= self.config.max_metadata_bytes
@@ -2100,7 +2124,7 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 fn bool DeltaNetExecution.deinit(&self)
 {
  if (!self.allocator) { return true; }
- if (self.failed_stage_reservation_active) { return false; }
+ if (self.failed_stage_reservation_active || self.failed_stage_retirements_len) { return false; }
  if (self.initialized && self.staging_active) { return false; }
  if (self.initialized && (self.runtime.net != &self.net || self.runtime.program != &self.metadata))
  { return false; }

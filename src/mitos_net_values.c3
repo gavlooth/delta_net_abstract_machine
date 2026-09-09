@@ -189,6 +189,18 @@ struct DeltaNetStageReservation
 	usz graph_bytes;
 }
 
+enum DeltaNetRetirementStatus : char
+{
+	DELTA_RETIREMENT_STORAGE_PENDING,
+	DELTA_RETIREMENT_STALE_GENERATION,
+}
+
+struct DeltaNetRetirementRecord
+{
+	NetRef reference;
+	DeltaNetRetirementStatus status;
+	bool claimed;
+}
 // Staging owns only fresh, disconnected nodes until its caller commits. It also
 // makes storage-lease and auxiliary-vector allocation failure rollback exact.
 struct DeltaNetStage
@@ -197,12 +209,13 @@ struct DeltaNetStage
 	DeltaNetStageReservation* reservation;
 	DeltaNetStageReservation owned_reservation;
 	NetRef[] nodes;
+	DeltaNetRetirementRecord[] retirement_records;
 	usz used;
+	usz retirement_used;
 	bool committed;
 	bool owns_reservation;
 	bool cleanup_ok;
 }
-
 // A non-null reservation is transferred to the stage; the stage owns release
 // on commit or abort. Borrowed contexts must not be passed to this initializer.
 fn bool DeltaNetStage.init(
@@ -212,6 +225,12 @@ fn bool DeltaNetStage.init(
 {
 	*self = { .runtime = runtime, .reservation = reservation,
 		.owns_reservation = reservation != null, .cleanup_ok = true };
+	if (runtime && runtime.execution
+		&& runtime.execution.failed_stage_retirements.len)
+	{
+		delta_net_fail(runtime, "Previous staged cleanup remains outstanding");
+		return false;
+	}
 	NetRef[]? allocation = alloc::new_array_try(runtime.allocator, NetRef, (sz)capacity);
 	if (catch allocation) { delta_net_fail(runtime, "Could not allocate Delta rewrite staging"); return false; }
 	self.nodes = allocation;
@@ -221,23 +240,62 @@ fn bool DeltaNetStage.init(
 fn NetRef DeltaNetStage.keep(&self, NetRef reference)
 {
 	if (reference != INVALID_NET_REF) { assert(self.used < self.nodes.len); self.nodes[self.used++] = reference; }
+
 	return reference;
 }
 
+fn bool DeltaNetStage.record_failed_retirement(
+	&self, NetRef reference, DeltaNetRetirementStatus status
+)
+{
+	if (!self.retirement_records)
+	{
+		usz capacity = self.nodes.len < usz::max - 8 ? self.nodes.len + 8 : self.nodes.len;
+		DeltaNetRetirementRecord[]? records =
+			alloc::new_array_try(self.runtime.allocator, DeltaNetRetirementRecord, (sz)capacity);
+		if (catch records) return false;
+		self.retirement_records = records;
+	}
+	if (self.retirement_used >= self.retirement_records.len) return false;
+	self.retirement_records[self.retirement_used++] = {
+		.reference = reference, .status = status,
+	};
+	self.cleanup_ok = false;
+	return true;
+
+}
 fn void DeltaNetStage.deinit(&self)
 {
 	if (!self.committed)
 	{
+		usz failed_retirements = self.retirement_used;
 		for (usz i = self.used; i > 0; i--)
 		{
 			NetRef reference = self.nodes[i - 1];
 			if (!self.runtime.net.nodes.contains_ref(reference))
 			{
+				assert(self.record_failed_retirement(
+					reference, DELTA_RETIREMENT_STALE_GENERATION),
+					"staged retirement record capacity exhausted");
 				self.cleanup_ok = false;
 				continue;
 			}
-			destroy_node(self.runtime.net, reference);
-			if (self.runtime.net.nodes.contains_ref(reference)) self.cleanup_ok = false;
+			if (!destroy_node(self.runtime.net, reference))
+			{
+				bool claimed = self.runtime.net.nodes.claim(reference);
+				assert(self.record_failed_retirement(
+					reference, DELTA_RETIREMENT_STORAGE_PENDING),
+					"staged retirement record capacity exhausted");
+				self.retirement_records[self.retirement_used - 1].claimed = claimed;
+				self.cleanup_ok = false;
+			}
+		}
+		failed_retirements = self.retirement_used;
+		if (failed_retirements && self.runtime.execution)
+		{
+			self.runtime.execution.failed_stage_retirements = self.retirement_records;
+			self.runtime.execution.failed_stage_retirements_len = failed_retirements;
+			self.retirement_records = {};
 		}
 	}
 	else if (self.reservation && self.owns_reservation)
@@ -259,13 +317,14 @@ fn void DeltaNetStage.deinit(&self)
 	}
 	if (!self.cleanup_ok) { delta_net_fail(self.runtime, "Could not clean up staged graph"); }
 	alloc::free(self.runtime.allocator, self.nodes);
+	if (self.retirement_records)
+	{ alloc::free(self.runtime.allocator, self.retirement_records); }
 }
 fn void delta_net_stage_erase_partial_port(Net* net, NetRef reference)
 {
 	if (reference != INVALID_NET_REF && net.ports.contains_ref(reference))
 	{ net.ports.erase(reference); }
 }
-
 fn void delta_net_stage_discard_partial_node(
 	Net* net, Allocator allocator, NetRef node, NetRef[] auxiliaries
 )

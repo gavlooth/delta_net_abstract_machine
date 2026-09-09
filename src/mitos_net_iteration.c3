@@ -35,8 +35,22 @@ fn DeltaLeafResult delta_net_iteration_reservation(usz nodes, usz ports, usz wir
   .payload_bytes = (nodes + ports + scratch) * (usz)NetRef::size };
 }
 
+fn bool delta_net_iteration_destroy(
+	DeltaNetRuntime* runtime, DeltaNetStage* stage, NetRef reference
+)
+{
+	if (destroy_node(runtime.net, reference)) return true;
+	if (!stage.record_failed_retirement(
+		reference, DELTA_RETIREMENT_STORAGE_PENDING))
+	{
+		delta_net_fail(runtime, "Could not retain failed staged node cleanup");
+	}
+	return false;
+}
+
 fn DeltaLeafResult delta_net_for_each_begin(DeltaNetRuntime* runtime, NetRef operation, bool commit)
 {
+
  Net* net = runtime.net;
  PracticalAgent* p = &net.nodes.get_ref(operation).agent.practical;
  DeltaNetOperation* op = &runtime.image.operations[p.descriptor];
@@ -129,11 +143,13 @@ fn DeltaLeafResult delta_net_for_each_begin(DeltaNetRuntime* runtime, NetRef ope
  while (input != bare)
  {
   NetRef following = delta_net_value_at(net, net.nodes.get_ref(input).agent.practical.auxiliaries[0]);
-  destroy_node(net, input);
+  if (!delta_net_iteration_destroy(runtime, &stage, input))
+  { return delta_net_rule_error(runtime, "Could not clean up forEach input"); }
   input = following;
  }
- destroy_node(net, bare);
- destroy_node(net, operation);
+ if (!delta_net_iteration_destroy(runtime, &stage, bare)
+  || !delta_net_iteration_destroy(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up forEach operands"); }
  stage.committed = true;
  return result;
 }
@@ -214,8 +230,9 @@ fn DeltaLeafResult delta_net_for_each_next(DeltaNetRuntime* runtime, NetRef oper
  (void)delta_net_move_port(net, p.auxiliaries[4], invocation.auxiliaries[3]);
  connect(net, delta_net_principal(net, continuation), invocation.auxiliaries[2]);
  (void)delta_net_move_port(net, p.principal, invocation.principal);
- destroy_node(net, bare);
- destroy_node(net, operation);
+ if (!delta_net_iteration_destroy(runtime, &stage, bare)
+  || !delta_net_iteration_destroy(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up forEach cursor"); }
  stage.committed = true;
  return result;
 }
@@ -295,7 +312,8 @@ fn DeltaLeafResult delta_net_join_begin(DeltaNetRuntime* runtime, NetRef operati
  (void)delta_net_move_port(net, p.auxiliaries[count + 1], joined.auxiliaries[count + 1]);
  connect(net, scopes.auxiliaries[count], joined.auxiliaries[count + 2]);
  (void)delta_net_move_port(net, p.principal, joined.principal);
- destroy_node(net, operation);
+ if (!delta_net_iteration_destroy(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up join operation"); }
  stage.committed = true;
  return result;
 }
@@ -358,7 +376,8 @@ fn DeltaLeafResult delta_net_auto_join(DeltaNetRuntime* runtime, NetRef operatio
  connect(net, delta_net_principal(net, continuation), invoke.auxiliaries[1]);
  (void)delta_net_move_port(net, p.auxiliaries[count + 2], invoke.auxiliaries[2]);
  (void)delta_net_move_port(net, p.principal, invoke.principal);
- destroy_node(net, operation);
+ if (!delta_net_iteration_destroy(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up automatic join operation"); }
  stage.committed = true;
  return result;
 }
@@ -402,7 +421,8 @@ fn DeltaLeafResult delta_net_join_wait(DeltaNetRuntime* runtime, NetRef operatio
  (void)delta_net_move_port(net, p.auxiliaries[count + 1], invocation.auxiliaries[count + 1]);
  (void)delta_net_move_port(net, p.auxiliaries[count + 2], invocation.auxiliaries[count + 2]);
  (void)delta_net_move_port(net, p.principal, invocation.principal);
- destroy_node(net, operation);
+ if (!delta_net_iteration_destroy(runtime, &stage, operation))
+ { return delta_net_rule_error(runtime, "Could not clean up join result operation"); }
  stage.committed = true;
  return result;
 }
