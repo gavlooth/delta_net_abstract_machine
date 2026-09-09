@@ -133,6 +133,10 @@ struct DeltaNetRuntime
 	bool failed;
 	// Runtime-only origin allocator; source assignment origins are unchanged.
 	ulong next_origin;
+	// Publisher-owned D04 phase version. Initialized nonzero at execution init
+	// and incremented at each serial phase transition (delta_serial_run owns
+	// the increment via delta_net_advance_phase).
+	ulong phase_version;
 }
 
 fn bool DeltaNetCompileResult.ok(&self)

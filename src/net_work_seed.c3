@@ -119,6 +119,17 @@ struct DeltaWorkSeed
 	DeltaWorkDependency[] dependencies;
 	DeltaWorkWaiter[] waiters;
 	usz waiter_count;
+	// Captured publisher versions for sweep comparison. Bound at init from
+	// the explicit config versions (execution publishes its live
+	// phase_version + type-registry epoch into the config before work.init).
+	ulong phase_version;
+	ulong metadata_version;
+	// Bound execution for future D05 use. Borrowed like journal: never
+	// owned/freed here. Sweep does NOT read live publisher state: waiters
+	// survive only while their captured versions still match the seed's own
+	// captured versions; any republication path that advances phase/metadata
+	// must re-seed (D05 incremental update owns that transition).
+	DeltaNetExecution* execution;
 	// Retained admission refunded exactly once by deinit.
 	usz retained_bytes;
 	DeltaWorkspaceRelease release_workspace;
@@ -372,7 +383,7 @@ fn bool seed_emit_blocked(Net* net, DeltaWorkSeedScratch* s, NetRef outgoing,
 // same-descriptor duplicate edges admit once. phase_two is always false: the
 // seed path carries no phase source. Waiters never wake (no D05) and never
 // revalidate readiness (no D07); sweep_waiters only removes dead entries.
-fn bool seed_register_waiters(DeltaWorkSeedScratch* s, DeltaMutationJournal* journal) @private
+fn bool seed_register_waiters(DeltaWorkSeedScratch* s, DeltaMutationJournal* journal, DeltaReductionConfig* config) @private
 {
 	usz edges = 0;
 	for (usz i = 0; i < s.count; i++)
@@ -439,8 +450,8 @@ fn bool seed_register_waiters(DeltaWorkSeedScratch* s, DeltaMutationJournal* jou
 				.dependency = edge.port,
 				.dependency_version = edge.version,
 				.epoch = journal.epoch,
-				.phase_version = 0,
-				.metadata_version = journal.epoch,
+				.phase_version = config.phase_version,
+				.metadata_version = config.metadata_version,
 				.phase_two = false,
 			};
 		}
@@ -693,6 +704,13 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 		self.failure = DELTA_REDUCTION_RULE_ERROR;
 		return false;
 	}
+	// Publisher-owned D04 keys: no default is fabricated. A zero phase or
+	// metadata version is a caller error, not the initial phase.
+	if (!config.phase_version || !config.metadata_version)
+	{
+		self.failure = DELTA_REDUCTION_RULE_ERROR;
+		return false;
+	}
 	usz ports_hw = (usz)net.ports.next_id;
 	usz nodes_hw = (usz)net.nodes.next_id;
 	if (ports_hw > (usz)sz::max || nodes_hw > (usz)sz::max)
@@ -828,7 +846,7 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 			return false;
 		}
 	}
-	if (!seed_register_waiters(&s, journal))
+	if (!seed_register_waiters(&s, journal, config))
 	{
 		self.failure = s.failure;
 		return false;
@@ -869,6 +887,8 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 	self.dependencies = s.dependencies;
 	self.waiters = s.waiters;
 	self.waiter_count = s.waiter_count;
+	self.phase_version = config.phase_version;
+	self.metadata_version = config.metadata_version;
 	for (usz i = 0; i < self.count; i++) self.descriptors[(sz)i].execution_token = issued;
 	self.retained_bytes = s.bytes;
 	self.release_workspace = config.release_workspace;
@@ -936,13 +956,17 @@ fn bool DeltaWorkSeed.waiter(&self, DeltaWorkToken token, usz index, DeltaWorkWa
 // survivors later. Runs only post-drain (!active, !draining, no pending), so
 // a refused or half-drained delivery never loses waiters its retry still
 // needs. Active batches, draining delivery, pending records, cancelled
-// journals, and foreign authority copies are still rejected.
-// Honest D04 limitation: survivors after a journal epoch change are retained
-// but token inspection intentionally rejects until D05 incremental
-// maintenance lands; D04 removes stale entries only and makes no wake decision.
-fn bool DeltaWorkSeed.sweep_waiters(&self, usz* removed)
+// journals, and foreign authority copies are still rejected. The caller
+// passes the live publisher versions: each waiter survives only while its
+// captured versions still equal the live phase/metadata versions, so a
+// publisher change visibly drops affected waiters at this boundary even
+// though token inspection also rejects on journal epoch drift. Seed-captured
+// fields remain for inspection; D04 removes stale entries only and makes no
+// wake decision.
+fn bool DeltaWorkSeed.sweep_waiters(&self, ulong live_phase, ulong live_metadata, usz* removed)
 {
 	if (!self || !self.allocator || !self.journal) return false;
+	if (!live_phase || !live_metadata) return false;
 	if (self.authority.owner && self.authority.owner != &self.authority) return false;
 	Net* net = self.authority.net;
 	if (!net || self.journal.net != net) return false;
@@ -958,15 +982,15 @@ fn bool DeltaWorkSeed.sweep_waiters(&self, usz* removed)
 		ulong node_version = 0;
 		ulong port_version = 0;
 		ulong dependency_version = 0;
-		if (live) live = self.journal.stamp(MUTATION_NODE, waiter.node, &node_version)
+		if (live) live = waiter.phase_version == live_phase
+			&& waiter.metadata_version == live_metadata
+			&& self.journal.stamp(MUTATION_NODE, waiter.node, &node_version)
 			&& self.journal.stamp(MUTATION_PORT, waiter.incoming, &port_version)
 			&& self.journal.stamp(MUTATION_PORT, waiter.dependency, &dependency_version)
 			&& node_version == waiter.node_version
 			&& port_version == waiter.port_version
 			&& dependency_version == waiter.dependency_version
-			&& waiter.phase_version == 0
-			&& !waiter.phase_two
-			&& waiter.metadata_version == waiter.epoch;
+			&& !waiter.phase_two;
 		if (!live) continue;
 		if (kept != i) self.waiters[(sz)kept] = *waiter;
 		kept++;

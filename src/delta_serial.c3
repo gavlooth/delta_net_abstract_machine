@@ -96,6 +96,13 @@ struct DeltaReductionConfig
  DeltaWorkspaceReserve reserve_workspace;
  DeltaWorkspaceRelease release_workspace;
  void* workspace_context;
+ // Publisher-owned D04 association keys. The execution publishes its current
+ // phase_version (nonzero, incremented at each serial phase transition) and
+ // metadata_version (cloned program type-registry epoch) into the seed config
+ // before work.init; waiters capture both and sweep requires exact equality.
+ // Low-level callers must supply explicit nonzero values; zero is refused.
+ ulong phase_version;
+ ulong metadata_version;
  // Optional stable-boundary mutation observation. The pair is all-or-nothing;
  // the journal is borrowed and must already be initialized for this Net.
  DeltaMutationSink mutation_sink;
@@ -185,6 +192,23 @@ fn void DeltaSerialWalk.free(&self)
  if (self.workspace_bytes) self.release_workspace(self.workspace_bytes, self.workspace_context);
  *self = {};
 }
+
+// Publisher-owned D04 phase version. The runtime publishes its current
+// phase_version into the seed config; the serial reducer owns the increment
+// at each phase transition via the leaf-context runtime. Wraps to nonzero
+// (zero is never a valid published phase).
+fn void delta_net_advance_phase(DeltaNetRuntime* runtime) @private
+{
+	if (!runtime) return;
+	runtime.phase_version++;
+	if (!runtime.phase_version) runtime.phase_version = 1;
+}
+
+// Publisher-owned D04 phase version helper is delta_net_advance_phase above.
+// Metadata version is the cloned program type-registry epoch, read directly
+// at bind/drift/sweep sites (no helper): audit confirms it is the sufficient
+// conservative mutable metadata scalar; other relevant domains are immutable
+// or orthogonally journal-stamped.
 
 fn void delta_serial_error(DeltaReductionResult* result,
  DeltaReductionStatus status, String message) @private
@@ -1534,6 +1558,7 @@ fn void delta_serial_run(Net* net, NetRef root_interface,
   {
    if (!delta_serial_reserve(net, &config, result, walk.bytes, 0, 0, 0, 0)) return;
    result.phase_two = true;
+   delta_net_advance_phase((DeltaNetRuntime*)config.leaf_context);
    result.counters.phase_changes++;
    result.steps++;
    continue;

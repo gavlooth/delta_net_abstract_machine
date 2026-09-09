@@ -4182,3 +4182,46 @@ Signature: openai-codex/gpt-6-astra
   count correction is Main's to reconcile.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — Correction/acceptance: GP-D04 live versioned dependency waiters
+
+- Correction: the withholding entry above rejected the first phase/metadata repair
+  because its versions were sourced from journal epoch/config identity. The final
+  repair replaces them with publisher-owned live values: runtime phase_version
+  (initialized nonzero at execution init, incremented at each serial phase
+  transition via delta_net_advance_phase) and the cloned program TypeRegistry.epoch.
+  The execution publishes both into the seed config before work.init (zero refused);
+  post-drain sweep receives the live publisher values and keeps a waiter only on
+  exact equality plus unchanged stamped graph versions. Drive refuses on bound/live
+  drift. Audit conclusion: mutable runtime metadata on the seed/sweep path is
+  covered by the owned types.epoch scalar; image/program/effects/handler domains
+  are immutable after init or change only through journal-stamped graph rewrites,
+  so no second live publisher scalar exists on this path.
+- Coverage: D04 accepted, **30/80 roadmap packages (37.5%)**. Registration,
+  storage, and stale removal only. No wake/runnable transition (D05) and no
+  preparation invalidation (D07). D05 wake propagation, D06 priorities, D07
+  invalidation, D08 differential completeness, D09 oracle removal, and GP-E through
+  GP-J remain unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_waiter_` passed
+  8, 0 failed, 246 skipped; `work_seed_` passed 21, 0 failed, 233 skipped with no
+  D03 regressions. Filtered Valgrind passed both: waiter 70,629 allocations matched
+  by 70,629 frees, seed 284,831 matched by 284,831 frees, zero exit bytes/blocks and
+  zero errors in each. Final-tree `bash scripts/run-assurance.sh` passed 254, 0
+  failed, plus differential campaign and all six mandatory stateful categories.
+  Commands ran serially with no overlap.
+- Negative memory: logical waiter-count divergence, in-drain per-callback sweeping,
+  invented epoch/identity-sourced versions, and the execution-witness leak/timing
+  mis-assertion were each repaired as recorded in the proof. No quota increase, test
+  deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d04-waiter-proof.txt`,
+  `gp-d04-work-waiter-final-raw.txt`, `gp-d04-work-seed-final-raw.txt`,
+  `gp-d04-memcheck-final-raw.txt` (both filters), `gp-d04-assurance-final-raw.txt`
+  and `gp-d04-identity-final.txt` preserve scope, commands, identities,
+  configurations and raw results. No temporary instrumentation remains.
+- Checkpoint/next: continue GP-D05 wake propagation for affected waiters without
+  whole-frontier rescans, under the existing B contract. Do not replace the
+  independent reference or claim incremental discovery, CPU scaling, Vulkan benefit
+  or full backend acceptance from waiter registration alone. No running validation
+  job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

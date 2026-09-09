@@ -63,6 +63,8 @@ fn DeltaReductionConfig seed_fixture_config(SeedCredit* credit) @private
 	return {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &node_interaction_test::shared_collector_dependencies,
 		.trusted_leaf = &node_interaction_test::shared_collector_dependencies,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -240,6 +242,8 @@ fn void work_seed_observable_replicator_peer_revisits_without_coordinator_ready(
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_observable_peer_probe,
 		.trusted_leaf = &seed_observable_peer_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -449,6 +453,8 @@ fn void work_seed_blocked_copies_two_owned_demand_ports() @test
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -695,7 +701,7 @@ fn void work_seed_bounded_refusal_refunds_and_trusts_exact_config() @test
 }
 
 // GP-D04 waiter registration tests. Production API: work.waiters_registered(token, &n),
-// work.waiter(token, index, &waiter) -> DeltaWorkWaiter, work.sweep_waiters(&removed).
+// work.waiter(token, index, &waiter) -> DeltaWorkWaiter, work.sweep_waiters(live_phase, live_metadata, &removed).
 // Registration is automatic at seed init from WORK_BLOCKED edges. No wake/runnable
 // (D05) or preparation-invalidation (D07) assertions below.
 
@@ -721,6 +727,8 @@ fn void work_waiter_two_demands_register_two_waiters() @test
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -748,8 +756,8 @@ fn void work_waiter_two_demands_register_two_waiters() @test
 		assert(waiter.dependency == edge.port);
 		assert(waiter.dependency_version == edge.version);
 		assert(waiter.epoch == seed.epoch);
-		assert(waiter.phase_version == 0 && !waiter.phase_two);
-		assert(waiter.metadata_version == waiter.epoch);
+		assert(waiter.phase_version == 7 && !waiter.phase_two);
+		assert(waiter.metadata_version == 11);
 	}
 	assert(delta_net_abstract_machine::validate_net(&net));
 }
@@ -776,6 +784,8 @@ fn void work_waiter_duplicate_dependency_dedups_one_waiter() @test
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -817,6 +827,8 @@ fn void work_waiter_bounded_refusal_leaves_no_partial_state() @test
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -862,6 +874,8 @@ fn void work_waiter_sweep_removes_only_erased_dependency() @test
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -885,14 +899,57 @@ fn void work_waiter_sweep_removes_only_erased_dependency() @test
 	assert(journal.finish(true));
 	assert(journal.drain(&seed_acknowledge, null));
 	usz removed = 0;
-	assert(seed.sweep_waiters(&removed));
+	assert(seed.sweep_waiters(7, 11, &removed));
 	assert(removed == 1, "Post-drain sweep must drop exactly the waiter on the erased port");
-	assert(seed.sweep_waiters(&removed));
+	assert(seed.sweep_waiters(7, 11, &removed));
 	assert(removed == 0, "A second sweep must find nothing further to remove");
 	// The epoch advanced, so token-gated waiter inspection now rejects.
 	DeltaWorkWaiter stale;
 	assert(!seed.waiter(seed.issued, 0, &stale));
 	assert(!seed.valid(seed.issued));
+}
+
+fn void work_waiter_runtime_seed_binds_publisher_versions() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	parsed = mitos::parse_program("main() of I64:\n 42\nend\n", mem);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	lowered = mitos::lower_delta_program(&parsed.program, mem);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	compiled = delta_net_abstract_machine::compile_delta_nets(&lowered.program, &parsed.program, mem);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	assert(execution.runtime.phase_version != 0);
+	assert(execution.metadata.types.epoch != 0);
+	assert(execution.seed_work());
+	assert(execution.config.phase_version == execution.runtime.phase_version);
+	assert(execution.config.metadata_version == execution.metadata.types.epoch);
+	DeltaWorkToken token = execution.work.authority.token;
+	usz total = 0;
+	assert(execution.work.waiters_registered(token, &total) || total == 0);
+	Wire[16] before;
+	SlotId wires = execution.net.wires.next_id;
+	assert(wires <= before.len);
+	for (SlotId id = 0; id < wires; id++) { before[id] = *execution.net.wires.get_ref_id(id); }
+	usz nodes = execution.net.nodes.live_count;
+	execution.runtime.phase_version++;
+	DeltaReductionStatus drifted = execution.drive();
+	assert(drifted != DELTA_REDUCTION_DONE, "Publisher phase drift must reject stale-seed drive");
+	for (SlotId id = 0; id < wires; id++)
+	{
+		assert(execution.net.wires.contains_id(id));
+		Wire* after = execution.net.wires.get_ref_id(id);
+		assert(after.a == before[id].a && after.b == before[id].b);
+	}
+	assert(nodes == execution.net.nodes.live_count);
+	assert(execution.deinit());
 }
 
 fn void work_waiter_phase_metadata_mismatch_drops_waiter() @test
@@ -917,6 +974,8 @@ fn void work_waiter_phase_metadata_mismatch_drops_waiter() @test
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -931,13 +990,14 @@ fn void work_waiter_phase_metadata_mismatch_drops_waiter() @test
 	usz waiter_total = 0;
 	assert(seed.waiters_registered(seed.issued, &waiter_total));
 	assert(waiter_total == 2);
-	seed.waiters[0].phase_version = 1;
-	seed.waiters[1].metadata_version = seed.epoch + 1;
 	usz removed = 0;
-	assert(seed.sweep_waiters(&removed));
-	assert(removed == 2, "Phase/metadata version mismatch must drop stale waiters");
+	assert(seed.sweep_waiters(8, 11, &removed));
+	assert(removed == 2, "Publisher phase change must drop stale waiters before drive rejects");
 	assert(seed.waiters_registered(seed.issued, &waiter_total));
 	assert(waiter_total == 0);
+	usz revived = 0;
+	assert(!seed.sweep_waiters(0, 11, &revived));
+	assert(!seed.sweep_waiters(8, 0, &revived));
 }
 
 fn void work_waiter_revoked_token_and_epoch_reject_inspection() @test
@@ -962,6 +1022,8 @@ fn void work_waiter_revoked_token_and_epoch_reject_inspection() @test
 	DeltaReductionConfig config = {
 		.max_metadata_bytes = credit.limit,
 		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
 		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
@@ -1046,6 +1108,8 @@ fn void work_waiter_execution_drain_sweeps_post_drain() @test
 	assert(execution.work.waiter(token, 0, &first_waiter));
 	assert(first_waiter.epoch == execution.work.epoch && !first_waiter.phase_two,
 		"Waiters bind the seed epoch with no D05 phase source");
+	assert(first_waiter.phase_version == execution.config.phase_version);
+	assert(first_waiter.metadata_version == execution.config.metadata_version);
 	assert(execution.drive() == DELTA_REDUCTION_BLOCKED && host.calls == 1);
 	assert(execution.mutations.pending_count == 0,
 		"Suspended native work must publish no graph changes before completion");

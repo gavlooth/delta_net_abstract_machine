@@ -1597,7 +1597,7 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
  self.net.init();
  self.initialized = true;
  self.runtime = { .allocator = allocator, .program = &self.metadata, .image = image,
-  .net = &self.net, .execution = self, .next_origin = (ulong)1 << 63 };
+  .net = &self.net, .execution = self, .next_origin = (ulong)1 << 63, .phase_version = 1 };
  self.config = { .max_steps = 10_000_000, .max_nodes = 2_000_000,
   .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime,
   .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite,
@@ -2512,7 +2512,7 @@ fn bool DeltaNetExecution.drain_mutations(&self)
  if (self.work.allocator)
  {
   usz removed = 0;
-  if (!self.work.sweep_waiters(&removed)) return false;
+  if (!self.work.sweep_waiters(self.runtime.phase_version, self.metadata.types.epoch, &removed)) return false;
  }
  return true;
 }
@@ -2551,6 +2551,10 @@ fn bool DeltaNetExecution.seed_work(&self)
 	// mutation sink is never torn down here.
 	bool internal_journal = !self.mutations_initialized && !self.config.mutation_sink;
 	self.work_requested = true;
+	self.config.phase_version = self.runtime.phase_version;
+	self.config.metadata_version = self.metadata.types.epoch;
+	if (!self.config.phase_version || !self.config.metadata_version) return false;
+	self.work.execution = self;
 	if (!self.initialize_mutations() || !self.drain_mutations()
 		|| !self.work.init(&self.net, self.root, &self.mutations, &self.config, self.allocator))
 	{
@@ -2615,6 +2619,9 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
  if (self.config.mutation_journal
   && (!self.config.mutation_sink || self.config.mutation_journal != &self.mutations))
  { return DELTA_REDUCTION_RULE_ERROR; }
+ if (self.work.allocator
+  && (self.config.phase_version != self.runtime.phase_version
+   || self.config.metadata_version != self.metadata.types.epoch)) { return DELTA_REDUCTION_RULE_ERROR; }
  if ((self.config.mutation_sink || self.work_requested) && (self.vulkan_session.owner
   || self.config.leaf != &delta_net_rewrite || self.config.trusted_leaf != &delta_net_rewrite
   || self.config.leaf_context != &self.runtime
