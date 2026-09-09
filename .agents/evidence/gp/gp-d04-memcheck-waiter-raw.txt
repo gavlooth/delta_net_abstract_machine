@@ -1,0 +1,25 @@
+==1132735== Memcheck, a memory error detector
+==1132735== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==1132735== Using Valgrind-3.25.1 and LibVEX; rerun with -h for copyright info
+==1132735== Command: build/testrun --test-filter work_waiter_
+==1132735== 
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_bounded_refusal_leaves_no_partial_state ......................................... [PASS] (139.13ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_duplicate_dependency_dedups_one_waiter .......................................... [PASS] (37.74ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_execution_drain_sweeps_post_drain ............................................... [PASS] (1.94s)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_revoked_token_and_epoch_reject_inspection ....................................... [PASS] (7.81ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_sweep_removes_only_erased_dependency ............................................ [PASS] (7.46ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_two_demands_register_two_waiters ................................................ [PASS] (7.90ms)
+
+6 tests run.
+
+Test Result: PASSED: 6 passed, 0 failed, 246 skipped.
+==1132735== 
+==1132735== HEAP SUMMARY:
+==1132735==     in use at exit: 0 bytes in 0 blocks
+==1132735==   total heap usage: 35,633 allocs, 35,633 frees, 15,135,559 bytes allocated
+==1132735== 
+==1132735== All heap blocks were freed -- no leaks are possible
+==1132735== 
+==1132735== For lists of detected and suppressed errors, rerun with: -s
+==1132735== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

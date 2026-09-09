@@ -876,9 +876,9 @@ or handwritten leaf-only benchmark may substitute for that result.
 
 Status: **implementation in progress**. GP-A and GP-B specification deliverables
 are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
-GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism, and
-GP-D03's executable initial work seeding are accepted; GP-D04 through GP-J remain
-unimplemented/unaccepted.
+GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
+GP-D03's executable initial work seeding, and GP-D04's bounded dependency waiters
+are accepted; GP-D05 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1117,10 +1117,14 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   Execution evidence: `gp-d03-seed-proof.txt` under the GP evidence directory;
   13-case focused `work_seed_` suite, 13-case Memcheck pass, and 246-test
   final-tree assurance with differential and mandatory stateful campaigns.
-- [ ] **GP-D04 — Register bounded dependency waiters.** Associate blocked work
+- [x] **GP-D04 — Register bounded dependency waiters.** Associate blocked work
   with generation-bearing dependencies and phase/metadata versions.
   Check: subscriptions are charged, deduplicated, removable on erasure and not
   semantic roots; capacity exhaustion has an explicit same-backend outcome.
+  Execution evidence: `gp-d04-waiter-proof.txt` under the GP evidence directory;
+  6-case focused `work_waiter_` suite, 19-case `work_seed_` suite (13 D03 + 6 D04),
+  both Memcheck passes, and 252-test final-tree assurance with differential and
+  mandatory stateful campaigns.
 - [ ] **GP-D05 — Wake affected work instead of rescanning roots.** Propagate
   readiness changes and account for delegation/update work separately.
   Check: unrelated changes do not force whole-frontier reconstruction; lost

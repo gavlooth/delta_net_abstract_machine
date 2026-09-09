@@ -693,3 +693,332 @@ fn void work_seed_bounded_refusal_refunds_and_trusts_exact_config() @test
 	assert(reseeded.deinit());
 	assert(tracker.allocated() == 0 && tracker.allocation_count() == 0);
 }
+
+// GP-D04 waiter registration tests. Production API: work.waiters_registered(token, &n),
+// work.waiter(token, index, &waiter) -> DeltaWorkWaiter, work.sweep_waiters(&removed).
+// Registration is automatic at seed init from WORK_BLOCKED edges. No wake/runnable
+// (D05) or preparation-invalidation (D07) assertions below.
+
+fn void work_waiter_two_demands_register_two_waiters() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef first = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef second = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 22);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(first).agent.practical.principal);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[1], net.nodes.get_ref(second).agent.practical.principal);
+	seed_blocked_demands[0] = array.auxiliaries[0];
+	seed_blocked_demands[1] = array.auxiliaries[1];
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.leaf = &seed_two_demand_probe,
+		.trusted_leaf = &seed_two_demand_probe,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = &credit,
+	};
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	usz waiter_total = 0;
+	assert(seed.waiters_registered(seed.issued, &waiter_total));
+	assert(waiter_total == 2, "Two distinct BLOCKED edges must register exactly two waiters");
+	for (usz i = 0; i < waiter_total; i++)
+	{
+		DeltaWorkWaiter waiter;
+		assert(seed.waiter(seed.issued, i, &waiter));
+		DeltaWorkDescriptor descriptor;
+		assert(seed.lookup(seed.issued, waiter.descriptor_index, &descriptor));
+		assert(descriptor.disposition == WORK_BLOCKED);
+		assert(descriptor.node == collector);
+		DeltaWorkDependency edge;
+		assert(seed.dependency(seed.issued, waiter.dependency_index, &edge));
+		assert(waiter.dependency == edge.port);
+		assert(waiter.dependency_version == edge.version);
+		assert(waiter.epoch == seed.epoch);
+	}
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_waiter_duplicate_dependency_dedups_one_waiter() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef first = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef second = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 22);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(first).agent.practical.principal);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[1], net.nodes.get_ref(second).agent.practical.principal);
+	seed_blocked_demands[0] = array.auxiliaries[0];
+	seed_blocked_demands[1] = array.auxiliaries[0];
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.leaf = &seed_two_demand_probe,
+		.trusted_leaf = &seed_two_demand_probe,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = &credit,
+	};
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	seed_blocked_demands[1] = array.auxiliaries[1];
+	usz waiter_total = 0;
+	assert(seed.waiters_registered(seed.issued, &waiter_total));
+	assert(waiter_total == 1, "The same dependency port supplied twice must deduplicate to one waiter");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_waiter_bounded_refusal_leaves_no_partial_state() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef first = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef second = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 22);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(first).agent.practical.principal);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[1], net.nodes.get_ref(second).agent.practical.principal);
+	seed_blocked_demands[0] = array.auxiliaries[0];
+	seed_blocked_demands[1] = array.auxiliaries[1];
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	usz journal_bytes = credit.used;
+	DeltaReductionConfig config = {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.leaf = &seed_two_demand_probe,
+		.trusted_leaf = &seed_two_demand_probe,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = &credit,
+	};
+	// Budget admits descriptors/dependencies but not the waiter table: refuse with
+	// explicit status and zero partial waiter bytes. Expected implementation sizes
+	// the waiter table from dependency_count, so journal + descriptor admission must
+	// succeed while waiter admission fails; Main reconciles the exact budget after
+	// the production handoff if this probe value misses the window.
+	config.max_metadata_bytes = journal_bytes + 2048;
+	DeltaWorkSeed seed;
+	assert(!seed.init(&net, root, &journal, &config));
+	assert(seed.failure == DELTA_REDUCTION_METADATA_LIMIT);
+	assert(credit.used == journal_bytes, "Refused waiter registration must release all seed bytes");
+	assert(seed.deinit());
+	assert(credit.used == journal_bytes);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_waiter_sweep_removes_only_erased_dependency() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef first = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef second = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 22);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(first).agent.practical.principal);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[1], net.nodes.get_ref(second).agent.practical.principal);
+	seed_blocked_demands[0] = array.auxiliaries[0];
+	seed_blocked_demands[1] = array.auxiliaries[1];
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.leaf = &seed_two_demand_probe,
+		.trusted_leaf = &seed_two_demand_probe,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = &credit,
+	};
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	usz waiter_total = 0;
+	assert(seed.waiters_registered(seed.issued, &waiter_total));
+	assert(waiter_total == 2);
+	// Stable journal-published erasure of one dependency port; sweep runs only
+	// post-drain (quiescent, no pending), never during delivery.
+	NetRef erased = seed_blocked_demands[0];
+	assert(journal.begin());
+	delta_net_abstract_machine::net_mutation_touch_port(&net, erased);
+	net.ports.erase(erased);
+	assert(journal.finish(true));
+	assert(journal.drain(&seed_acknowledge, null));
+	usz removed = 0;
+	assert(seed.sweep_waiters(&removed));
+	assert(removed == 1, "Post-drain sweep must drop exactly the waiter on the erased port");
+	assert(seed.sweep_waiters(&removed));
+	assert(removed == 0, "A second sweep must find nothing further to remove");
+	// The epoch advanced, so token-gated waiter inspection now rejects.
+	DeltaWorkWaiter stale;
+	assert(!seed.waiter(seed.issued, 0, &stale));
+	assert(!seed.valid(seed.issued));
+}
+
+fn void work_waiter_revoked_token_and_epoch_reject_inspection() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef first = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef second = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 22);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(first).agent.practical.principal);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[1], net.nodes.get_ref(second).agent.practical.principal);
+	seed_blocked_demands[0] = array.auxiliaries[0];
+	seed_blocked_demands[1] = array.auxiliaries[1];
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.leaf = &seed_two_demand_probe,
+		.trusted_leaf = &seed_two_demand_probe,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = &credit,
+	};
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken issued = seed.issued;
+	usz waiter_total = 0;
+	assert(seed.waiters_registered(issued, &waiter_total));
+	assert(waiter_total == 2);
+	DeltaWorkToken empty = { .execution = 0 };
+	DeltaWorkWaiter rejected;
+	assert(!seed.waiter(empty, 0, &rejected));
+	seed.authority.revoke();
+	assert(!seed.waiters_registered(issued, &waiter_total));
+	assert(!seed.waiter(issued, 0, &rejected));
+	assert(seed.authority.open(&net));
+	DeltaWorkToken reopened = seed.authority.token;
+	assert(!seed.waiter(issued, 0, &rejected));
+	assert(!seed.waiter(reopened, 0, &rejected));
+	assert(!seed.waiters_registered(reopened, &waiter_total));
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+struct WaiterSuspendHost @private
+{
+	DeltaNetRequestToken token;
+	usz calls;
+}
+
+fn DeltaHostDisposition waiter_suspend_call(DeltaHostCall* call, void* context) @private
+{
+	WaiterSuspendHost* host = (WaiterSuspendHost*)context;
+	host.token = call.token;
+	host.calls++;
+	return DELTA_HOST_SUSPEND;
+}
+
+struct WaiterDrainObserver @private
+{
+	usz accepted;
+	bool refuse;
+}
+
+fn bool waiter_drain_sink(Net* net, DeltaMutationChange* change, void* context) @private
+{
+	WaiterDrainObserver* observer = (WaiterDrainObserver*)context;
+	if (observer.refuse) { return false; }
+	observer.accepted++;
+	return true;
+}
+
+fn void work_waiter_execution_drain_sweeps_post_drain() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("effect IO: wait() of I64 end\nmain(): IO.wait() end\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	WaiterSuspendHost host;
+	assert(execution.host.register_handler(0, &waiter_suspend_call,
+		{ .callbacks = HOST_COMPLETION_CALLBACK, .lifetime = HOST_RETAINED_COMPLETION }, &host));
+	WaiterDrainObserver observer;
+	execution.config.mutation_sink = &waiter_drain_sink;
+	execution.config.mutation_context = &observer;
+	execution.config.workers = 4;
+	assert(execution.seed_work());
+	DeltaWorkToken token = execution.work.authority.token;
+	usz seeded = 0;
+	assert(execution.work.waiters_registered(token, &seeded));
+	assert(seeded > 0, "The suspended native operation must seed at least one waiter");
+	DeltaWorkWaiter first_waiter;
+	assert(execution.work.waiter(token, 0, &first_waiter));
+	assert(first_waiter.epoch == execution.work.epoch && !first_waiter.phase_two,
+		"Waiters bind the seed epoch with no D05 phase source");
+	assert(execution.drive() == DELTA_REDUCTION_BLOCKED && host.calls == 1);
+	assert(execution.mutations.pending_count == 0,
+		"Suspended native work must publish no graph changes before completion");
+	// The first drive registers the native request through the journal, so the
+	// post-drain sweep may retire seed waiters whose stamped versions moved.
+	// Recapture the live baseline: refusal/retry must preserve exactly this.
+	usz live = execution.work.waiter_count;
+	assert(execution.host.complete(host.token,
+		{ .kind = HOST_I64, .type_id = mitos::TYPE_ID_I64, .integer = 42 }));
+	observer.refuse = true;
+	usz delivered = observer.accepted;
+	assert(execution.drive() == DELTA_REDUCTION_BLOCKED);
+	assert(execution.mutations.pending_count != 0 && !execution.mutations.active,
+		"Refused delivery must retain pending records for retry");
+	assert(observer.accepted == delivered);
+	assert(execution.work.waiter_count == live,
+		"Refused half-drained delivery must not sweep waiters the retry still needs");
+	observer.refuse = false;
+	assert(execution.drive() == DELTA_REDUCTION_DONE && execution.formatted == "42");
+	assert(execution.mutations.pending_count == 0);
+	assert(execution.work.waiter_count <= live,
+		"Post-drain sweep must never resurrect retired waiters");
+}

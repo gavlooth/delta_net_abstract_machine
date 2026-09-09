@@ -1,0 +1,38 @@
+==1133835== Memcheck, a memory error detector
+==1133835== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==1133835== Using Valgrind-3.25.1 and LibVEX; rerun with -h for copyright info
+==1133835== Command: build/testrun --test-filter work_seed_
+==1133835== 
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::work_seed_test::work_seed_blocked_copies_two_owned_demand_ports ............................................. [PASS] (173.73ms)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_bounded_refusal_refunds_and_trusts_exact_config ................................... [PASS] (1.90s)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_core_redexes_are_independent_and_rewrite_free ..................................... [PASS] (19.53ms)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_decay_ready_admits_coordinator_ready .............................................. [PASS] (9.11ms)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_defers_errors_in_uninstantiated_bodies ............................................ [PASS] (1.10s)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_merge_match_admits_coordinator_ready .............................................. [PASS] (9.70ms)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_observable_replicator_peer_revisits_without_coordinator_ready ..................... [PASS] (10.39ms)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_pair_match_admits_coordinator_ready ............................................... [PASS] (6.75ms)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_rejects_foreign_execution_token ................................................... [PASS] (2.27s)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_rejects_malformed_graph_without_retained_admission ................................ [PASS] (4.98ms)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_rejects_post_mutation_epoch_after_stable_reinspection ............................. [PASS] (1.17s)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_rejects_revoked_and_reopened_authority ............................................ [PASS] (1.03s)
+Testing delta_net_abstract_machine::work_seed_test::work_seed_retains_conflicting_boundary_candidates ........................................... [PASS] (5.94ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_bounded_refusal_leaves_no_partial_state ......................................... [PASS] (5.29ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_duplicate_dependency_dedups_one_waiter .......................................... [PASS] (6.65ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_execution_drain_sweeps_post_drain ............................................... [PASS] (1.23s)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_revoked_token_and_epoch_reject_inspection ....................................... [PASS] (6.92ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_sweep_removes_only_erased_dependency ............................................ [PASS] (7.00ms)
+Testing delta_net_abstract_machine::work_seed_test::work_waiter_two_demands_register_two_waiters ................................................ [PASS] (6.68ms)
+
+19 tests run.
+
+Test Result: PASSED: 19 passed, 0 failed, 233 skipped.
+==1133835== 
+==1133835== HEAP SUMMARY:
+==1133835==     in use at exit: 0 bytes in 0 blocks
+==1133835==   total heap usage: 249,835 allocs, 249,835 frees, 95,936,459 bytes allocated
+==1133835== 
+==1133835== All heap blocks were freed -- no leaks are possible
+==1133835== 
+==1133835== For lists of detected and suppressed errors, rerun with: -s
+==1133835== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

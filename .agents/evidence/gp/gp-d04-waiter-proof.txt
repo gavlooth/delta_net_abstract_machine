@@ -1,0 +1,58 @@
+GP-D04 bounded dependency waiters evidence — 2026-09-10
+
+Scope: generation-bearing waiter registration for WORK_BLOCKED seed edges.
+Each DeltaWorkWaiter records descriptor/dependency indices, generation-bearing
+node/incoming/dependency refs with journal-stamped versions, the bound seed epoch,
+and phase_two=false (the seed path carries no phase source). Registration is
+automatic at seed init, charged under max_metadata_bytes with old-plus-new backing
+and full unwind on refusal. Waiters are deduplicated per descriptor on identical
+(dependency, version) edges, are not semantic roots, and never authorize execution.
+
+Stale removal runs at the post-drain stable hook: DeltaNetExecution.drain_mutations()
+drains the journal, then — only when quiescent (no active/draining/pending) — sweeps
+dead waiters once. Refused or half-drained delivery retains pending records for
+retry and sweeps nothing the retry still needs; a failed sweep fails the drain and
+is retried at the next drain. sweep_waiters itself rejects draining/pending state.
+
+Reproduction identity: gp-d04-identity.txt hashes the compiler, affected sources,
+tests, project configuration and assurance entrypoint. gp-d04-assurance-raw.txt
+retains supervised output of the final-tree campaign. gp-d04-memcheck-waiter-raw.txt
+and gp-d04-memcheck-seed-raw.txt retain the filtered Valgrind runs. Commands use
+project defaults except explicit filter selections.
+
+Commands and observed results:
+1. /home/heefoo/.c3/c3c test --test-filter work_waiter_
+   6 passed, 0 failed, 246 skipped. Covers two-demand registration, per-descriptor
+   duplicate dedup, bounded refusal with zero partial state, post-drain sweep of an
+   erased dependency, revoked/reopened token and epoch rejection, and the
+   execution-level drain/refusal/retry sweep witness.
+2. /home/heefoo/.c3/c3c test --test-filter work_seed_
+   19 passed, 0 failed, 233 skipped (13 D03 + 6 D04, no D03 regressions).
+3. valgrind --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite,indirect build/testrun --test-filter work_waiter_
+   6 passed. 35,633 allocations/frees; zero bytes/blocks at exit; zero errors.
+4. valgrind --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite,indirect build/testrun --test-filter work_seed_
+   19 passed. 249,835 allocations/frees; zero bytes/blocks at exit; zero errors.
+5. bash scripts/run-assurance.sh (supervised gp-d04-assurance)
+   252 passed, 0 failed, 0 skipped; differential campaign and stateful campaign passed.
+   Mandatory stateful coverage: arithmetic, effect_abort, effect_multi, effect_parallel,
+   storage_string, storage_record. Supervised process exited zero.
+
+Negative evidence and repairs:
+- Logical waiter count diverged from published count; repaired so the scratch logical
+  count controls the published count.
+- In-drain per-callback sweeping dropped waiters a refused-delivery retry still
+  needed; redesigned to sweep once post-drain at quiescence, with refused/half-drained
+  delivery sweeping nothing.
+- sweep_waiters rejected draining state, blocking the in-sink path; corrected to the
+  post-drain hook where draining/pending are clear, still rejecting active/cancelled
+  journals and foreign authority copies.
+- The execution-level witness initially leaked its DeltaNetExecution (missing deinit)
+  and mis-asserted sweep timing on the registering first drive; repaired the fixture
+  to deinit and to recapture the live post-drive baseline before refusal/retry.
+
+Scope: registration, storage, and stale removal only. No wake/runnable transition
+(D05): survivors are retained without any readiness decision. No preparation
+invalidation (D07): waiter firing is notification, not cache-validity proof.
+D05 wake propagation, D06 priorities, D07 invalidation, D08 differential
+completeness, D09 oracle removal, and GP-E through GP-J remain unimplemented/
+unaccepted. No CPU scaling, Vulkan benefit, or performance claim.

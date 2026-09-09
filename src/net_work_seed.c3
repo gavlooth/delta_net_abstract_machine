@@ -72,6 +72,26 @@ struct DeltaWorkDependency
 	ulong version;
 }
 
+// GP-D04 owned dependency waiter. One record per WORK_BLOCKED
+// (descriptor, dependency) edge, registered automatically during init.
+// Waiters never hold graph refs/claims, never authorize execution, and never
+// wake: they only name the exact stamped dependency a later phase must
+// recheck. phase_two is recorded for D05 revalidation (always false: the
+// seed path carries no phase source).
+struct DeltaWorkWaiter
+{
+	usz descriptor_index;
+	usz dependency_index;
+	NetRef node;
+	NetRef incoming;
+	ulong node_version;
+	ulong port_version;
+	NetRef dependency;
+	ulong dependency_version;
+	ulong epoch;
+	bool phase_two;
+}
+
 struct DeltaWorkSeed
 {
 	DeltaWorkAuthority authority;
@@ -91,6 +111,8 @@ struct DeltaWorkSeed
 	Allocator allocator;
 	DeltaWorkDescriptor[] descriptors;
 	DeltaWorkDependency[] dependencies;
+	DeltaWorkWaiter[] waiters;
+	usz waiter_count;
 	// Retained admission refunded exactly once by deinit.
 	usz retained_bytes;
 	DeltaWorkspaceRelease release_workspace;
@@ -120,6 +142,8 @@ struct DeltaWorkSeedScratch @private
 	usz order;
 	DeltaWorkDependency[] dependencies;
 	usz dependency_count;
+	DeltaWorkWaiter[] waiters;
+	usz waiter_count;
 	DeltaWorkSeedVisit[] stack;
 	usz stacked;
 	uint[] ports_seen;
@@ -333,6 +357,87 @@ fn bool seed_emit_blocked(Net* net, DeltaWorkSeedScratch* s, NetRef outgoing,
 		s.dependencies[(sz)s.dependency_count++] = { .port = demand, .version = demand.generation };
 	}
 	return seed_emit_practical(s, outgoing, incoming, reference, start, (usz)demands.len, WORK_BLOCKED, speculative);
+}
+
+// GP-D04: admit one waiter per WORK_BLOCKED (descriptor, dependency) edge.
+// Reads only the stamped scratch descriptors/dependencies and writes only the
+// waiter array, so a waiter failure cannot corrupt descriptor state. Dedup
+// identity is (descriptor index, dependency NetRef, dependency version);
+// same-descriptor duplicate edges admit once. phase_two is always false: the
+// seed path carries no phase source. Waiters never wake (no D05) and never
+// revalidate readiness (no D07); sweep_waiters only removes dead entries.
+fn bool seed_register_waiters(DeltaWorkSeedScratch* s, DeltaMutationJournal* journal) @private
+{
+	usz edges = 0;
+	for (usz i = 0; i < s.count; i++)
+	{
+		DeltaWorkDescriptor* descriptor = &s.descriptors[(sz)i];
+		if (descriptor.disposition != WORK_BLOCKED) continue;
+		usz next;
+		if (!replicator_footprint_add(edges, descriptor.dependencies_count, &next))
+		{
+			s.failure = DELTA_REDUCTION_METADATA_LIMIT;
+			return false;
+		}
+		edges = next;
+	}
+	if (!edges) return true;
+	if (edges > (usz)sz::max / (usz)DeltaWorkWaiter::size)
+	{
+		s.failure = DELTA_REDUCTION_METADATA_LIMIT;
+		return false;
+	}
+	usz add;
+	if (!replicator_footprint_multiply(edges, (usz)DeltaWorkWaiter::size, &add))
+	{
+		s.failure = DELTA_REDUCTION_METADATA_LIMIT;
+		return false;
+	}
+	if (!seed_admit_growth(s, add)) return false;
+	DeltaWorkWaiter[]? pending = alloc::new_array_try(s.allocator, DeltaWorkWaiter, (sz)edges);
+	if (catch pending)
+	{
+		if (s.release) s.release(add, s.context);
+		s.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	s.waiters = pending;
+	s.waiter_count = 0;
+	s.bytes += add;
+	for (usz i = 0; i < s.count; i++)
+	{
+		DeltaWorkDescriptor* descriptor = &s.descriptors[(sz)i];
+		if (descriptor.disposition != WORK_BLOCKED) continue;
+		usz run_start = s.waiter_count;
+		for (usz k = 0; k < descriptor.dependencies_count; k++)
+		{
+			DeltaWorkDependency* edge = &s.dependencies[(sz)(descriptor.dependencies_start + k)];
+			bool duplicate = false;
+			for (usz w = run_start; w < s.waiter_count; w++)
+			{
+				if (s.waiters[(sz)w].dependency == edge.port
+					&& s.waiters[(sz)w].dependency_version == edge.version)
+				{
+					duplicate = true;
+					break;
+				}
+			}
+			if (duplicate) continue;
+			s.waiters[(sz)s.waiter_count++] = {
+				.descriptor_index = i,
+				.dependency_index = descriptor.dependencies_start + k,
+				.node = descriptor.node,
+				.incoming = descriptor.incoming,
+				.node_version = descriptor.node_version,
+				.port_version = descriptor.port_version,
+				.dependency = edge.port,
+				.dependency_version = edge.version,
+				.epoch = journal.epoch,
+				.phase_two = false,
+			};
+		}
+	}
+	return true;
 }
 
 // Bounded initial traversal following delta_cpu_frontier demand semantics
@@ -643,6 +748,7 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 	{
 		if (s.descriptors.len) alloc::free(allocator, s.descriptors);
 		if (s.dependencies.len) alloc::free(allocator, s.dependencies);
+		if (s.waiters.len) alloc::free(allocator, s.waiters);
 		if (s.stack.len) alloc::free(allocator, s.stack);
 		if (s.ports_seen.len) alloc::free(allocator, s.ports_seen);
 		if (s.nodes_seen.len) alloc::free(allocator, s.nodes_seen);
@@ -714,6 +820,11 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 			return false;
 		}
 	}
+	if (!seed_register_waiters(&s, journal))
+	{
+		self.failure = s.failure;
+		return false;
+	}
 	// Traversal scratch is freed and its credit released; only the exact
 	// retained obligations stay charged.
 	usz scratch = 0;
@@ -748,6 +859,8 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 	self.allocator = allocator;
 	self.descriptors = s.descriptors;
 	self.dependencies = s.dependencies;
+	self.waiters = s.waiters;
+	self.waiter_count = s.waiter_count;
 	for (usz i = 0; i < self.count; i++) self.descriptors[(sz)i].execution_token = issued;
 	self.retained_bytes = s.bytes;
 	self.release_workspace = config.release_workspace;
@@ -791,6 +904,67 @@ fn bool DeltaWorkSeed.dependency(&self, DeltaWorkToken token, usz index, DeltaWo
 	return true;
 }
 
+fn bool DeltaWorkSeed.waiters_registered(&self, DeltaWorkToken token, usz* out)
+{
+	if (!out) return false;
+	if (!self.valid(token)) return false;
+	*out = self.waiter_count;
+	return true;
+}
+
+fn bool DeltaWorkSeed.waiter(&self, DeltaWorkToken token, usz index, DeltaWorkWaiter* out)
+{
+	if (!out || index >= self.waiter_count) return false;
+	if (!self.valid(token)) return false;
+	*out = self.waiters[(sz)index];
+	return true;
+}
+
+// Sweep dead waiters at a fully quiescent stable publication boundary.
+// Coordinator-only, allocation-free: compact live entries in place and shrink
+// the logical count (backing stays admitted; deinit refunds once). An entry
+// survives only when its node, incoming, and dependency refs are all live
+// with exact stamped versions. No wake, no readiness transition: D05 consumes
+// survivors later. Runs only post-drain (!active, !draining, no pending), so
+// a refused or half-drained delivery never loses waiters its retry still
+// needs. Active batches, draining delivery, pending records, cancelled
+// journals, and foreign authority copies are still rejected.
+// Honest D04 limitation: survivors after a journal epoch change are retained
+// but token inspection intentionally rejects until D05 incremental
+// maintenance lands; D04 removes stale entries only and makes no wake decision.
+fn bool DeltaWorkSeed.sweep_waiters(&self, usz* removed)
+{
+	if (!self || !self.allocator || !self.journal) return false;
+	if (self.authority.owner && self.authority.owner != &self.authority) return false;
+	Net* net = self.authority.net;
+	if (!net || self.journal.net != net) return false;
+	if (self.journal.active || self.journal.draining || self.journal.pending_count
+		|| self.journal.cancelled) return false;
+	usz kept = 0;
+	for (usz i = 0; i < self.waiter_count; i++)
+	{
+		DeltaWorkWaiter* waiter = &self.waiters[(sz)i];
+		bool live = net.nodes.contains_ref(waiter.node)
+			&& net.ports.contains_ref(waiter.incoming)
+			&& net.ports.contains_ref(waiter.dependency);
+		ulong node_version = 0;
+		ulong port_version = 0;
+		ulong dependency_version = 0;
+		if (live) live = self.journal.stamp(MUTATION_NODE, waiter.node, &node_version)
+			&& self.journal.stamp(MUTATION_PORT, waiter.incoming, &port_version)
+			&& self.journal.stamp(MUTATION_PORT, waiter.dependency, &dependency_version)
+			&& node_version == waiter.node_version
+			&& port_version == waiter.port_version
+			&& dependency_version == waiter.dependency_version;
+		if (!live) continue;
+		if (kept != i) self.waiters[(sz)kept] = *waiter;
+		kept++;
+	}
+	if (removed) *removed = self.waiter_count - kept;
+	self.waiter_count = kept;
+	return true;
+}
+
 // Idempotent on zero state and safe when never initialized. A copied live
 // state is rejected before freeing anything. The original deinits even when
 // its epoch is stale; revocation keeps its tokens dead afterwards.
@@ -803,6 +977,7 @@ fn bool DeltaWorkSeed.deinit(&self)
 	Allocator allocator = self.allocator;
 	if (self.descriptors.len) alloc::free(allocator, self.descriptors);
 	if (self.dependencies.len) alloc::free(allocator, self.dependencies);
+	if (self.waiters.len) alloc::free(allocator, self.waiters);
 	if (self.release_workspace && self.retained_bytes) self.release_workspace(self.retained_bytes, self.workspace_context);
 	*self = {};
 	return true;

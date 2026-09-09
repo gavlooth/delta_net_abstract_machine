@@ -2502,7 +2502,19 @@ fn bool DeltaNetExecution.drain_mutations(&self)
   || self.mutations.active || self.mutations.draining
   || self.config.mutation_sink != self.mutation_sink
   || self.config.mutation_context != self.mutation_context) { return false; }
- return self.mutations.drain(&delta_net_deliver_mutation, self);
+ // D04: sweep dead seed waiters once, only after the journal fully drains.
+ // Refused or half-drained delivery retains pending records for retry, so
+ // sweeping earlier would drop waiters the redelivered change still needs.
+ // A failed sweep fails the drain; the journal stays quiescent and the sweep
+ // can be retried at the next drain.
+ if (!self.mutations.drain(&delta_net_deliver_mutation, self)) return false;
+ if (self.mutations.active || self.mutations.draining || self.mutations.pending_count) return false;
+ if (self.work.allocator)
+ {
+  usz removed = 0;
+  if (!self.work.sweep_waiters(&removed)) return false;
+ }
+ return true;
 }
 
 fn bool DeltaNetExecution.initialize_mutations(&self)

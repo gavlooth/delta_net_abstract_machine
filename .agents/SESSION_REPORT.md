@@ -4118,3 +4118,48 @@ Signature: openai-codex/gpt-6-astra
   blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 00:40 +03:00 — D04 bounded dependency waiters
+
+- Objective/workspace: continue the approved GP roadmap in Mitos, finalizing GP-D04
+  waiter registration/removal after the correctness-session redesign, then record
+  acceptance evidence without further implementation or validation.
+- Implemented generation-bearing waiter records for WORK_BLOCKED seed edges with
+  journal-stamped versions, bound seed epoch, and phase_two=false. Registration is
+  automatic at seed init under bounded charged admission with per-descriptor dedup
+  and explicit same-backend refusal. Stale removal runs once at the post-drain stable
+  hook (DeltaNetExecution.drain_mutations); refused or half-drained delivery retains
+  pending records and sweeps nothing the retry still needs.
+- Coverage: D04 accepted, **29/78 roadmap packages (37.2%)**. This is registration,
+  storage, and stale-removal acceptance only. No wake/runnable transition (D05) and
+  no preparation invalidation (D07): survivors are retained without any readiness or
+  cache-validity decision. D05 wake propagation, D06 priorities, D07 invalidation,
+  D08 differential completeness, D09 oracle removal, and GP-E through GP-J remain
+  unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_waiter_` passed
+  6, 0 failed, 246 skipped; `work_seed_` passed 19, 0 failed, 233 skipped with no
+  D03 regressions. Filtered Valgrind passed both: waiter 35,633 allocations matched
+  by 35,633 frees, seed 249,835 matched by 249,835 frees, zero exit bytes/blocks and
+  zero errors in each. Final-tree `bash scripts/run-assurance.sh` passed 252, 0
+  failed, plus differential campaign and all six mandatory stateful categories.
+  Commands ran serially with no overlap.
+- Negative memory: logical waiter count diverged from published count; repaired so
+  the scratch logical count controls publication. In-drain per-callback sweeping
+  dropped waiters a refused retry still needed; redesigned to post-drain quiescent
+  sweep with refusal-safe whole-drain transactions. The execution-level witness
+  initially leaked its DeltaNetExecution and mis-asserted first-drive sweep timing;
+  repaired the fixture to deinit and to recapture the live baseline before
+  refusal/retry. No quota increase, test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d04-waiter-proof.txt`,
+  `gp-d04-work-waiter-raw.txt`, `gp-d04-work-seed-raw.txt`,
+  `gp-d04-memcheck-waiter-raw.txt`, `gp-d04-memcheck-seed-raw.txt`,
+  `gp-d04-assurance-raw.txt` (final tree) and `gp-d04-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary instrumentation
+  remains.
+- Checkpoint/next: continue GP-D05 wake propagation for affected waiters without
+  whole-frontier rescans, under the existing B contract. Do not replace the
+  independent reference or claim incremental discovery, CPU scaling, Vulkan benefit
+  or full backend acceptance from waiter registration alone. No running validation
+  job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra
