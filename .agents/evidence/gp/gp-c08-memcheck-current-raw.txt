@@ -1,0 +1,30 @@
+==135298== Memcheck, a memory error detector
+==135298== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==135298== Using Valgrind-3.25.1 and LibVEX; rerun with -h for copyright info
+==135298== Command: ./build/testrun --test-filter stable_slot_
+==135298== 
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_lifecycle_snapshot_tracks_states_and_spare_pages ......................... [PASS] (104.87ms)
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_reservation_ledger_handles_mixed_push_copy_abort_and_reset ............... [PASS] (30.21ms)
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_reservations_are_mutex_safe_under_concurrent_pushes ...................... [PASS] (24.42ms)
+Testing delta_net_abstract_machine::stable_slot_budget_boundary_counts_sidecar_once ............................................................. [PASS] (3.64ms)
+Testing delta_net_abstract_machine::stable_slot_c07_overflow_and_generation_boundaries_fail_atomically .......................................... [PASS] (12.54ms)
+Testing delta_net_abstract_machine::stable_slot_c07_page_boundary_free_list_and_stable_addresses ................................................ [PASS] (10.24ms)
+Testing delta_net_abstract_machine::stable_slot_c07_repeat_cycles_conserve_live_free_and_pages .................................................. [PASS] (10.92ms)
+Testing delta_net_abstract_machine::stable_slot_c08_issuer_and_token_exhaustion_preserve_ledger ................................................. [PASS] (9.10ms)
+Testing delta_net_abstract_machine::stable_slot_c08_native_completion_races_stage_budget ........................................................ [PASS] (1.96s)
+Testing delta_net_abstract_machine::stable_slot_execution_budget_includes_host_retained_bytes ................................................... [PASS] (2.91ms)
+Testing delta_net_abstract_machine::stable_slot_execution_budget_is_shared_across_lazy_services ................................................. [PASS] (3.96ms)
+
+11 tests run.
+
+Test Result: PASSED: 11 passed, 0 failed, 177 skipped.
+==135298== 
+==135298== HEAP SUMMARY:
+==135298==     in use at exit: 0 bytes in 0 blocks
+==135298==   total heap usage: 35,490 allocs, 35,490 frees, 15,666,960 bytes allocated
+==135298== 
+==135298== All heap blocks were freed -- no leaks are possible
+==135298== 
+==135298== For lists of detected and suppressed errors, rerun with: -s
+==135298== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)
