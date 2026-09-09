@@ -1510,10 +1510,13 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
 		self.net.interfaces.get_ref(self.root).port);
 }
 // Coordinator-owned accounting: callers must hold DeltaNetExecution ownership and
-// quiesce drive/host workers before invoking reservation helpers.
+// quiesce drive/host workers before invoking reservation helpers. The reservation
+// path may already hold one of the stable-slot arena coordinator mutexes (stage
+// preparation binds each arena while that lease is active), so host accounting
+// must use the same quiescent, unlocked view as the stage/retirement helpers.
 fn bool DeltaNetExecution.reserve_reservation_budget(&self, usz bytes)
 {
-	usz host_bytes = self.host.retained_bytes();
+	usz host_bytes = self.host.retained_bytes_unlocked();
 	if (host_bytes > self.config.max_metadata_bytes) return false;
 	usz available = self.config.max_metadata_bytes - host_bytes;
 	usz graph_storage_bytes;

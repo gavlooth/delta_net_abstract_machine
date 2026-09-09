@@ -3539,4 +3539,16 @@ Signature: openai-codex/gpt-6-astra
 - Next phase: C07/C08 explicit capacity/reuse proofs are planned next. Do not start
   D-phase work before the C-phase acceptance is closed.
 
+## 2026-09-09 — C07/C08 stable-slot capacity, reuse, and bounded ledgers
+
+- Objective: prove exact page boundaries, stable addresses, free-list reuse, allocation-failure atomicity, generation/issuer-token exhaustion, byte-ledger accounting, and bounded repeated allocate/reduce/erase lifecycles without tracing GC.
+- Source checkpoint before report sealing: `7a8e03aa` (working copy `qysqxzto`); changed source `src/mitos_net_runtime.c3` and added `test/stable_slot_c07_c08_test.c3`.
+- Source fix: coordinator-held stable-slot arena leases no longer reacquire the host mutex during reservation budget checks. `reserve_reservation_budget` now uses the quiescent `retained_bytes_unlocked()` view, matching stage/retirement accounting and removing the concrete TSan lock-order inversion.
+- C07 tests: page-capacity boundary crossing, stable `get_ref` addresses across reuse, repeated 16-cycle allocation/erase with bounded pages/live/free/retained bytes, `usz::max` reservation overflow atomicity, and generation-maximum failure atomicity. C08 tests: issuer/record token exhaustion preserves `exhausted`, arena state, reservation credits, and byte ledger.
+- Full assurance: `scripts/run-assurance.sh`; archived raw output `.agents/evidence/gp/gp-c07-c08-final-assurance-raw.txt`. The current suite records `187 tests run`, `187 passed`, `0 failed`, `0 skipped`, exit code 0, differential campaign, mandatory stateful campaign, and `assurance: all checks passed`.
+- Sanitizers: actual instrumented C3 ThreadSanitizer binary `/tmp/mito-tsan-c07/testrun` ran the four C07/C08 tests, the reservation concurrency test, and committed failed-retirement handoff; all 6 selected tests passed with no TSan report. Raw output: `.agents/evidence/gp/gp-c07-c08-tsan-selected-raw.txt`. An unfiltered TSan suite was intentionally stopped as out of scope after the instrumented binary build; it is not claimed as a full-suite pass.
+- Memcheck: selected C07/C08 tests passed under Valgrind 3.25.1; 0 errors, 0 bytes in use at exit, and all 71 allocations freed. Raw output: `.agents/evidence/gp/gp-c07-c08-memcheck-raw.txt`.
+- Public source/resource proof: `c3c build mitos`; `./build/mitos run examples/cells.mitos`; and the same source with `--threads 4` all completed and printed `84` for both runs. Raw output: `.agents/evidence/gp/gp-c07-c08-public-smokes-raw.txt`.
+- Existing C02 proof remains valid: observer TLS is retained in the established 136-byte `StableSlotReservationService` layout; no D-phase work started.
+
 Signature: openai-codex/gpt-6-astra

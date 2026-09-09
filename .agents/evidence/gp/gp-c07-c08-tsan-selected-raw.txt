@@ -1,0 +1,21 @@
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::stable_slot_c07_overflow_and_generation_boundaries_fail_atomically .......................................... [PASS] (342.30us)
+Testing delta_net_abstract_machine::stable_slot_c07_page_boundary_free_list_and_stable_addresses ................................................ [PASS] (215.32us)
+Testing delta_net_abstract_machine::stable_slot_c07_repeat_cycles_conserve_live_free_and_pages .................................................. [PASS] (3.77ms)
+Testing delta_net_abstract_machine::stable_slot_c08_issuer_and_token_exhaustion_preserve_ledger ................................................. [PASS] (100.35us)
+
+4 tests run.
+
+Test Result: PASSED: 4 passed, 0 failed, 183 skipped.
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::node_interaction_test::stable_slot_reservations_are_mutex_safe_under_concurrent_pushes ...................... [PASS] (4.30ms)
+
+1 tests run.
+
+Test Result: PASSED: 1 passed, 0 failed, 186 skipped.
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::executable_net_test::committed_stage_failed_retirement_is_handed_off_before_free ............................ [PASS] (381.76ms)
+
+1 tests run.
+
+Test Result: PASSED: 1 passed, 0 failed, 186 skipped.
