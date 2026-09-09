@@ -286,15 +286,21 @@ fn bool DeltaHostService.register_handler(&self, usz dense, DeltaHostHandler han
  return true;
 }
 
-fn usz DeltaHostService.retained_bytes(&self)
+fn usz DeltaHostService.retained_bytes_unlocked(&self)
 {
  if (!self.initialized || self.owner != self) { return 0; }
- self.mutex.lock(); defer self.mutex.unlock();
  return (usz)DeltaHostService::size + (usz)self.bindings.len * (usz)DeltaHostBinding::size
   + (usz)self.jobs.len * (usz)DeltaHostJob::size
   + (usz)self.workers.len * ((usz)DeltaHostWorker::size + 256 * 1024)
   + (usz)self.boundary_types.len * (usz)DeltaHostType::size
   + self.binding_bytes + self.counters.owned_bytes;
+}
+
+fn usz DeltaHostService.retained_bytes(&self)
+{
+ if (!self.initialized || self.owner != self) { return 0; }
+ self.mutex.lock(); defer self.mutex.unlock();
+ return self.retained_bytes_unlocked();
 }
 
 fn bool delta_host_token_equal(DeltaNetRequestToken a, DeltaNetRequestToken b)

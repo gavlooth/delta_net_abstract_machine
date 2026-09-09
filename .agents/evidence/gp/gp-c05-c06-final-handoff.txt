@@ -89,5 +89,29 @@ New regression:
   - asserts `execution.deinit()` refuses while the pending owner record remains;
   - also forces zero metadata budget before Stage initialization and asserts Stage allocation
     fails atomically with unchanged graph ownership.
-Remaining proof gap is narrowed to direct generic queue exhaustion and a parked-reader retry
-fault injection. No claim is made for those two scenarios.
+Remaining proof gap is narrowed to direct metadata-budget exhaustion of the external
+no-Stage cleanup queue. Queue preservation with 256 existing obligations and large-stage
+growth are covered; a separate budget-limit rejection of an otherwise mutation-ready queue
+append remains open.
+
+Final C05/C06 injection results
+------------------------------
+The remaining injections were added and passed in
+`generic_stage_false_destroy_retains_parked_storage_until_ack`:
+  - creates a real storage-backed practical node and a real StorageView;
+  - claims the node to model a parked reader, forcing `destroy_node_with_claim` to return false
+    before mutating ports/storage;
+  - commits the Stage, verifies the exact record is handed to execution ownership;
+  - verifies retry refuses while the claim/view is parked, then closes the view/releases the claim
+    and verifies exactly-once retry destruction;
+  - retires an old generation, reuses the same slot, and verifies stale retry rejects the old
+    generation without erasing the fresh node;
+  - fills 256 existing obligations, verifies the next Stage rejects before mutation and preserves
+    first/last records;
+  - verifies a valid 300-node Stage grows precharged capacity beyond 256 rather than failing on
+    an arbitrary fixed cap.
+
+The original fixed 256 eager queue was removed. Retirement capacity now grows to the proven
+Stage bound before mutation, charged against the existing metadata budget. Queue growth allocates
+only before a Stage mutation; cleanup never allocates. The host retained-byte calculation has an
+unlocked form so Stage precharge does not deadlock while the host coordinator mutex is held.

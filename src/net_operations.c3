@@ -792,6 +792,9 @@ fn bool destroy_node_with_claim(
 )
 {
 	if (!net) return false;
+	stable_slot_arena::SlotState{Node} state = net.nodes.state_of(node_id);
+	if (state == SLOT_STATE_CLAIMED && !claimed) return false;
+	if (state != SLOT_STATE_LIVE && !(claimed && state == SLOT_STATE_CLAIMED)) return false;
 	Node* stored = net.nodes.get_ref(node_id);
 	if (is_practical_agent_type(stored.type)
 		&& !practical_agent_release_storage(net, &stored.agent.practical))

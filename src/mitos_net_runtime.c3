@@ -1497,7 +1497,7 @@ fn bool DeltaNetExecution.init(&self, mitos::DeltaProgram* program,
   .max_metadata_bytes = 256 * 1024 * 1024, .leaf = &delta_net_rewrite, .leaf_context = &self.runtime,
   .prepare_leaf = &delta_net_prepare_leaf, .trusted_leaf = &delta_net_rewrite,
   .trusted_prepare = &delta_net_prepare_leaf };
-	if (!self.init_failed_retirement_queue()) { return false; }
+	// Failed-retirement capacity is grown only by Stage.init before mutation.
 	if (!self.net.interfaces.try_reserve(1) || !self.net.ports.try_reserve(1))
 	{ delta_net_fail(&self.runtime, "could not reserve executable result interface"); return false; }
 	self.root = new_interface(&self.net, ROOT, "");
@@ -1516,6 +1516,23 @@ fn bool DeltaNetExecution.reserve_reservation_budget(&self, usz bytes)
 	usz graph_storage_bytes;
 	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)) return false;
 	if (graph_storage_bytes > available) return false;
+	available -= graph_storage_bytes;
+	if (self.reservation_metadata_committed > available
+		|| self.staged_graph_bytes > available - self.reservation_metadata_committed
+		|| bytes > available - self.reservation_metadata_committed - self.staged_graph_bytes)
+	{ return false; }
+	self.reservation_metadata_committed += bytes;
+	return true;
+}
+
+fn bool DeltaNetExecution.reserve_precharged_retirement_budget(&self, usz bytes)
+{
+	usz host_bytes = self.host.retained_bytes_unlocked();
+	if (host_bytes > self.config.max_metadata_bytes) return false;
+	usz available = self.config.max_metadata_bytes - host_bytes;
+	usz graph_storage_bytes;
+	if (!replicator_net_owned_bytes(&self.net, &graph_storage_bytes)
+		|| graph_storage_bytes > available) return false;
 	available -= graph_storage_bytes;
 	if (self.reservation_metadata_committed > available
 		|| self.staged_graph_bytes > available - self.reservation_metadata_committed
@@ -1972,20 +1989,29 @@ fn bool DeltaNetExecution.retry_failed_stage_cleanup(&self)
 	{ return false; }
 	return self.retry_failed_stage_retirements();
 }
-fn bool DeltaNetExecution.init_failed_retirement_queue(&self)
+fn bool DeltaNetExecution.ensure_failed_retirement_capacity(&self, usz required)
 {
-	usz capacity = 256;
-	usz bytes = capacity * (usz)DeltaNetRetirementRecord::size;
-	if (!self.reserve_reservation_budget(bytes)) return false;
+	if (required <= self.failed_stage_retirements_capacity) return true;
+	if (required > (usz)sz::max / (usz)DeltaNetRetirementRecord::size) return false;
+	usz bytes = required * (usz)DeltaNetRetirementRecord::size;
+	if (bytes < self.failed_stage_retirements_bytes) return false;
+	usz delta = bytes - self.failed_stage_retirements_bytes;
+	if (!self.reserve_precharged_retirement_budget(delta)) return false;
 	DeltaNetRetirementRecord[]? records =
-		alloc::new_array_try(self.allocator, DeltaNetRetirementRecord, (sz)capacity);
+		alloc::new_array_try(self.allocator, DeltaNetRetirementRecord, (sz)required);
 	if (catch records)
 	{
-		self.release_reservation_budget(bytes);
+		self.release_reservation_budget(delta);
 		return false;
 	}
+	if (self.failed_stage_retirements)
+	{
+		records[..self.failed_stage_retirements_len] =
+			self.failed_stage_retirements[..self.failed_stage_retirements_len];
+		alloc::free(self.allocator, self.failed_stage_retirements);
+	}
 	self.failed_stage_retirements = records;
-	self.failed_stage_retirements_capacity = capacity;
+	self.failed_stage_retirements_capacity = required;
 	self.failed_stage_retirements_bytes = bytes;
 	return true;
 }
