@@ -1467,6 +1467,8 @@ struct DeltaNetExecution
 	usz failed_stage_retirements_len;
 	usz failed_stage_retirements_capacity;
 	usz failed_stage_retirements_bytes;
+	DeltaNetRetirementRecord failed_retirement_overflow;
+	bool failed_retirement_overflow_active;
 	// Failed stage records remain execution-owned until storage/native cleanup
 	// succeeds; their generation refs are never guessed or silently discarded.
 	bool staging_active;
@@ -1551,7 +1553,7 @@ fn void DeltaNetExecution.release_reservation_budget(&self, usz bytes)
 
 fn bool DeltaNetExecution.reserve_stage_graph_budget(&self, usz bytes)
 {
-	usz host_bytes = self.host.retained_bytes();
+	usz host_bytes = self.host.retained_bytes_unlocked();
 	if (host_bytes > self.config.max_metadata_bytes) return false;
 	usz available = self.config.max_metadata_bytes - host_bytes;
 	usz graph_storage_bytes;
@@ -1570,6 +1572,7 @@ fn bool DeltaNetExecution.observation_allowed(&self)
 {
 	return self.initialized && !self.staging_active
 		&& !self.failed_stage_reservation_active
+		&& !self.failed_retirement_overflow_active
 		&& self.failed_stage_retirements_len == 0;
 }
 
@@ -2020,12 +2023,18 @@ fn bool DeltaNetExecution.retain_failed_retirement(
 	&self, NetRef reference, DeltaNetRetirementStatus status
 )
 {
-	if (!self.failed_stage_retirements
-		|| self.failed_stage_retirements_len >= self.failed_stage_retirements_capacity)
-	{ return false; }
-	self.failed_stage_retirements[self.failed_stage_retirements_len++] = {
+	DeltaNetRetirementRecord record = {
 		.reference = reference, .status = status, .claimed = false,
 	};
+	if (self.failed_stage_retirements
+		&& self.failed_stage_retirements_len < self.failed_stage_retirements_capacity)
+	{
+		self.failed_stage_retirements[self.failed_stage_retirements_len++] = record;
+		return true;
+	}
+	if (self.failed_retirement_overflow_active) return false;
+	self.failed_retirement_overflow = record;
+	self.failed_retirement_overflow_active = true;
 	return true;
 }
 
@@ -2043,9 +2052,21 @@ fn bool delta_net_destroy_checked(
 	return false;
 }
 
-
 fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
 {
+	if (self.failed_retirement_overflow_active)
+	{
+		DeltaNetRetirementRecord* record = &self.failed_retirement_overflow;
+		if (record.status == DELTA_RETIREMENT_STALE_GENERATION
+			|| !self.net.nodes.contains_ref(record.reference))
+		{
+			record.status = DELTA_RETIREMENT_STALE_GENERATION;
+			return false;
+		}
+		if (!destroy_node_with_claim(&self.net, record.reference, record.claimed))
+		{ return false; }
+		self.failed_retirement_overflow_active = false;
+	}
 	while (self.failed_stage_retirements_len)
 	{
 		usz index = self.failed_stage_retirements_len - 1;
@@ -2057,8 +2078,7 @@ fn bool DeltaNetExecution.retry_failed_stage_retirements(&self)
 			record.status = DELTA_RETIREMENT_STALE_GENERATION;
 			return false;
 		}
-		if (!destroy_node_with_claim(
-			&self.net, record.reference, record.claimed))
+		if (!destroy_node_with_claim(&self.net, record.reference, record.claimed))
 		{ return false; }
 		self.failed_stage_retirements_len = index;
 	}
@@ -2210,7 +2230,9 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 fn bool DeltaNetExecution.deinit(&self)
 {
  if (!self.allocator) { return true; }
- if (self.failed_stage_reservation_active || self.failed_stage_retirements_len) { return false; }
+ if (self.failed_stage_reservation_active
+  || self.failed_stage_retirements_len
+  || self.failed_retirement_overflow_active) { return false; }
  if (self.initialized && self.staging_active) { return false; }
  if (self.initialized && (self.runtime.net != &self.net || self.runtime.program != &self.metadata))
  { return false; }

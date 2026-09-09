@@ -460,6 +460,23 @@ fn void generic_stage_false_destroy_retains_parked_storage_until_ack() @test
 	assert(execution.net.nodes.claim(old));
 	assert(delta_net_abstract_machine::destroy_node_with_claim(&execution.net, old, true));
 	NetRef fresh = delta_net_abstract_machine::new_eraser(&execution.net, CHILD);
+	NetRef overflow = delta_net_abstract_machine::new_eraser(&execution.net, CHILD);
+	assert(execution.net.nodes.claim(overflow));
+	execution.failed_stage_retirements_len = execution.failed_stage_retirements_capacity;
+	execution.config.max_metadata_bytes = execution.reservation_metadata_committed;
+	assert(!delta_net_abstract_machine::delta_net_destroy_checked(
+		&execution.runtime, null, overflow));
+	assert(execution.failed_retirement_overflow_active
+		&& execution.net.nodes.contains_ref(overflow));
+	assert(!execution.deinit());
+	execution.failed_stage_retirements_len = 0;
+	execution.config.max_metadata_bytes = 256 * 1024 * 1024;
+	assert(execution.net.nodes.release_claim(overflow));
+	assert(execution.retry_failed_stage_retirements());
+	assert(!execution.failed_retirement_overflow_active
+		&& !execution.net.nodes.contains_ref(overflow));
+	execution.runtime.diagnostic.deinit();
+	execution.runtime.failed = false;
 	assert(fresh.id == old.id && fresh.generation != old.generation);
 	assert(execution.retain_failed_retirement(old, DELTA_RETIREMENT_STORAGE_PENDING));
 	assert(!execution.retry_failed_stage_retirements());

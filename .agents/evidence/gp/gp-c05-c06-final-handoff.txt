@@ -114,3 +114,17 @@ The original fixed 256 eager queue was removed. Retirement capacity now grows to
 Stage bound before mutation, charged against the existing metadata budget. Queue growth allocates
 only before a Stage mutation; cleanup never allocates. The host retained-byte calculation has an
 unlocked form so Stage precharge does not deadlock while the host coordinator mutex is held.
+
+External no-Stage OOM/overflow injection:
+  - fills the precharged execution queue, sets the existing metadata budget to its current
+    reservation (preventing growth), then calls `delta_net_destroy_checked` with no Stage on a
+    real claimed node;
+  - confirms the actual destroy failure does not allocate, the node/claim remains owned, the
+    overflow obligation is retained in the execution-owned inline record, and deinit refuses;
+  - releases the claim, restores budget, retries exactly once, and confirms the node is freed.
+
+Final assurance after the overflow-owner fix:
+  - `scripts/run-assurance.sh`: exit 0, 183 tests passed, differential and mandatory stateful
+    campaigns passed, ending `assurance: all checks passed`;
+  - exact foreach case: PASS, 213.98s in the assurance run and 217.21s in the isolated run,
+    both within the 600s bound.
