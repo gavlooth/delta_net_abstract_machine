@@ -3750,8 +3750,11 @@ Signature: openai-codex/gpt-6-astra
   limit. Task agents then implemented disjoint runtime/iteration, value-retirement,
   nested settlement/tail-carrier, and core-payload/test slices. Another task agent
   refreshed the existing D01 mutation inventory. Main owned integration, effect
-  scratch admission, debugging and all serialized builds/tests. Agents ran no
-  competing validation.
+  scratch admission, debugging and validation. Agents ran no competing validation,
+  but Main overlapped some assurance, Memcheck and smoke runs at this checkpoint.
+  Those runs are not exclusive-execution evidence. The subsequent 16:13 checkpoint
+  records a fresh assurance/Memcheck/public-smoke sequence with each completion
+  observed before the next command started.
 - Changes: iteration and finish producers admit graph/payload/temporary storage
   before allocation. Empty finish erasers retire before external wiring changes.
   Generic, match, call, iteration, sharing, erasure, gather, array selection,
@@ -3879,5 +3882,12 @@ Signature: openai-codex/gpt-6-astra
   D01's explicit metadata/indexed-import ownership/publication obligations before
   enabling incremental notifications. No active test/debugger process, temporary
   source instrumentation, restart requirement or external blocker remains.
+- Additional concrete C07 coverage gap confirmed after deferred advisor delivery:
+  `delta_net_format_value` directly allocates its final `output.bytes` buffer and
+  transfers it to `DeltaNetExecution.formatted`, retained until the next drive or
+  teardown. The new temporary String-buffer charge does not cover this distinct
+  allocation. Its existing formatting-size bound is not shared metadata admission.
+  Admit/retain/refund this final buffer at its actual ownership boundaries before
+  accepting complete producer coverage; it remains unimplemented here.
 
 Signature: openai-codex/gpt-6-astra
