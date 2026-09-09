@@ -166,11 +166,37 @@ main(): IO.wait() end
 	assert(execution.init(&lowered.program, &compiled.image, mem));
 	defer execution.deinit();
 	StableSlotC08NativeRace state = { .execution = &execution };
+	usz binding_bytes = (usz)(execution.metadata.effects.operations[0].key.owner.canonical.len
+		+ execution.metadata.effects.operations[0].key.name.len
+		+ execution.metadata.effects.operations[0].key.canonical_signature.len);
+	assert(binding_bytes > 0);
+	usz original_limit = execution.config.max_metadata_bytes;
+	ulong available_before_registration = execution.metadata_available_bytes.load();
+	ulong dynamic_before_registration = execution.metadata_dynamic_bytes.load();
+	execution.config.max_metadata_bytes = original_limit
+		- (usz)available_before_registration + binding_bytes - 1;
+	assert(!execution.host.register_handler(
+		0, &stable_slot_c08_suspend_string,
+		{ .callbacks = HOST_COMPLETION_CALLBACK, .lifetime = HOST_RETAINED_COMPLETION },
+		&state
+	));
+	assert(execution.host.binding_bytes == 0);
+	assert(execution.metadata_dynamic_bytes.load() == dynamic_before_registration);
+	assert(!state.completion_started);
+	execution.config.max_metadata_bytes = original_limit;
 	assert(execution.host.register_handler(
 		0, &stable_slot_c08_suspend_string,
 		{ .callbacks = HOST_COMPLETION_CALLBACK, .lifetime = HOST_RETAINED_COMPLETION },
 		&state
 	));
+	ulong available_after_registration = execution.metadata_available_bytes.load();
+	assert(available_after_registration == available_before_registration - binding_bytes);
+	assert(execution.host.register_handler(
+		0, &stable_slot_c08_suspend_string,
+		{ .callbacks = HOST_COMPLETION_CALLBACK, .lifetime = HOST_RETAINED_COMPLETION },
+		&state
+	));
+	assert(execution.metadata_available_bytes.load() == available_after_registration);
 	DeltaReductionStatus blocked = execution.drive();
 	assert(blocked == DELTA_REDUCTION_BLOCKED);
 	assert(state.ready.load() && state.completion_started);
@@ -194,6 +220,13 @@ main(): IO.wait() end
 	assert(execution.drive() == DELTA_REDUCTION_DONE);
 	assert(execution.formatted == "\"race\"");
 	assert(execution.host.counters.owned_bytes.load() == 0);
+	usz retained_graph;
+	assert(replicator_net_owned_bytes(&execution.net, &retained_graph));
+	usz retained_host = execution.host.retained_static_bytes_unlocked();
+	ulong retained_dynamic = execution.metadata_dynamic_bytes.load();
+	assert(execution.metadata_available_bytes.load() + retained_dynamic
+		== (ulong)(execution.config.max_metadata_bytes - retained_graph - retained_host),
+		"Completed native calls must not leave uncharged graph or binding metadata");
 }
 
 fn void stable_slot_c08_limit_shrink_preserves_debt() @test
@@ -226,4 +259,38 @@ fn void stable_slot_c08_limit_shrink_preserves_debt() @test
 	execution.config.max_metadata_bytes = old_limit;
 	assert(!execution.try_charge_metadata(available + 1));
 	assert(execution.metadata_available_bytes.load() == available);
+}
+
+fn void stable_slot_c08_completed_execution_conserves_metadata_credit() @test
+{
+	MitosParseResult parsed = mitos::parse_program(
+		"main() of String:\n  \"hello\"\nend\n", mem
+	);
+	defer parsed.deinit();
+	assert(parsed.ok());
+	mitos::DeltaProgramBuildResult lowered = mitos::lower_delta_program(
+		&parsed.program, mem
+	);
+	defer lowered.deinit();
+	assert(lowered.ok());
+	DeltaNetCompileResult compiled = compile_delta_nets(
+		&lowered.program, &parsed.program, mem
+	);
+	defer compiled.deinit();
+	assert(compiled.ok());
+	DeltaNetExecution execution;
+	assert(execution.init(&lowered.program, &compiled.image, mem));
+	defer execution.deinit();
+	execution.config.workers = 1;
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "\"hello\"");
+	usz graph_bytes;
+	assert(replicator_net_owned_bytes(&execution.net, &graph_bytes));
+	usz host_bytes = execution.host.retained_static_bytes_unlocked();
+	ulong dynamic_bytes = execution.metadata_dynamic_bytes.load();
+	assert(graph_bytes <= execution.config.max_metadata_bytes - host_bytes);
+	ulong remaining = (ulong)(execution.config.max_metadata_bytes - host_bytes - graph_bytes);
+	assert(dynamic_bytes <= remaining);
+	assert(execution.metadata_available_bytes.load() == remaining - dynamic_bytes,
+		"Completed graph ownership and available metadata credit must conserve the configured limit");
 }

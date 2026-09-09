@@ -3600,3 +3600,41 @@ Signature: openai-codex/gpt-6-astra
   all-plan/scaling authorization is unchanged. No CPU/GPU performance claim is made.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 11:07 +03:00 — Direct C07/C08 native binding accounting
+
+- Continued implementation directly, without subagents, under the user's existing
+  request to implement the plan. This entry is not a new scope authorization.
+- An actual native String-completion execution exposed 49 uncharged bytes:
+  registration cloned canonical binding keys after the execution's atomic budget
+  was initialized, but never debited that published budget.
+- `DeltaHostService.register_handler` now reserves incremental binding bytes before
+  retaining the context/allocating keys, returns the reservation if retention is
+  refused, and converts successful admission to static host ownership without
+  refunding live bytes. Initial Console enrollment remains accounted by execution
+  initialization; replacing an existing binding does not charge it twice.
+- Extended the existing native-completion race regression with exact insufficient
+  binding-budget rejection, unchanged ownership after rejection, successful
+  enrollment and replacement, and final quiescent credit conservation. Added a
+  completed ordinary String execution conservation regression. The native
+  conservation assertion failed before the fix and passes afterward.
+- Verification: focused native and ordinary conservation regressions pass.
+  `scripts/run-assurance.sh` passes 190/190 tests with zero failed/skipped,
+  differential campaign, and all mandatory stateful families.
+  Raw: `.agents/evidence/gp/main-binding-accounting-assurance.txt`;
+  before/after observations and commands:
+  `.agents/evidence/gp/main-binding-accounting-proof.txt`.
+- Fresh public Cells serial/CPU4 outputs are 84/84; symbolic CPU4 output remains
+  the expected SymbolicResult. All final commands exited zero.
+- Removed temporary diagnostic printing. The Delta core and stable-slot arena
+  implementation/layout were not changed by this accounting fix; no GC added.
+- Reconciled canonical checkboxes with previously accepted GP-A/B specifications
+  and GP-C01..06 implementation evidence, retaining the earlier pending contract
+  note as historical context. Exactly 20 of 76 packages are checked. C07/C08
+  remain open: this fixes binding admission, not all producer/precharge,
+  retained-versus-temporary conversion, or concurrent graph-growth obligations.
+  D through J remain pending; no CPU/GPU scaling acceptance is claimed.
+- Implementation coverage of this increment: binding-key admission and its
+  regression complete. Overall plan implementation remains incomplete.
+
+Signature: openai-codex/gpt-6-astra

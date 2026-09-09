@@ -141,3 +141,18 @@ and allocator service cannot starve.
 GP-A (pending fast-worker corrections), GP-B (this document — needs Main
 acceptance), any GP-C behavior (draft isolated in /tmp, production clean).
 No worker routing changes. No performance claims.
+
+## Subsequent acceptance record — 2026-09-09
+
+The preceding pending-status paragraph is the historical state when this
+corrected specification was handed off. Main subsequently accepted the corrected
+GP-A inventory and GP-B specification gate before admitting the bounded C01
+implementation. That acceptance is specification acceptance, not evidence that
+all described scheduling, global credit, or fairness mechanisms are implemented.
+
+The current canonical package status is recorded in `docs/DELTA_RUNTIME_PLAN.md`.
+C01 through C06 have separately recorded implementation checkpoints and executable
+proofs under `.agents/evidence/gp/`; C07/C08 global admission and producer coverage
+remain open. The direct recovery checkpoint `fb87f3a1` restored accidental
+semantic omissions and passed 189-test assurance. These records make no CPU
+scaling or Vulkan performance acceptance claim and do not change user scope.

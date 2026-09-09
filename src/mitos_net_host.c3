@@ -274,7 +274,19 @@ fn bool DeltaHostService.register_handler(&self, usz dense, DeltaHostHandler han
  if (destination && destination.occupied)
  { previous = (usz)(destination.key.owner.canonical.len + destination.key.name.len + destination.key.canonical_signature.len); }
  if (bytes > DELTA_HOST_MAX_BYTES - (self.binding_bytes - previous)) { return false; }
- if (!destination || retain && !retain(context)) { return false; }
+ if (!destination) { return false; }
+ // Initial Console enrollment is included by initialize_metadata_budget().
+ // Later enrollment must debit the published authority before retaining a
+ // context or allocating its key; registration is forbidden after start.
+ DeltaNetExecution* execution = self.runtime.execution;
+ bool account = execution && execution.metadata_budget_initialized.load();
+ usz extra = bytes > previous ? bytes - previous : 0;
+ if (account && extra && !execution.try_charge_metadata(extra)) { return false; }
+ if (retain && !retain(context))
+ {
+  if (account && extra) execution.release_metadata_charge(extra);
+  return false;
+ }
  if (destination.occupied)
  {
   if (destination.release) { destination.release(destination.context); }
@@ -284,6 +296,14 @@ fn bool DeltaHostService.register_handler(&self, usz dense, DeltaHostHandler han
  *destination = { .occupied = true, .dense_handle = dense, .key = mitos::clone_symbol_key(&op.key, mem),
   .effect = op.effect, .operation = op.id, .arity = op.parameter_types.len,
   .handler = handler, .contract = contract, .context = context, .release = release };
+ if (account)
+ {
+  // Convert the reservation into static host ownership without refunding
+  // live key bytes. Replaced keys have already been freed above.
+  if (extra) { execution.metadata_dynamic_bytes.sub((ulong)extra); }
+  else if (previous > bytes)
+  { execution.metadata_available_bytes.add((ulong)(previous - bytes)); }
+ }
  return true;
 }
 fn usz DeltaHostService.retained_static_bytes_unlocked(&self)

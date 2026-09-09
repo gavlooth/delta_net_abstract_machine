@@ -1,0 +1,38 @@
+Direct Main implementation, 2026-09-09; no subagents.
+
+Existing native-completion race regression extended with quiescent credit conservation.
+Before fix: FAIL. Available=265221068, dynamic=1632, graph=504596,
+published_graph=504596, host_static=2708209, limit=268435456.
+Available credit exceeded the owned-byte conservation result by 49 bytes,
+matching the newly registered binding's canonical key strings.
+
+Fix: register_handler reserves incremental key bytes from the execution's
+published authority before retaining context/allocating keys. Successful
+registration converts the reservation to static host ownership without a refund.
+Refused retention returns the reservation. Initial Console enrollment remains
+part of initialize_metadata_budget; replacing the same binding does not recharge.
+
+Regression observations after fix:
+- One byte below the binding requirement: registration rejected before publication;
+  binding_bytes stays zero, dynamic charges unchanged, no native callback started.
+- Restoring the limit permits enrollment; available credit falls by exact key bytes.
+- Replacing the binding again does not debit those bytes twice.
+- Actual suspended String completion returns "race", retires owned bytes, and
+  graph + static host + dynamic ownership + available credit equals the limit.
+- Ordinary completed String execution also conserves the configured limit.
+
+Commands run directly:
+/home/heefoo/.c3/c3c test --test-filter stable_slot_c08_native_completion_races_stage_budget
+/home/heefoo/.c3/c3c test --test-filter stable_slot_c08_completed_execution_conserves_metadata_credit
+scripts/run-assurance.sh
+./build/mitos run examples/cells.mitos
+./build/mitos run examples/cells.mitos --threads 4
+./build/mitos run examples/symbolic/main.mitos --threads 4
+
+Results: focused regressions passed; full assurance 190/190, no failures/skips,
+differential and mandatory stateful campaigns passed. Public Cells outputs 84/84;
+symbolic output matches its existing expected result. All final commands exit 0.
+Raw full assurance: main-binding-accounting-assurance.txt.
+
+Scope: this closes binding-key admission only, not all C07/C08 producer and
+concurrent graph-growth accounting. No CPU/GPU speed claim.

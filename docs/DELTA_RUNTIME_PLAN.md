@@ -874,11 +874,17 @@ or handwritten leaf-only benchmark may substitute for that result.
 
 ## Granular execution plan (GP)
 
-Status: **planned, not implemented or accepted**. This is the user's requested
-high-granularity refinement of DR-03..08 and CMS-6/7, not a second roadmap.
-Every checkbox below is initially open. Planning/document review is not evidence
-that the runtime feature exists. Current all-plan/scaling authorization remains;
-this planning pass itself changes no runtime and runs no benchmarks.
+Status: **implementation in progress**. GP-A and GP-B specification deliverables
+are accepted; GP-C01 through GP-C06 have implementation and executable evidence.
+GP-C07/C08 remain open while metadata admission and producer coverage are completed.
+GP-D through GP-J are not implemented or accepted. The checked packages below do
+not imply CPU scaling or Vulkan performance acceptance.
+
+Evidence: `.agents/evidence/gp/baseline/`, `contracts/GP-B-corrected.md`,
+the C01/C02/C03/C04 proof files and `gp-c05-c06-final-handoff.txt`.
+Direct recovery restored omitted graph semantics and passed full 189-test assurance;
+the subsequent native-binding accounting fix passed full 190-test assurance.
+See `.agents/SESSION_REPORT.md` for chronological checkpoints and qualifications.
 
 ### Preservation boundary and verified starting point
 
@@ -956,27 +962,27 @@ Targets: abstract-machine files above, existing arena/node/runtime contract test
 canonical syntax/IR contracts. Dependencies: none. Exit: a reviewed preservation
 matrix and reusable witnesses, not another execution implementation.
 
-- [ ] **GP-A01 — Pin the unchanged reference baseline.** Record the source and
+- [x] **GP-A01 — Pin the unchanged reference baseline.** Record the source and
   artifact identities of the working core/reference, executable templates and
   current backends. Check: comparisons identify the exact reference; do not rerun
   preserved experiments merely because a new plan exists.
-- [ ] **GP-A02 — Inventory semantic rule ownership.** List core interactions,
+- [x] **GP-A02 — Inventory semantic rule ownership.** List core interactions,
   canonicalizations and practical rule families with their current mutation and
   observation boundaries. Check: each operation has a reference entrypoint; none
   is reclassified as parallel-safe from its name or mathematical confluence alone.
-- [ ] **GP-A03 — Map explicit destruction obligations.** For nodes, ports, wires,
+- [x] **GP-A03 — Map explicit destruction obligations.** For nodes, ports, wires,
   interfaces, auxiliaries, stored values, Cells and foreign resources, record who
   retires, cleans and reuses each allocation. Check: each allocation has an owner
   and terminal release route; no tracing collector is proposed.
-- [ ] **GP-A04 — Select semantic boundary witnesses.** Reuse the maintained
+- [x] **GP-A04 — Select semantic boundary witnesses.** Reuse the maintained
   recursion/closures, nominal dispatch, same-origin correlation, Cartesian
   alternatives, ordered gather, State/Cells and error examples. Check: expected
   results/effects/errors are written down separately from incidental work counts.
-- [ ] **GP-A05 — Select memory and schedule adversaries.** Reuse stale refs,
+- [x] **GP-A05 — Select memory and schedule adversaries.** Reuse stale refs,
   `retired_slots_become_reusable_only_after_erase`, claim conflicts, allocation
   failure, cancellation and retained-native cases. Check: each later ownership
   transition has a witness capable of failing, including generation-slot reuse.
-- [ ] **GP-A06 — Fix honest workload comparisons.** Retain both the CPU
+- [x] **GP-A06 — Fix honest workload comparisons.** Retain both the CPU
   64-by-depth-16 witness and the distinct 6,631-step GPU closure witness, plus
   serial/low-width controls. Check: claimed width is not called intrinsic
   parallelism; new larger workloads are ordinary source and fixed before tuning,
@@ -988,35 +994,35 @@ Targets: contracts around `delta_cpu.c3`, `delta_serial.c3`,
 `mitos_net_runtime.c3`, effects/host/storage boundaries. Depends: GP-A.
 Exit: state/ownership/ordering tables sufficient to implement C, D and E.
 
-- [ ] **GP-B01 — Define execution-local work descriptors.** Specify identities,
+- [x] **GP-B01 — Define execution-local work descriptors.** Specify identities,
   generation-bearing refs, phases, occurrence order and dependency versions.
   Check: old runtime/image descriptors and stale generations cannot become work
   for a new execution; queued work cannot keep a dead net semantically alive.
-- [ ] **GP-B02 — Define admissibility without changing evaluation.** Separate
+- [x] **GP-B02 — Define admissibility without changing evaluation.** Separate
   needed work, safe pure speculation, canonicalization priority, and ordered
   observations. Check: Mitos eagerness/errors and Delta merge/phase obligations
   survive; neither HVM eagerness nor lambda weak normalization replaces them.
-- [ ] **GP-B03 — Define complete read and write footprints.** Include boundary
+- [x] **GP-B03 — Define complete read and write footprints.** Include boundary
   endpoints, observed values, storage borrows and metadata versions, not only the
   consumed pair. Check: two apparently separate redexes with a shared boundary
   have an explicit conflict or an independently proved compatible access mode.
-- [ ] **GP-B04 — Define preparation ownership transitions.** Specify disposal,
+- [x] **GP-B04 — Define preparation ownership transitions.** Specify disposal,
   invalidation, rebasing/re-preparation, and publication of one occurrence's plan.
   Check: two preparations can coexist without overwriting borrowed scratch or
   issuing a host request during a supposedly pure probe.
-- [ ] **GP-B05 — Define shared resource credits.** Account for arena pages,
+- [x] **GP-B05 — Define shared resource credits.** Account for arena pages,
   auxiliary/payload bytes, queues, watchers, reservations, plans and retired work.
   Check: credit conservation holds across success and every failure; worker count
   does not multiply a global step/node/byte allowance.
-- [ ] **GP-B06 — Define cancellation and ordered failure publication.** Specify
+- [x] **GP-B06 — Define cancellation and ordered failure publication.** Specify
   how earlier effects/errors dominate later speculative work and how uncommitted
   plans release ownership. Check: no native effect is issued speculatively,
   repeated, or undone by pretending that buffered results restore ordering.
-- [ ] **GP-B07 — Define quiescence and servicing progress.** Include running
+- [x] **GP-B07 — Define quiescence and servicing progress.** Include running
   work, producers, notifications, reservations, retirements, native requests and
   device submissions. Check: empty queues alone never mean DONE; an allocation
   service or callback cannot deadlock behind claims held by its waiting client.
-- [ ] **GP-B08 — Define bounded local progress and fairness.** Set a quantum in
+- [x] **GP-B08 — Define bounded local progress and fairness.** Set a quantum in
   semantic steps and bounded administrative work/bytes, with explicit yield
   points for large operations. Check: cancellation, the oldest ordered operation
   and allocator requests cannot be starved by a long local reduction stream.
@@ -1028,30 +1034,30 @@ Targets: `stable_slot_arena.c3`, `net_allocation.c3`, destruction in
 `test/node_interaction_test.c3`. Depends: GP-B03..08. Exit: reservations,
 cleanup and reuse have executable evidence before workers allocate through them.
 
-- [ ] **GP-C01 — Expose lifecycle accounting at stable boundaries.** Distinguish
+- [x] **GP-C01 — Expose lifecycle accounting at stable boundaries.** Distinguish
   live, claimed, retired, free, reserved capacity, retained pages and payload.
   Check: a decrease in live nodes is not falsely reported as an RSS decrease;
   reusable capacity and actual retained bytes are reported separately.
-- [ ] **GP-C02 — Specify bulk reservation under existing arena locks.** Define
+- [x] **GP-C02 — Specify bulk reservation under existing arena locks.** Define
   how exclusive per-plan credits/slots are acquired after `try_reserve` provides
   capacity. Check: two plans cannot spend the same free slots; no new lock-free
   allocator, relocated page, or raw-pointer lifetime bypass is introduced.
   Deliver an actual exclusive-reservation mechanism, not a wrapper that merely
   calls capacity-only `try_reserve`; rollback concerns unpublished work and
   ownership, not undoing already published generations.
-- [ ] **GP-C03 — Implement private staging and publication boundaries.** Fully
+- [x] **GP-C03 — Implement private staging and publication boundaries.** Fully
   initialize reserved records before an authorized observer can discover them.
   Check: staged state is isolated by the specified claims/observation protocol;
   adding a slot to LIVE storage is not mistaken for publishing a valid subnet.
-- [ ] **GP-C04 — Implement bounded reservation return paths.** Return unused
+- [x] **GP-C04 — Implement bounded reservation return paths.** Return unused
   credits and explicitly destroy staged values on abort. Check: failure at each
   allocation/staging boundary leaves original connectivity and external leases
   intact; retained spare page capacity remains truthfully charged.
-- [ ] **GP-C05 — Separate retirement from reuse.** Reuse existing
+- [x] **GP-C05 — Separate retirement from reuse.** Reuse existing
   `claim`, `release_claim`, `retire_claimed` and `erase` transitions through a
   bounded retirement handoff. Check: no FREE transition while readers, claims,
   native users or device uses remain; reuse changes generation and rejects ABA.
-- [ ] **GP-C06 — Integrate payload and storage disposal.** Preserve the order
+- [x] **GP-C06 — Integrate payload and storage disposal.** Preserve the order
   in `destroy_node`, `destroy_node_record` and authenticated storage release.
   Check: auxiliaries, inline payloads, owner/view leases and failed-release cases
   do not leak, double release, or become free-list entries prematurely.
