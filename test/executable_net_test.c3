@@ -362,6 +362,7 @@ fn void committed_stage_failed_retirement_is_handed_off_before_free() @test
 	stage.deinit();
 	assert(execution.failed_stage_retirements_len == 1);
 	assert(!execution.observation_allowed());
+	assert(!execution.deinit());
 	assert(execution.retry_failed_stage_retirements());
 	assert(execution.failed_stage_retirements_len == 0);
 	assert(execution.observation_allowed());
