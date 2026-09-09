@@ -1,0 +1,6 @@
+Testing delta_net_abstract_machine::executable_net_test::committed_stage_failed_retirement_is_handed_off_before_free ............................ [PASS] (29.72ms)
+Testing delta_net_abstract_machine::executable_net_test::generic_stage_false_destroy_retains_parked_storage_until_ack ........................... [PASS] (35.10ms)
+183 tests run.
+Test Result: PASSED: 183 passed, 0 failed, 0 skipped.
+Program completed with exit code 0.
+assurance: all checks passed

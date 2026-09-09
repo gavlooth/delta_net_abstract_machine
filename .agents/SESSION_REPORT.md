@@ -3494,3 +3494,49 @@ Signature: openai-codex/gpt-6-astra
 - Isolated actual API fault proof: source-copy hooks fail `StableSlotReservationService.release` and `unbind_arena` separately. Tests assert retained handle/binding state, retained credits, retained observer exclusion, `deinit` refusal, successful retry, graph invariance, and original-error precedence. The `prepare_stage_reservation` void-failure path is also faulted and retains its node obligation until retry. All three tests passed; raw output and exact hook/harness diff: `.agents/evidence/gp/gp-c03-c04-current-source-cleanup-failure-final-raw.txt`, `.agents/evidence/gp/gp-c03-c04-failclosed-cleanup-proof.txt`.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-09 — C05/C06 generic retirement ownership closure
+
+- Objective: close generic Stage/execution retirement failure ownership, including
+  committed/aborted multi-Stage handoff, exact claim propagation, no-Stage metadata
+  exhaustion, stale-generation retry, parked-reader acknowledgement, and bounded
+  capacity overflow.
+- Source checkpoint: `235a9d28` (`Propagate exact retirement claims`); current empty
+  working copy: `f40bf218`.
+- Current source contract: `DeltaNetStage.init` precharges exclusive retirement slot
+  credits across all live Stages and guards `retirement_capacity *
+  sizeof(DeltaNetRetirementRecord)` overflow before budget/allocation mutation.
+  `record_failed_retirement(reference, status, claimed)` writes the exact claim bit
+  into either the sidecar record or inline overflow record. `DeltaNetStage.deinit`
+  hands every pending sidecar/overflow record to execution before freeing backing
+  storage. `DeltaNetExecution.ensure_failed_retirement_capacity` grows only before
+  Stage mutation against the existing metadata budget; no cleanup path allocates.
+  `retry_failed_stage_retirements` normalizes an acknowledged LIVE claim before
+  exactly-once destruction and rejects stale generations. `destroy_node_with_claim`
+  rejects an unacknowledged claim before mutating ports/storage.
+- Current coverage: real storage-backed practical node plus real StorageView and
+  parked claim; two live Stages failing cleanup with one committed and one aborted;
+  exact inline claimed-overflow handoff; 256 existing obligations preserved;
+  metadata-budget rejection before mutation; valid 300-node Stage growth beyond the
+  former arbitrary 256 cap; `usz::max` C07 multiplication boundary; stale old
+  generation rejected after slot reuse; deinit refusal while pending owner remains.
+- Final assurance command: `scripts/run-assurance.sh`; archived raw output:
+  `.agents/evidence/gp/gp-c05-c06-final-assurance-raw.txt`.
+  The raw output records `183 tests run`, `Test Result: PASSED: 183 passed, 0
+  failed, 0 skipped`, `Program completed with exit code 0`, differential and
+  mandatory stateful campaigns, and `assurance: all checks passed`.
+- Fault regression source/archive:
+  `.agents/evidence/gp/gp-c05-c06-fault-regression-source.txt`.
+  Fault output excerpt extracted from the actual 183-test run:
+  `.agents/evidence/gp/gp-c05-c06-fault-regression-output.txt`.
+  The raw assurance contains PASS lines for
+  `committed_stage_failed_retirement_is_handed_off_before_free` and
+  `generic_stage_false_destroy_retains_parked_storage_until_ack`.
+- Foreach result: the previous 120-second timeout was a harness deadline, not a
+  runtime regression. The final raw assurance records the 2048-element case at
+  `215.36s`, within the 600-second bound.
+- Canonical handoff: `.agents/evidence/gp/gp-c05-c06-final-handoff.txt`.
+- Next phase: C07/C08 explicit capacity/reuse proofs are planned next. Do not start
+  D-phase work before the C-phase acceptance is closed.
+
+Signature: openai-codex/gpt-6-astra
