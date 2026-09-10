@@ -881,9 +881,10 @@ GP-D03's executable initial work seeding, GP-D04's live versioned dependency
 waiters, GP-D05's affected-work wake propagation, GP-D06's canonicalization
 and error priorities, GP-D07's exact affected preparation invalidation, GP-D08's
 differential notification completeness oracle, GP-D09's steady-state oracle
-removal, and GP-E01's practical rule family classification are accepted
-(GP-D01 through GP-D09 and GP-E01: 36/80 packages, 45.0%);
-GP-E02 through GP-J remain unimplemented/unaccepted.
+removal, GP-E01's practical rule family classification, and GP-E02's owned
+practical preparation contract are accepted
+(GP-D01 through GP-D09, GP-E01, and GP-E02: 37/80 packages, 46.2%);
+GP-E03 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1210,11 +1211,17 @@ single-lane equivalence; unsupported families still use their existing net path.
   work_steady_/oracle/preparation/priority/wake/waiter/seed suites with no
   regressions, Memcheck classification pass (12 allocs==frees, zero
   errors/live bytes), and 290-test final-tree assurance with differential
-  and mandatory stateful campaigns.
-- [ ] **GP-E02 — Replace the selected family's borrowed scratch contract.**
-  Give each occurrence owned, bounded preparation with explicit disposal.
+- [x] **GP-E02 — Replace the selected family's borrowed scratch contract.**
+  Each occurrence has owned, bounded preparation with explicit disposal.
   Check: two prepared occurrences coexist, and cancellation/invalidation of one
   leaves the other and any authenticated host-request identity unaffected.
+  Execution evidence: `gp-e02-plan-proof.txt` under the GP evidence directory;
+  owned `DeltaPracticalPlan` records with prepare/execute/cancel/dispose in
+  `src/net_work_plan.c3`, 4-case `practical_plan_` suite plus
+  classification/steady/oracle/preparation/priority/wake/waiter/seed suites
+  with no regressions, Memcheck plan pass (140,303 allocs==frees, zero
+  errors/live bytes), and 294-test final-tree assurance with differential
+  and mandatory stateful campaigns.
 - [ ] **GP-E03 — Preserve the existing callee-template mechanism.** Prepare
   finite Fan instantiation/binding data from the immutable executable image.
   Check: captures, recursive calls, generic/nominal identities and return contracts

@@ -4496,3 +4496,55 @@ Signature: openai-codex/gpt-6-astra
   validation job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — GP-E02 owned practical preparation contract
+
+- Objective: GP-E02 replace the selected family's borrowed scratch contract.
+- Mechanism: `DeltaPlanStatus` enum (`PLAN_UNINITIALIZED`, `PLAN_PREPARED`,
+  `PLAN_COMMITTED`, `PLAN_CANCELLED`, `PLAN_DISPOSED`) and `DeltaPracticalPlan`
+  struct (execution token, operation node, incoming/principal/operand boundary
+  ports with wire_ids and stamps, int128 operand values and computed result,
+  primitive kind, error diagnostics, complete `DeltaPreparationFootprint`,
+  bounded metrics of 4 nodes / 7 ports / 1 wire, plan status) in
+  `src/net_work_plan.c3`; `delta_practical_plan_prepare` (owned record, no
+  runtime scratch borrowing), `delta_practical_plan_execute` (footprint
+  validation, result node creation, demand-wire splice, `PLAN_COMMITTED`),
+  `delta_practical_plan_cancel` (`PLAN_CANCELLED`, graph/siblings/host
+  untouched), `delta_practical_plan_dispose` (`PLAN_DISPOSED`). Explicit
+  scope: owned preparation for `PRACTICAL_FIXED_ARITHMETIC` only. GP-E03
+  through GP-E07 and GP-F through GP-J remain unimplemented/unaccepted.
+- Coverage: GP-E02 accepted, **37/80 roadmap packages (46.2%)** — GP-D01
+  through GP-D09, GP-E01, and GP-E02. GP-E03 through GP-J remain
+  unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter
+  practical_plan_` passed 4, 0 failed, 290 skipped;
+  `practical_classification_` passed 7, 0 failed, 287 skipped; `work_steady_`
+  passed 4, 0 failed, 290 skipped; `work_oracle_` passed 5, 0 failed,
+  289 skipped; `work_preparation_` passed 6, 0 failed, 288 skipped;
+  `work_priority_` passed 6, 0 failed, 288 skipped; `work_wake_` passed 7,
+  0 failed, 287 skipped; `work_waiter_` passed 8, 0 failed, 286 skipped;
+  `work_seed_` passed 61, 0 failed, 233 skipped with no regressions.
+  Filtered Valgrind on `practical_plan_` passed: exit code 0,
+  140,303 allocations matched by 140,303 frees, zero exit bytes/blocks, zero
+  errors. Final-tree `bash scripts/run-assurance.sh` passed 294, 0 failed,
+  0 skipped, plus differential campaign and all six mandatory stateful
+  categories (arithmetic, effect_abort, effect_multi, effect_parallel,
+  storage_string, storage_record); "assurance: all checks passed".
+- Negative memory: fixture-only repairs in `test/work_seed_test.c3` (no
+  source changes): corrected `practical_plan_` fixture helpers to match the
+  production op layout (arity-2 non-internal `NET_PRIMITIVE` with
+  `auxiliaries.len == arity + 2`), mirrored prepare's
+  value_at/ready/unwrap resolution, single-stepped drive with DONE treated
+  as keep-scanning, and guarded duplicate `effects_init`. No quota increase,
+  test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-e02-plan-proof.txt`,
+  `gp-e02-practical-plan-raw.txt`, `gp-e02-memcheck-plan-raw.txt`,
+  `gp-e02-assurance-raw.txt` and `gp-e02-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: GP-E03 Preserve the existing callee-template mechanism.
+  Do not claim practical ownership beyond fixed arithmetic, CPU scaling,
+  Vulkan benefit or full backend acceptance from owned preparation alone. No
+  running validation job or external blocker remains.
+
+Signature: `openai-codex/gpt-6-astra`

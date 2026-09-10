@@ -2596,3 +2596,219 @@ fn void practical_properties_reflect_bounds_and_requirements() @test
 	}
 	assert(owned == 2, "Only fixed arithmetic and generic selection are owned-plan eligible");
 }
+// GP-E02 owned practical plans. Production API (delta_net_abstract_machine,
+// src/net_work_plan.c3): DeltaPlanStatus { PLAN_UNINITIALIZED, PLAN_PREPARED,
+// PLAN_COMMITTED, PLAN_CANCELLED, PLAN_DISPOSED }, DeltaPracticalPlan with
+// .status/.computed_result/.has_error/.operation_node, prepare/execute take
+// (DeltaNetRuntime*, incoming, plan/out), cancel takes the plan, dispose
+// takes (plan, allocator = mem). incoming is the demanded principal port of
+// a NET_PRIMITIVE operation node (arity 2, non-internal) whose operands are
+// ready I64 values; plans are zero-initialized before prepare.
+fn bool plan_find_ready_primitive(DeltaNetExecution* execution, long want_lhs, long want_rhs, NetRef* out_incoming) @private
+{
+	usz step_limit = execution.config.max_steps;
+	defer execution.config.max_steps = step_limit;
+	for (usz step = 0; step < 64; step++)
+	{
+		for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+		{
+			if (!execution.net.nodes.contains_id(id)) { continue; }
+			Node* node = execution.net.nodes.get_ref_id(id);
+			if (node.type != NET_OPERATION_AGENT) { continue; }
+			if (node.agent.practical.descriptor >= execution.runtime.image.operations.len) { continue; }
+			DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
+			if (op.kind != NET_PRIMITIVE || op.internal || op.arity != 2) { continue; }
+			if (node.agent.practical.auxiliaries.len != (sz)op.arity + 2) { continue; }
+			usz lrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
+			NetRef left_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[0]);
+			usz rrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
+			NetRef right_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[1]);
+			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, left_raw, &lrem)) { continue; }
+			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, right_raw, &rrem)) { continue; }
+			NetRef left = delta_net_abstract_machine::delta_net_unwrap(&execution.net, left_raw);
+			NetRef right = delta_net_abstract_machine::delta_net_unwrap(&execution.net, right_raw);
+			if (!execution.net.nodes.contains_ref(left) || !execution.net.nodes.contains_ref(right)) { continue; }
+			if (execution.net.nodes.get_ref(left).type != I64_AGENT || execution.net.nodes.get_ref(right).type != I64_AGENT) { continue; }
+			long lhs = execution.net.nodes.get_ref(left).agent.practical.payload;
+			long rhs = execution.net.nodes.get_ref(right).agent.practical.payload;
+			if (lhs == want_lhs && rhs == want_rhs)
+			{
+				*out_incoming = node.agent.practical.principal;
+				return true;
+			}
+		}
+		execution.config.max_steps = execution.steps + 1;
+		DeltaReductionStatus pumped = execution.drive(false);
+		if (pumped == DELTA_REDUCTION_DONE) { return false; }
+		if (pumped != DELTA_REDUCTION_STEP_LIMIT && pumped != DELTA_REDUCTION_BLOCKED) { return false; }
+	}
+	return false;
+}
+fn bool plan_collect_two_ready_primitives(DeltaNetExecution* execution, NetRef[2]* out_incoming) @private
+{
+	usz step_limit = execution.config.max_steps;
+	defer execution.config.max_steps = step_limit;
+	for (usz step = 0; step < 64; step++)
+	{
+		usz found = 0;
+		for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+		{
+			if (found == 2) { break; }
+			if (!execution.net.nodes.contains_id(id)) { continue; }
+			Node* node = execution.net.nodes.get_ref_id(id);
+			if (node.type != NET_OPERATION_AGENT) { continue; }
+			if (node.agent.practical.descriptor >= execution.runtime.image.operations.len) { continue; }
+			DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
+			if (op.kind != NET_PRIMITIVE || op.internal || op.arity != 2) { continue; }
+			if (node.agent.practical.auxiliaries.len != (sz)op.arity + 2) { continue; }
+			usz lrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
+			NetRef left_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[0]);
+			usz rrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
+			NetRef right_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[1]);
+			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, left_raw, &lrem)) { continue; }
+			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, right_raw, &rrem)) { continue; }
+			NetRef left = delta_net_abstract_machine::delta_net_unwrap(&execution.net, left_raw);
+			NetRef right = delta_net_abstract_machine::delta_net_unwrap(&execution.net, right_raw);
+			if (!execution.net.nodes.contains_ref(left) || !execution.net.nodes.contains_ref(right)) { continue; }
+			if (execution.net.nodes.get_ref(left).type != I64_AGENT || execution.net.nodes.get_ref(right).type != I64_AGENT) { continue; }
+			long lhs = execution.net.nodes.get_ref(left).agent.practical.payload;
+			long rhs = execution.net.nodes.get_ref(right).agent.practical.payload;
+			if (found == 0 && lhs == 10 && rhs == 20)
+			{
+				(*out_incoming)[0] = node.agent.practical.principal;
+				found = 1;
+				continue;
+			}
+			if (found == 1 && lhs == 100 && rhs == 2)
+			{
+				(*out_incoming)[1] = node.agent.practical.principal;
+				found = 2;
+			}
+		}
+		if (found == 2) { return true; }
+		execution.config.max_steps = execution.steps + 1;
+		DeltaReductionStatus pumped = execution.drive(false);
+		if (pumped == DELTA_REDUCTION_DONE) { return false; }
+		if (pumped != DELTA_REDUCTION_STEP_LIMIT && pumped != DELTA_REDUCTION_BLOCKED) { return false; }
+	}
+	return false;
+}
+fn void practical_plan_prepare_fixed_arithmetic() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	assert(plan.computed_result == 30);
+	assert(!plan.has_error);
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
+fn void practical_plan_two_occurrences_coexist() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n (10 + 20) + (100 * 2)\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef[2] incoming = { delta_net_abstract_machine::INVALID_NET_REF, delta_net_abstract_machine::INVALID_NET_REF };
+	assert(plan_collect_two_ready_primitives(&execution, &incoming));
+	DeltaPracticalPlan plan_a = {};
+	DeltaPracticalPlan plan_b = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming[0], &plan_a));
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming[1], &plan_b));
+	assert(plan_a.status == PLAN_PREPARED && plan_b.status == PLAN_PREPARED,
+		"Both prepared occurrences must coexist concurrently, not in one borrowed slot");
+	assert(plan_a.computed_result == 30);
+	assert(plan_b.computed_result == 200);
+	assert(!plan_a.has_error && !plan_b.has_error);
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan_a);
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan_b);
+	assert(plan_a.status == PLAN_DISPOSED && plan_b.status == PLAN_DISPOSED);
+}
+fn void practical_plan_cancellation_isolation() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n (10 + 20) + (100 * 2)\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef[2] incoming = { delta_net_abstract_machine::INVALID_NET_REF, delta_net_abstract_machine::INVALID_NET_REF };
+	assert(plan_collect_two_ready_primitives(&execution, &incoming));
+	DeltaPracticalPlan plan_a = {};
+	DeltaPracticalPlan plan_b = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming[0], &plan_a));
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming[1], &plan_b));
+	NetRef host_node = delta_net_abstract_machine::INVALID_NET_REF;
+	for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+	{
+		if (!execution.net.nodes.contains_id(id)) { continue; }
+		if (execution.net.nodes.get_ref_id(id).type != NET_OPERATION_AGENT) { continue; }
+		NetRef candidate = execution.net.nodes.generation_ref(id);
+		if (candidate == plan_a.operation_node || candidate == plan_b.operation_node) { continue; }
+		host_node = candidate;
+		break;
+	}
+	assert(host_node != delta_net_abstract_machine::INVALID_NET_REF);
+	if (execution.runtime.effects == null) { assert(delta_net_abstract_machine::delta_net_effects_init(&execution.runtime)); }
+	assert(delta_net_abstract_machine::delta_net_authorize(&execution.runtime, host_node, {
+		.kind = NET_AUTH_RESOURCE, .state = NET_AUTH_LIVE
+	}));
+	usz effects_used = execution.runtime.effects.used;
+	DeltaNetAuthority* host_auth = delta_net_abstract_machine::delta_net_authority(&execution.runtime, host_node);
+	assert(host_auth != null && host_auth.state == NET_AUTH_LIVE);
+	delta_net_abstract_machine::delta_practical_plan_cancel(&plan_a);
+	assert(plan_a.status == PLAN_CANCELLED);
+	assert(plan_b.status == PLAN_PREPARED && plan_b.computed_result == 200 && !plan_b.has_error,
+		"Cancelling plan A must leave plan B prepared and unaffected");
+	assert(execution.runtime.effects.used == effects_used);
+	host_auth = delta_net_abstract_machine::delta_net_authority(&execution.runtime, host_node);
+	assert(host_auth != null && host_auth.state == NET_AUTH_LIVE,
+		"Cancelling plan A must leave the authenticated host request unaffected");
+	NetRef res_b = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(delta_net_abstract_machine::delta_practical_plan_execute(&execution.runtime, &plan_b, &res_b));
+	assert(plan_b.computed_result == 200);
+	assert(res_b != delta_net_abstract_machine::INVALID_NET_REF);
+	assert(execution.net.nodes.get_ref(res_b).type == I64_AGENT
+		&& execution.net.nodes.get_ref(res_b).agent.practical.payload == 200);
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan_a);
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan_b);
+}
+fn void practical_plan_error_capture() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 / 0\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 0, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	assert(plan.has_error);
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
