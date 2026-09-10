@@ -4225,3 +4225,44 @@ Signature: openai-codex/gpt-6-astra
   job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — GP-D05 affected-work wake propagation
+
+- Objective: wake affected blocked work on published dependency mutations
+  without whole-frontier reconstruction, with delegation/update accounting
+  separate from runnable work.
+- Mechanism: bounded watcher index over (node, incoming, dependency) keys
+  routes each publication only to waiters watching that key. Each
+  `DeltaWorkWake` carries the seed execution token, descriptor/dependency
+  indices, generation-bearing refs, journal-stamped versions, live
+  phase/metadata versions, and `runnable=false` / `coordinator_update=true`.
+- Coverage: D05 accepted, **31/80 roadmap packages (38.8%)**. Wake
+  propagation and queue accounting only. D06 priorities, D07 preparation
+  invalidation, D08 differential completeness, D09 oracle removal, and GP-E
+  through GP-J remain unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_wake_`
+  passed 7, 0 failed, 254 skipped; `work_waiter_` passed 8, 0 failed,
+  253 skipped; `work_seed_` passed 28, 0 failed, 233 skipped with no
+  regressions. Filtered Valgrind on `work_wake_` passed: exit code 0,
+  511 allocations matched by 511 frees, zero exit bytes/blocks, zero errors.
+  Final-tree `bash scripts/run-assurance.sh` passed 261, 0 failed, 0 skipped,
+  plus differential campaign and all six mandatory stateful categories.
+  Commands ran serially with no overlap.
+- Negative memory: the `self.wakes` deinit leak, missing `metadata_limit` /
+  `reserve_workspace` init bindings, premature stale-dropping of valid
+  dependency mutations (split port invalidation), unsuccessful-mutation
+  observation ordering, missing incoming boundary on the wake record, and the
+  linear O(W) scan were each repaired as recorded in the proof. No quota
+  increase, test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d05-wake-proof.txt`,
+  `gp-d05-work-wake-raw.txt`, `gp-d05-work-waiter-raw.txt`,
+  `gp-d05-work-seed-raw.txt`, `gp-d05-memcheck-wake-raw.txt`,
+  `gp-d05-assurance-raw.txt` and `gp-d05-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: continue GP-D06 canonicalization and error priorities.
+  Do not claim incremental discovery, CPU scaling, Vulkan benefit or full
+  backend acceptance from wake propagation alone. No running validation
+  job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

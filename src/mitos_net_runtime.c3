@@ -2487,12 +2487,17 @@ fn bool delta_net_publish_device_boundary(DeltaNetExecution* self) @private
 
 fn bool delta_net_deliver_mutation(Net* net, DeltaMutationChange* change, void* context) @private
 {
- DeltaNetExecution* execution = (DeltaNetExecution*)context;
- assert(net == &execution.net);
- // Nested cleanup may close the runtime after a nominal leaf result was built.
- if (execution.runtime.failed) { change.successful = false; }
- return !execution.mutation_sink
-  || execution.mutation_sink(net, change, execution.mutation_context);
+	DeltaNetExecution* execution = (DeltaNetExecution*)context;
+	assert(net == &execution.net);
+	// Nested cleanup may close the runtime after a nominal leaf result was built.
+	if (execution.runtime.failed) { change.successful = false; }
+	// D05 records exact affected waiter updates only for successful
+	// publications, before forwarding the borrowed journal entry. A refused
+	// queue admission refuses the journal record too, so retry redelivers and
+	// note_mutation dedups the exact identity: no loss, no duplicate.
+	if (change.successful && execution.work.allocator && !execution.work.note_mutation(change)) return false;
+	return !execution.mutation_sink
+	 || execution.mutation_sink(net, change, execution.mutation_context);
 }
 
 fn bool DeltaNetExecution.drain_mutations(&self)

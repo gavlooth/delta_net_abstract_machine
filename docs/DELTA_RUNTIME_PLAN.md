@@ -877,8 +877,9 @@ or handwritten leaf-only benchmark may substitute for that result.
 Status: **implementation in progress**. GP-A and GP-B specification deliverables
 are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
 GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
-GP-D03's executable initial work seeding, and GP-D04's live versioned dependency
-waiters are accepted; GP-D05 through GP-J remain unimplemented/unaccepted.
+GP-D03's executable initial work seeding, GP-D04's live versioned dependency
+waiters, and GP-D05's affected-work wake propagation are accepted; GP-D06
+through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1127,11 +1128,17 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   and 254-test final-tree assurance with differential and mandatory stateful
   campaigns. Waiters bind publisher-owned live phase_version (serial-owned) and
   cloned type-registry epoch; sweep receives live publisher values post-drain and
-  drops on any drift with no graph mutation.
-- [ ] **GP-D05 — Wake affected work instead of rescanning roots.** Propagate
+- [x] **GP-D05 — Wake affected work instead of rescanning roots.** Propagate
   readiness changes and account for delegation/update work separately.
   Check: unrelated changes do not force whole-frontier reconstruction; lost
   wake-ups, repeated wake-ups and stale queued entries cannot alter results.
+  Execution evidence: `gp-d05-wake-proof.txt` under the GP evidence directory;
+  7-case focused `work_wake_` suite through the real journal drain hook, 8-case
+  `work_waiter_` and 28-case `work_seed_` suites with no regressions, Memcheck
+  wake pass (511 allocs==frees, zero errors/live bytes), and 261-test
+  final-tree assurance with differential and mandatory stateful campaigns.
+  Bounded (node, incoming, dependency) watcher index avoids O(W) scans; every
+  wake carries token/refs/stamps with runnable=false, coordinator_update=true.
 - [ ] **GP-D06 — Enforce canonicalization and error priorities.** Integrate
   merge/decay/eraser enablement, eager argument dependencies and occurrence order.
   Check: local readiness does not authorize a forbidden early commutation or

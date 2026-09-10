@@ -1133,3 +1133,423 @@ fn void work_waiter_execution_drain_sweeps_post_drain() @test
 	assert(execution.work.waiter_count <= live,
 		"Post-drain sweep must never resurrect retired waiters");
 }
+// GP-D05 wake queue tests. Production API: seed.note_mutation(change) (stable
+// delivery hook, false => journal refusal/retry), seed.wakes_registered(token,
+// &n), seed.wake(token, index, &wake), seed.consume_wake(token, &wake) (FIFO),
+// seed.discard_wakes(token). Every admitted record is delegation /
+// coordinator-update bookkeeping (runnable=false, coordinator_update=true):
+// the D03 WORK_BLOCKED disposition never certifies a readiness transition.
+// All deliveries below go through the real journal drain hook with a sink that
+// forwards to note_mutation (the DeltaNetExecution delivery path); note_mutation
+// is never called directly. The dependency-keyed watcher index is asserted via
+// observable queue results only, never implementation fields. No D06 priority,
+// D07 invalidation, D08 oracle, or D09 cutover assertions below.
+
+struct WakeQueueDrain @private
+{
+	DeltaWorkSeed* seed;
+	usz delivered;
+	bool refuse_first;
+}
+
+fn bool wake_queue_sink(Net* net, DeltaMutationChange* change, void* context) @private
+{
+	WakeQueueDrain* drain = (WakeQueueDrain*)context;
+	bool admitted = drain.seed.note_mutation(change);
+	drain.delivered++;
+	if (drain.refuse_first) { drain.refuse_first = false; return false; }
+	return admitted;
+}
+
+fn bool wake_dup_sink(Net* net, DeltaMutationChange* change, void* context) @private
+{
+	WakeQueueDrain* drain = (WakeQueueDrain*)context;
+	assert(drain.seed.note_mutation(change));
+	assert(drain.seed.note_mutation(change));
+	drain.delivered++;
+	return true;
+}
+
+fn void wake_queue_setup(Net* net, SeedCredit* credit, DeltaMutationJournal* journal, DeltaWorkSeed* seed) @private
+{
+	net.init();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef first = delta_net_abstract_machine::new_practical_agent(net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef second = delta_net_abstract_machine::new_practical_agent(net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 22);
+	delta_net_abstract_machine::connect(net, array.auxiliaries[0], net.nodes.get_ref(first).agent.practical.principal);
+	delta_net_abstract_machine::connect(net, array.auxiliaries[1], net.nodes.get_ref(second).agent.practical.principal);
+	seed_blocked_demands[0] = array.auxiliaries[0];
+	seed_blocked_demands[1] = array.auxiliaries[1];
+	assert(journal.init(net, mem, &seed_reserve, &seed_release, credit));
+	// Arm the journal before-snapshot on the watched ports: touch records the
+	// stable baseline so a later batch can publish against it. Without this,
+	// the first batch sees no baseline and emits nothing.
+	assert(journal.begin());
+	delta_net_abstract_machine::net_mutation_touch_port(net, seed_blocked_demands[0]);
+	delta_net_abstract_machine::net_mutation_touch_port(net, seed_blocked_demands[1]);
+	assert(journal.finish(true));
+	assert(journal.drain(&seed_acknowledge, null));
+	DeltaReductionConfig config = {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
+		.leaf = &seed_two_demand_probe,
+		.trusted_leaf = &seed_two_demand_probe,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = credit,
+	};
+	assert(seed.init(net, root, journal, &config));
+}
+
+fn usz wake_blocked_descriptor(DeltaWorkSeed* seed, DeltaWorkToken token) @private
+{
+	for (usz i = 0; i < seed.count; i++)
+	{
+		DeltaWorkDescriptor descriptor;
+		assert(seed.lookup(token, i, &descriptor));
+		if (descriptor.disposition == WORK_BLOCKED) return i;
+	}
+	unreachable("The two-demand collector must seed one WORK_BLOCKED descriptor");
+	return 0;
+}
+
+// Publish a benign port-role change on a watched demand port: the delta_level
+// tweak is invisible to net validation but flips the journal role check, so
+// finish emits exactly one MUTATION_PORT publication without disturbing wires.
+fn void wake_publish_delta(Net* net, DeltaMutationJournal* journal, NetRef demand, long level) @private
+{
+	assert(journal.begin());
+	delta_net_abstract_machine::net_mutation_touch_port(net, demand);
+	net.ports.get_ref(demand).slot.properties.value.delta_level = level;
+	assert(journal.finish(true));
+}
+
+fn void work_wake_affected_enqueues_single_update() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	usz waiter_total = 0;
+	assert(seed.waiters_registered(token, &waiter_total));
+	assert(waiter_total == 2);
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	DeltaWorkDependency edge;
+	assert(seed.dependency(token, seeded.dependencies_start, &edge));
+	NetRef demand = edge.port;
+	usz pre_count = seed.count;
+	usz pre_dependencies = seed.dependency_count;
+	wake_publish_delta(&net, &journal, demand, 1);
+	WakeQueueDrain drain_state = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &drain_state));
+	assert(drain_state.delivered == 1, "The dependency publication must deliver exactly one change");
+	assert(journal.pending_count == 0);
+	ulong dep_version = 0;
+	assert(journal.stamp(MUTATION_PORT, demand, &dep_version));
+	usz wakes = 0;
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 1, "An affected published dependency must wake exactly once");
+	DeltaWorkWake woken;
+	assert(seed.wake(token, 0, &woken));
+	assert(!woken.runnable && woken.coordinator_update,
+		"A blocked-dependency wake is coordinator-update bookkeeping, never runnable work");
+	assert(woken.execution_token.execution == token.execution, "A wake must bear its seed generation token");
+	assert(woken.descriptor_index == blocked);
+	assert(woken.dependency_index == seeded.dependencies_start);
+	assert(woken.node == seeded.node && woken.incoming == seeded.incoming && woken.dependency == demand);
+	assert(woken.node_version == seeded.node_version && woken.port_version == seeded.port_version,
+		"A wake must bear generation versions, not slot ids");
+	assert(woken.dependency_version == dep_version && woken.mutation_version == dep_version,
+		"A wake must bear the exact published mutation version");
+	assert(woken.phase_version == seed.phase_version && woken.metadata_version == seed.metadata_version);
+	DeltaWorkWake consumed;
+	assert(seed.consume_wake(token, &consumed));
+	assert(consumed.descriptor_index == woken.descriptor_index
+		&& consumed.dependency_index == woken.dependency_index
+		&& consumed.dependency == woken.dependency
+		&& consumed.mutation_version == woken.mutation_version);
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 0, "Consuming the only wake must empty the queue");
+	assert(!seed.consume_wake(token, &consumed), "An empty queue must refuse consumption");
+	assert(seed.count == pre_count && seed.dependency_count == pre_dependencies,
+		"Queue observation must not rewrite descriptors or dependencies");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_wake_unrelated_node_publish_enqueues_nothing() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	usz pre_count = seed.count;
+	usz pre_dependencies = seed.dependency_count;
+	assert(journal.begin());
+	delta_net_abstract_machine::net_mutation_touch_node(&net, seeded.node);
+	net.nodes.get_ref(seeded.node).agent.practical.semantic_id = 7;
+	assert(journal.finish(true));
+	WakeQueueDrain drain_state = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &drain_state));
+	assert(drain_state.delivered == 1, "The unrelated publication must still deliver");
+	assert(journal.pending_count == 0);
+	usz wakes = 0;
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 0, "A node-kind publication must not wake port-dependency waiters");
+	DeltaWorkWake rejected;
+	assert(!seed.wake(token, 0, &rejected) && !seed.consume_wake(token, &rejected));
+	assert(seed.count == pre_count && seed.dependency_count == pre_dependencies);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_wake_duplicate_delivery_deduplicates() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	DeltaWorkDependency edge;
+	assert(seed.dependency(token, seeded.dependencies_start, &edge));
+	wake_publish_delta(&net, &journal, edge.port, 1);
+	WakeQueueDrain drain_state = { .seed = &seed };
+	assert(journal.drain(&wake_dup_sink, &drain_state));
+	assert(drain_state.delivered == 1);
+	usz wakes = 0;
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 1, "Delivering the same mutation twice must not duplicate the wake");
+	DeltaWorkWake consumed;
+	assert(seed.consume_wake(token, &consumed));
+	assert(!seed.consume_wake(token, &consumed), "A deduplicated wake must consume exactly once");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_wake_refused_drain_retries_without_loss() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	DeltaWorkDependency edge;
+	assert(seed.dependency(token, seeded.dependencies_start, &edge));
+	wake_publish_delta(&net, &journal, edge.port, 1);
+	WakeQueueDrain drain_state = { .seed = &seed, .refuse_first = true };
+	assert(!journal.drain(&wake_queue_sink, &drain_state),
+		"Refusing delivery must fail the drain");
+	assert(journal.pending_count != 0 && !journal.active,
+		"Refused delivery must retain pending records for retry");
+	usz wakes = 0;
+	assert(!seed.wakes_registered(token, &wakes),
+		"The queue must stay unobservable while delivery is still pending");
+	WakeQueueDrain retry = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &retry));
+	assert(journal.pending_count == 0);
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 1, "Retry must yield exactly the refused wake: no loss, no replay");
+	DeltaWorkWake consumed;
+	assert(seed.consume_wake(token, &consumed));
+	assert(consumed.dependency == edge.port);
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 0);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_wake_stale_drift_prunes_and_rejects_consume() @test
+{
+	// Node-version drift: a later node publication invalidates the queued wake.
+	Net net_a;
+	SeedCredit credit_a = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal_a;
+	DeltaWorkSeed seed_a;
+	wake_queue_setup(&net_a, &credit_a, &journal_a, &seed_a);
+	defer seed_a.deinit();
+	defer journal_a.deinit();
+	defer net_a.free();
+	DeltaWorkToken token_a = seed_a.issued;
+	usz blocked_a = wake_blocked_descriptor(&seed_a, token_a);
+	DeltaWorkDescriptor seeded_a;
+	assert(seed_a.lookup(token_a, blocked_a, &seeded_a));
+	DeltaWorkDependency edge_a;
+	assert(seed_a.dependency(token_a, seeded_a.dependencies_start, &edge_a));
+	usz pre_count_a = seed_a.count;
+	usz pre_dependencies_a = seed_a.dependency_count;
+	wake_publish_delta(&net_a, &journal_a, edge_a.port, 1);
+	WakeQueueDrain drain_a = { .seed = &seed_a };
+	assert(journal_a.drain(&wake_queue_sink, &drain_a));
+	usz wakes_a = 0;
+	assert(seed_a.wakes_registered(token_a, &wakes_a));
+	assert(wakes_a == 1);
+	assert(journal_a.begin());
+	delta_net_abstract_machine::net_mutation_touch_node(&net_a, seeded_a.node);
+	net_a.nodes.get_ref(seeded_a.node).agent.practical.semantic_id = 9;
+	assert(journal_a.finish(true));
+	WakeQueueDrain drift_a = { .seed = &seed_a };
+	assert(journal_a.drain(&wake_queue_sink, &drift_a));
+	assert(seed_a.wakes_registered(token_a, &wakes_a));
+	assert(wakes_a == 0, "A wake whose node version drifted must be pruned before observation");
+	DeltaWorkWake rejected_a;
+	assert(!seed_a.consume_wake(token_a, &rejected_a), "A stale wake must not be consumable");
+	assert(!seed_a.wake(token_a, 0, &rejected_a));
+	assert(seed_a.count == pre_count_a && seed_a.dependency_count == pre_dependencies_a,
+		"Pruning a stale wake must leave descriptors and dependencies unchanged");
+	assert(delta_net_abstract_machine::validate_net(&net_a));
+	// Generation reuse: erasing the watched dependency port retires its
+	// generation, so the queued wake can no longer resolve and is pruned.
+	Net net_b;
+	SeedCredit credit_b = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal_b;
+	DeltaWorkSeed seed_b;
+	wake_queue_setup(&net_b, &credit_b, &journal_b, &seed_b);
+	defer seed_b.deinit();
+	defer journal_b.deinit();
+	defer net_b.free();
+	DeltaWorkToken token_b = seed_b.issued;
+	usz blocked_b = wake_blocked_descriptor(&seed_b, token_b);
+	DeltaWorkDescriptor seeded_b;
+	assert(seed_b.lookup(token_b, blocked_b, &seeded_b));
+	DeltaWorkDependency edge_b;
+	assert(seed_b.dependency(token_b, seeded_b.dependencies_start, &edge_b));
+	usz pre_count_b = seed_b.count;
+	usz pre_dependencies_b = seed_b.dependency_count;
+	wake_publish_delta(&net_b, &journal_b, edge_b.port, 1);
+	WakeQueueDrain drain_b = { .seed = &seed_b };
+	assert(journal_b.drain(&wake_queue_sink, &drain_b));
+	usz wakes_b = 0;
+	assert(seed_b.wakes_registered(token_b, &wakes_b));
+	assert(wakes_b == 1);
+	assert(journal_b.begin());
+	delta_net_abstract_machine::net_mutation_touch_port(&net_b, edge_b.port);
+	net_b.ports.erase(edge_b.port);
+	assert(journal_b.finish(true));
+	WakeQueueDrain erased_b = { .seed = &seed_b };
+	assert(journal_b.drain(&wake_queue_sink, &erased_b));
+	assert(seed_b.wakes_registered(token_b, &wakes_b));
+	assert(wakes_b == 0, "A wake on a retired dependency generation must be pruned");
+	DeltaWorkWake rejected_b;
+	assert(!seed_b.consume_wake(token_b, &rejected_b), "A generation-stale wake must not be consumable");
+	assert(seed_b.count == pre_count_b && seed_b.dependency_count == pre_dependencies_b,
+		"Pruning a generation-stale wake must leave seed results unchanged");
+}
+
+fn void work_wake_bounded_exhaustion_refuses_and_refunds() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	DeltaWorkDependency edge;
+	assert(seed.dependency(token, seeded.dependencies_start, &edge));
+	usz admitted = credit.used;
+	credit.limit = admitted;
+	wake_publish_delta(&net, &journal, edge.port, 1);
+	WakeQueueDrain drain_state = { .seed = &seed };
+	assert(!journal.drain(&wake_queue_sink, &drain_state),
+		"Wake admission without workspace credit must refuse");
+	assert(seed.failure == DELTA_REDUCTION_METADATA_LIMIT,
+		"Bounded wake capacity exhaustion must fail explicitly");
+	assert(credit.used == admitted, "Refused wake admission must retain no partial allocation");
+	assert(journal.pending_count != 0, "Exhaustion refusal must retain pending records for retry");
+	credit.limit = 8 * 1024 * 1024;
+	WakeQueueDrain retry = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &retry));
+	usz wakes = 0;
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 1, "Retry with restored credit must enqueue exactly the refused wake");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_wake_fifo_consume_and_discard() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	DeltaWorkDependency first_edge;
+	assert(seed.dependency(token, seeded.dependencies_start, &first_edge));
+	DeltaWorkDependency second_edge;
+	assert(seed.dependency(token, seeded.dependencies_start + 1, &second_edge));
+	usz pre_count = seed.count;
+	usz pre_dependencies = seed.dependency_count;
+	wake_publish_delta(&net, &journal, first_edge.port, 1);
+	WakeQueueDrain first_drain = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &first_drain));
+	wake_publish_delta(&net, &journal, second_edge.port, 5);
+	WakeQueueDrain second_drain = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &second_drain));
+	usz wakes = 0;
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 2, "Two affected dependencies must queue two wakes");
+	DeltaWorkWake head;
+	assert(seed.wake(token, 0, &head));
+	assert(head.dependency == first_edge.port, "Queue order must follow publication order");
+	DeltaWorkWake tail;
+	assert(seed.wake(token, 1, &tail));
+	assert(tail.dependency == second_edge.port);
+	assert(!tail.runnable && tail.coordinator_update);
+	DeltaWorkWake consumed;
+	assert(seed.consume_wake(token, &consumed));
+	assert(consumed.dependency == first_edge.port, "Consume must take the oldest wake first");
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 1);
+	assert(seed.wake(token, 0, &head));
+	assert(head.dependency == second_edge.port);
+	assert(seed.discard_wakes(token));
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 0, "Discard must empty the queue without consuming");
+	assert(!seed.consume_wake(token, &consumed));
+	assert(seed.count == pre_count && seed.dependency_count == pre_dependencies,
+		"FIFO consume and discard must not rewrite descriptors or dependencies");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
