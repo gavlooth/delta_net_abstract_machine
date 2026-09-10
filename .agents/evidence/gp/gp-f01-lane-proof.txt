@@ -1,0 +1,90 @@
+GP-F01 — Lane and service-thread accounting for the bounded CPU worker
+pool.
+
+Scope: accounting only. This records who runs, how many helper lanes exist,
+which lane commits which stripe, and where the coordinator takes its
+allocation-service turns. It is NOT a CPU-scaling or throughput result;
+CMS-6 (CPU performance acceptance) remains open, and checked counters do
+not imply whole-process heap accounting or Vulkan performance acceptance.
+
+Explicit lane roles (never inferred from thread ids):
+- `DeltaCpuLaneRole` (`src/delta_cpu.c3`) is `{ CPU_LANE_COORDINATOR,
+  CPU_LANE_WORKER }`. Role is carried explicitly on each record: the pool
+  slot is `DeltaCpuLaneCounters[257] lanes` (index `257` reserved for the
+  coordinator), worker records carry `DeltaCpuWorker{ .used, .role, .lane }`,
+  and every work bag is initialized with its explicit worker role.
+- Coordinator lane = slot at index `pool.workers.len` (the first slot after
+  the last worker), so worker 0 is never the coordinator. Worker `i` owns
+  `lanes[i]` and `worker.lane == i`, assigned at pool start (`worker.role =
+  CPU_LANE_WORKER`, `worker.lane = index`). `DeltaCpuPool.service_turn` is
+  the coordinator's own rotation state, not a thread identity.
+
+Per-lane counters: `DeltaCpuLaneCounters{ waves_coordinated,
+stripes_committed, waits_joined }`.
+- `waves_coordinated` is incremented on the coordinator slot only, once per
+  admitted wave (`pool.lanes[pool.workers.len].waves_coordinated++`).
+- `stripes_committed` is incremented by a worker for each job it completes
+  in its own lane; a lane that never commits stays at zero even if the
+  worker thread was started.
+- `waits_joined` is incremented by the joining worker at the completion
+  barrier (the last participant signals `completed` and records the join).
+
+Service-turn rotation and single-site fairness: `delta_cpu_service_yield`
+is the one fairness helper (replacing previously duplicated threshold
+predicates) and is consulted at both decision points — batch enlargement
+and wave admission. `pool.service_turn = (pool.service_turn + 1) % 3`
+rotates the coordinator's service turn at each wave, so growing a batch
+cannot enlarge the coordinator fairness interval between admin rules,
+preparations and waves. A fairness yield increments `fairness_yields`
+once, at the single yielding site.
+
+Public serial reference vs test-only diagnostic lane:
+- Public `delta_reduce_net_cpu` delegates to `delta_reduce_net_cpu_internal(…,
+  diagnostic_cpu1 = false)`. With `workers == 1` it returns the unchanged
+  serial `delta_reduce_net` before any pool starts: no pool, no helper lane,
+  zero CPU counters. `--threads 1` therefore remains the serial reference.
+- Test-only `delta_reduce_net_cpu_diagnostic` delegates with `diagnostic_cpu1
+  = true` and runs the SAME worker loop with exactly one helper lane plus the
+  coordinator at N=1, without changing any public route (never reachable
+  from the CLI). It exists so lane roles, bag drain and the join barrier are
+  exercisable at N=1.
+
+Exported counters: `DeltaCpuCounters` gains `coordinator_waves`, `lanes_used`
+and `fairness_yields` (alongside the existing `workers_started`,
+`workers_used`, `bag_full_drops`). `lanes_used` counts the coordinator plus
+every worker lane that actually committed stripes (`workers_started` is the
+truthful started-thread count, `workers_used` the joined count):
+- `result.cpu.coordinator_waves = (uint)pool.lanes[pool.workers.len].waves_coordinated`
+- `result.cpu.lanes_used = 1` then `++` for each worker whose lane has
+  `stripes_committed != 0`.
+
+Evidence numbers (test `cpu_lane_serial_and_parallel_loops_agree`, covering
+all three routes on the same six-branch collector):
+- serial `--threads 1`: `workers_started == 0` and `lanes_used == 0`
+  (pure serial reference).
+- diagnostic CPU1 single helper: `workers_started == 1`,
+  `lanes_used == 2` (one helper + the coordinator), `coordinator_waves > 0`,
+  `rewrites == 6`, `steps == 6`.
+- parallel 4 workers: `workers_started == 4`, `rewrites == 6`.
+- All three routes report `DELTA_REDUCTION_DONE`, reduce the same six
+  collector values, and validate their nets.
+
+Verification results:
+- `cpu_` filter: 7 passed, 0 failed.
+- `node_interaction_`: 59 passed, 0 failed.
+- `runtime_contract_`: 94 passed, 0 failed.
+- Memcheck `cpu_`: exit 0, zero errors, 367,580 allocations matched by
+  367,580 frees, 0 bytes in use at exit.
+- Full assurance: 319 passed, 0 failed, differential comparison plus
+  stateful campaigns (arithmetic, effect_abort, effect_multi,
+  effect_parallel, storage_string, storage_record) passed;
+  "assurance: all checks passed".
+
+Evidence raw files: `gp-f01-lane-proof.txt` (this file),
+`gp-f01-identity.txt`. The test/assurance/Memcheck counts above were
+verified in-session; no separate raw-output files are preserved for this
+package.
+
+Scope note: these are administrative lane counters (who ran, who committed,
+who joined, where fairness was taken) — not a scaling claim. CMS-6 remains
+open and GP-F03 through GP-J remain unimplemented/unaccepted.

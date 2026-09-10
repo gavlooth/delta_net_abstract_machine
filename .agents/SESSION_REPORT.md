@@ -4776,3 +4776,113 @@ Signature: `openai-codex/gpt-6-astra`
   admission alone. No running validation job or external blocker remains.
 
 Signature: `openai-codex/gpt-6-astra`
+
+## 2026-09-11 — GP-F01 lane and service-thread accounting
+
+- Objective: GP-F01 define the calling thread's role, actual helper count and
+  allocation-service fairness for the bounded CPU worker pool.
+- Changed files: `src/delta_cpu.c3` (explicit
+  `DeltaCpuLaneRole`{`CPU_LANE_COORDINATOR`, `CPU_LANE_WORKER`} and per-lane
+  `DeltaCpuLaneCounters`{`waves_coordinated`, `stripes_committed`,
+  `waits_joined`} records, coordinator lane = the slot after the last worker,
+  `DeltaCpuCounters` gains `coordinator_waves`, `lanes_used`,
+  `fairness_yields` and `bag_full_drops`, single-site
+  `delta_cpu_service_yield` fairness helper replacing the duplicated
+  threshold predicates, and `delta_reduce_net_cpu_internal(...,
+  diagnostic_cpu1)` with the public `delta_reduce_net_cpu` wrapper plus the
+  test-only `delta_reduce_net_cpu_diagnostic`);
+  `test/node_interaction_test.c3`
+  (`cpu_lane_serial_and_parallel_loops_agree` covering all three routes on
+  the same six-branch collector). No public route change: `--threads 1`
+  remains the unchanged serial reference.
+- Commands: `/home/heefoo/.c3/c3c test --test-filter cpu_`; `--test-filter
+  node_interaction_`; `--test-filter runtime_contract_`; Valgrind Memcheck
+  (`--leak-check=full`) on the `cpu_` filter; `bash scripts/run-assurance.sh`.
+- Verification: `cpu_` passed 7, 0 failed; `node_interaction_` passed 59, 0
+  failed; `runtime_contract_` passed 94, 0 failed. Memcheck `cpu_` exit 0,
+  zero errors, 367,580 allocations matched by 367,580 frees, 0 bytes in use
+  at exit. Final-tree assurance passed 319, 0 failed, plus differential
+  comparison and all mandatory stateful categories (arithmetic,
+  effect_abort, effect_multi, effect_parallel, storage_string,
+  storage_record); "assurance: all checks passed". Observed test numbers:
+  serial `--threads 1` `workers_started == 0` and `lanes_used == 0`;
+  diagnostic CPU1 `workers_started == 1`, `lanes_used == 2`,
+  `coordinator_waves > 0`, `rewrites == 6`, `steps == 6`; parallel 4 workers
+  `workers_started == 4`, `rewrites == 6`; all three routes
+  `DELTA_REDUCTION_DONE` on the same six values with validated nets.
+- Negative memory: a first attempt at the lane edit corrupted
+  `src/delta_cpu.c3`; it was reverted from the parent revision before the
+  clean redo, and no partial implementation was kept. Roles are explicit on
+  each record and never inferred from thread ids; the CPU1 diagnostic is
+  test-only and never reachable from the CLI. No quota increase, test
+  deletion, or semantic exception was used.
+- Coverage: GP-F01 accepted, **43/80 roadmap packages (53.8%)** — GP-D01
+  through GP-D09, GP-E01 through GP-E07, and GP-F01. GP-F02 through GP-J
+  remain unimplemented/unaccepted. Administrative lane counters only, not a
+  scaling or throughput result (CMS-6 remains open).
+- Evidence: `.agents/evidence/gp/gp-f01-lane-proof.txt` and
+  `gp-f01-identity.txt` preserve scope, role/counter definitions, verified
+  numbers, configurations and source identities (raw command outputs were
+  verified in-session; no separate raw-output files are preserved for this
+  package). No temporary instrumentation remains.
+- Checkpoint/next: GP-F02 Introduce bounded worker-local work bags. Do not
+  claim CPU scaling, throughput, Vulkan benefit or full backend acceptance
+  from lane accounting alone. No running validation job or external blocker
+  remains.
+
+Signature: openai-codex/gpt-6-astra
+
+## 2026-09-11 — GP-F02 bounded worker-local work bags
+
+- Objective: GP-F02 introduce bounded worker-local work bags queueing owned
+  descriptors over the pool-owned admitted job array, before any stealing.
+- Changed files: `src/delta_cpu.c3` (`DeltaCpuWorkBag`{`slots`, `len`,
+  `lane`, `role`} with init/enqueue/dequeue/dispose, one pool-owned
+  `bag_slots` index array admitted at pool start and sliced per lane,
+  round-robin wave distribution into bags, each worker draining only its own
+  lane bag, and bag-record plus index bytes charged in the
+  `delta_reduce_net_cpu` pool byte formula); `test/node_interaction_test.c3`
+  (`cpu_bag_enqueue_dequeue_dispose_charged_bounds`,
+  `cpu_bag_over_capacity_refuses_without_loss`); `test/stable_slot_c07_c08_test.c3`
+  (C08 workspace pool-byte expectation extended with
+  `2 * DeltaCpuWorkBag::size + 2 * usz::size`).
+- Commands: `/home/heefoo/.c3/c3c test --test-filter cpu_`; `--test-filter
+  node_interaction_`; `--test-filter runtime_contract_`; Valgrind Memcheck
+  (`--leak-check=full`) on the `cpu_` filter and on the C08 workspace test;
+  `bash scripts/run-assurance.sh`.
+- Verification: `cpu_` passed 7, 0 failed; `node_interaction_` passed 59, 0
+  failed; `runtime_contract_` passed 94, 0 failed. Memcheck `cpu_` exit 0,
+  zero errors, 367,580 allocations matched by 367,580 frees, 0 bytes in use
+  at exit; Memcheck on the C08 workspace test exit 0, zero errors, 35,009
+  allocations matched by 35,009 frees. Final-tree assurance passed 319, 0
+  failed, plus differential comparison and all mandatory stateful
+  categories; "assurance: all checks passed". Observed test numbers: empty
+  bag refuses dequeue; FIFO serves `11` then `22`; four enqueues fill the
+  caller's storage without allocating and a fifth refuses with `len == 4`;
+  `dispose` empties while the bag remains usable; over capacity (`usz[2]`,
+  third enqueue `9`) refuses with `len == 2` and the admitted `7`, `8`
+  remain in order; a zero-width bag (`storage[:0]`) refuses every enqueue
+  with `len == 0`.
+- Negative memory: charging the bag records and index storage changed the
+  C08 workspace pool-byte identity, so that contract test was updated to the
+  new admitted formula — a contract change matching the added storage, not a
+  re-pin of the old value. Bag storage is admitted once and reused for every
+  wave, enqueue never allocates, and a refusal cannot drop or reorder
+  admitted work; the only observed-refusal path is the counted fail-closed
+  `DELTA_REDUCTION_INVALID_NET`. No quota increase, test deletion, or
+  semantic exception was used.
+- Coverage: GP-F02 accepted, **44/80 roadmap packages (55.0%)** — GP-D01
+  through GP-D09, GP-E01 through GP-E07, and GP-F01/GP-F02. GP-F03 through
+  GP-J remain unimplemented/unaccepted. Local queueing and charging only: no
+  stealing, no local dependent discovery and no allocation-service refill.
+- Evidence: `.agents/evidence/gp/gp-f02-bag-proof.txt` and
+  `gp-f02-identity.txt` preserve scope, bounds, verified numbers,
+  configurations and source identities (raw command outputs were verified
+  in-session; no separate raw-output files are preserved for this package).
+  No temporary instrumentation remains.
+- Checkpoint/next: GP-F03 Drain locally within the admitted quantum. Do not
+  claim CPU scaling, Vulkan benefit or full backend acceptance from bounded
+  local queueing alone. No running validation job or external blocker
+  remains.
+
+Signature: openai-codex/gpt-6-astra

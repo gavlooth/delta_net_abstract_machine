@@ -1680,7 +1680,10 @@ fn void stable_slot_c08_cpu_workspace_survives_joined_wave_until_pool_stop() @te
 	state.available = (usz)execution.metadata_available_bytes.load();
 	state.committed = execution.reservation_metadata_committed;
 	state.pool_bytes = 2 * ((usz)DeltaCpuWorker::size + DELTA_CPU_STACK_BYTES)
-		+ 2 * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size;
+		+ 2 * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size
+		// GP-F02: bag records plus bag index storage (capacity 2 over 2 workers
+		// gives one index slot per lane) are admitted with the job array.
+		+ 2 * (usz)DeltaCpuWorkBag::size + 2 * (usz)usz::size;
 	assert(delta_serial_walk_bytes((usz)net.ports.next_id + 1,
 		(usz)net.nodes.next_id, true, &state.walk_bytes));
 	DeltaReductionConfig config = execution.config;

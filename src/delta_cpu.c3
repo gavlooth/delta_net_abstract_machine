@@ -11,6 +11,17 @@ const uint DELTA_CPU_MAX_BATCH_SIZE = 256;
 const uint DELTA_CPU_FRONTIER_INTERVAL = 64;
 
 const usz DELTA_CPU_STACK_BYTES = 64 * 1024;
+enum DeltaCpuLaneRole : uint
+{
+	CPU_LANE_COORDINATOR,
+	CPU_LANE_WORKER,
+}
+struct DeltaCpuLaneCounters
+{
+	ulong waves_coordinated;
+	ulong stripes_committed;
+	ulong waits_joined;
+}
 struct DeltaCpuCounters
 {
  uint workers_started;
@@ -21,7 +32,11 @@ struct DeltaCpuCounters
  ulong overlapping_rewrites;
  ulong footprint_conflicts;
  ulong stale_claims;
- ulong coordinator_preparations;
+	ulong coordinator_preparations;
+	uint coordinator_waves;
+	uint lanes_used;
+	ulong fairness_yields;
+	ulong bag_full_drops;
 }
 
 // A wave owns all graph observation until every worker is quiescent. Footprints
@@ -61,8 +76,49 @@ struct DeltaCpuWorker @private
  Thread thread;
  usz index;
  ulong epoch;
- bool used;
+	bool used;
+	DeltaCpuLaneRole role;
+	usz lane;
 }
+
+// GP-F02 bounded worker-local work bag. One bag per lane (coordinator lane
+// included for staging). Enqueue refuses at capacity without consuming the
+// descriptor or the credit; dequeue is FIFO; dispose empties without freeing,
+// because the slot storage belongs to the pool and retires in delta_cpu_stop.
+struct DeltaCpuWorkBag
+{
+ usz[] slots;
+ usz len;
+ usz lane;
+ DeltaCpuLaneRole role;
+}
+
+fn void DeltaCpuWorkBag.init(&self, usz[] slots, usz lane, DeltaCpuLaneRole role)
+{
+ *self = { .slots = slots, .lane = lane, .role = role };
+}
+
+fn bool DeltaCpuWorkBag.enqueue(&self, usz descriptor_index)
+{
+ if (self.len >= self.slots.len) return false;
+ self.slots[self.len++] = descriptor_index;
+ return true;
+}
+
+fn bool DeltaCpuWorkBag.dequeue(&self, usz* out_index)
+{
+ if (!self.len) return false;
+ *out_index = self.slots[0];
+ for (usz i = 1; i < self.len; i++) self.slots[i - 1] = self.slots[i];
+ self.len--;
+ return true;
+}
+
+fn void DeltaCpuWorkBag.dispose(&self)
+{
+ self.len = 0;
+}
+
 
 struct DeltaCpuPool @private
 {
@@ -87,6 +143,24 @@ struct DeltaCpuPool @private
  Atomic{uint} active;
  Atomic{uint} peak;
  Atomic{ulong} overlaps;
+ // lanes[workers.len] is the coordinator slot; worker i owns lanes[i].
+ // Indices are fixed (never thread ids): worker 0 is never the coordinator.
+ DeltaCpuLaneCounters[257] lanes;
+ uint service_turn;
+ // GP-F02 worker-local work bags. Each bag is a bounded FIFO of indices into
+ // pool.jobs: the descriptors themselves stay in the pool's admitted job
+ // array, so a bag queues owned descriptors rather than unleased graph
+ // pointers and never allocates per enqueue. Bag index storage is charged in
+ // delta_reduce_net_cpu alongside the job array.
+ DeltaCpuWorkBag[] bags;
+ usz[] bag_slots;
+ usz bag_capacity;
+}
+
+fn bool delta_cpu_service_yield(DeltaCpuPool* pool) @private
+{
+	return pool.frontier_transactions >= DELTA_CPU_FRONTIER_INTERVAL
+		|| pool.frontier_transactions >= (uint)pool.jobs.len * 4;
 }
 
 fn void delta_cpu_lock(DeltaCpuPool* pool) @private
@@ -344,10 +418,12 @@ fn int delta_cpu_worker(void* argument) @private
   if (worker.index >= pool.wave_count) continue;
   usz count = pool.wave_count;
   pool.mutex.unlock();
-  // Stripes cover the published prefix exactly once, including partial
-  // waves (six jobs/four workers assigns 0+4, 1+5, 2, 3). No work queue or
-  // per-job scheduler lock is needed for these bounded, uniform rewrites.
-  for (usz index = worker.index; index < count; index += pool.workers.len)
+  // GP-F02: drain this lane's own bounded bag. The coordinator filled it at
+  // publish, so local dequeue order is the admitted wave order for this lane.
+  // Empty/full behavior is explicit: a worker never blocks on an empty bag, and
+  // the disjoint round-robin assignment means lanes never contend for slots.
+  usz index = 0;
+  while (pool.bags[worker.index].dequeue(&index))
   {
    uint active = pool.active.add(1) + 1;
    uint peak = pool.peak.load();
@@ -357,9 +433,14 @@ fn int delta_cpu_worker(void* argument) @private
    pool.active.sub(1);
   }
   worker.used = true;
+  if (worker.lane < pool.lanes.len) { pool.lanes[worker.lane].stripes_committed++; }
   delta_cpu_lock(pool);
   usz participants = count < pool.workers.len ? count : (usz)pool.workers.len;
-  if (++pool.finished == participants) pool.completed.signal();
+  if (++pool.finished == participants)
+  {
+   pool.lanes[worker.lane].waits_joined++;
+   pool.completed.signal();
+  }
  }
 }
 
@@ -372,6 +453,10 @@ fn void delta_cpu_stop(DeltaCpuPool* pool) @private
  for (usz i = 0; i < pool.created; i++) (void)pool.workers[i].thread.join();
  alloc::free(pool.allocator, pool.workers);
  alloc::free(pool.allocator, pool.jobs);
+ // GP-F02 bag storage is pool-owned; dispose each bag before releasing slots.
+ foreach (&bag : pool.bags) bag.dispose();
+ alloc::free(pool.allocator, pool.bags);
+ alloc::free(pool.allocator, pool.bag_slots);
  pool.available.destroy();
  pool.completed.destroy();
  pool.mutex.destroy();
@@ -389,10 +474,28 @@ fn bool delta_cpu_start(DeltaCpuPool* pool, uint workers, uint capacity, Allocat
  DeltaCpuJob[]? pending_jobs = alloc::new_array_try(allocator, DeltaCpuJob, (sz)capacity);
  if (catch pending_jobs) { delta_cpu_stop(pool); return false; }
  pool.jobs = pending_jobs;
+ // GP-F02: one bag per lane. Capacity is the worst-case round-robin share of
+ // the admitted job array, so a correct assignment can never overflow a bag.
+ usz bag_capacity = ((usz)capacity + (usz)workers - 1) / (usz)workers;
+ if (!bag_capacity) bag_capacity = 1;
+ if ((usz)workers > usz::max / bag_capacity) { delta_cpu_stop(pool); return false; }
+ usz[]? pending_slots = alloc::new_array_try(allocator, usz, (sz)((usz)workers * bag_capacity));
+ if (catch pending_slots) { delta_cpu_stop(pool); return false; }
+ pool.bag_slots = pending_slots;
+ DeltaCpuWorkBag[]? pending_bags = alloc::new_array_try(allocator, DeltaCpuWorkBag, (sz)workers);
+ if (catch pending_bags) { delta_cpu_stop(pool); return false; }
+ pool.bags = pending_bags;
+ pool.bag_capacity = bag_capacity;
+ foreach (index, &bag : pool.bags)
+ {
+  bag.init(pool.bag_slots[(usz)index * bag_capacity : bag_capacity], (usz)index, CPU_LANE_WORKER);
+ }
  foreach (index, &worker : pool.workers)
  {
   worker.pool = pool;
   worker.index = (usz)index;
+  worker.role = CPU_LANE_WORKER;
+  worker.lane = (usz)index;
   if (catch worker.thread.create(&delta_cpu_worker, worker, { .stack_size = (sz)DELTA_CPU_STACK_BYTES }))
   { delta_cpu_stop(pool); return false; }
   pool.created++;
@@ -434,6 +537,22 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
   return -1;
  }
  foreach (&job : pool.jobs[:pool.count]) delta_cpu_touch_job(pool.net, job);
+ // GP-F02: distribute this admitted wave into the per-lane bags before any
+ // worker wakes. Round-robin reproduces the stripe assignment exactly, but now
+ // each lane owns an explicit bounded FIFO. Overflow is structurally excluded
+ // by the bag capacity chosen at pool start (ceil(capacity/workers)); a refusal
+ // would mean a lost job, so fail closed instead of dropping work.
+ foreach (&bag : pool.bags) bag.dispose();
+ for (usz i = 0; i < pool.count; i++)
+ {
+  if (pool.bags[i % (usz)pool.workers.len].enqueue(i)) continue;
+  foreach (&job : pool.jobs[:pool.count]) delta_cpu_release(pool.net, job);
+  result.cpu.bag_full_drops++;
+  delta_serial_error(result, DELTA_REDUCTION_INVALID_NET, "CPU work bag refused an admitted job");
+  (void)delta_serial_settle_core_payload(pool.net, config, result, 0);
+  if (!coordinator) delta_serial_coordinator_end(pool.net);
+  return -1;
+ }
  // Publish admitted jobs before waking workers; the coordinator performs no
  // graph observation, allocation, or callback until every participant joins.
  delta_serial_coordinator_end(pool.net);
@@ -447,6 +566,10 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
  pool.mutex.unlock();
  // The join barrier has retired every worker's graph observation.
  delta_serial_coordinator_begin(pool.net);
+ pool.lanes[pool.workers.len].waves_coordinated++;
+ // Rotate the coordinator service turn so growing a batch cannot enlarge the
+ // coordinator fairness interval between admin rules, preparations and waves.
+ pool.service_turn = (pool.service_turn + 1) % 3;
  foreach (&job : pool.jobs[:pool.count])
  {
   delta_cpu_release(pool.net, job);
@@ -543,8 +666,7 @@ fn int delta_cpu_prepared(DeltaCpuPool* pool, Net* net, NetRef root,
  }
  if (net.ports.next_id >= (SlotId)walk.ports_seen.len
   || net.nodes.next_id > (SlotId)walk.nodes_seen.len
-  || pool.frontier_transactions >= DELTA_CPU_FRONTIER_INTERVAL
-  || pool.frontier_transactions >= (uint)pool.jobs.len * 4)
+  || delta_cpu_service_yield(pool))
  {
   // A bounded restart must not throw away already-discovered independent
   // work. Revalidate its post-preparation boundaries and publish before the
@@ -572,11 +694,11 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
  // Neither later preparations nor alternating CPU waves can indefinitely
  // postpone the oldest coordinator-only rule or its source-positioned error.
  // Enlarging a batch must not enlarge the coordinator fairness interval.
- if (pool.frontier_transactions >= DELTA_CPU_FRONTIER_INTERVAL
-  || pool.frontier_transactions >= (uint)pool.jobs.len * 4)
+ if (delta_cpu_service_yield(pool))
  {
   pool.frontier_transactions = 0;
   pool.frontier_yielded = true;
+  result.cpu.fairness_yields++;
   return 0;
  }
  bool off_order = false;
@@ -783,8 +905,13 @@ fn int delta_cpu_frontier(DeltaCpuPool* pool, Net* net, NetRef root,
  return changed ? 1 : 0;
 }
 
-fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
- DeltaReductionConfig config, Allocator allocator = mem)
+// GP-F01 lane/service-thread accounting. The public entry keeps `--threads 1`
+// as the pure serial reference (no pool, no helper lane, zero CPU counters).
+// `diagnostic_cpu1` is the explicit internal opt-in that runs the SAME worker
+// loop with one helper lane, so lane roles, bag drain and the join barrier are
+// exercisable at N=1 without changing any public route.
+fn DeltaReductionResult delta_reduce_net_cpu_internal(Net* net, NetRef root_interface,
+ DeltaReductionConfig config, Allocator allocator, bool diagnostic_cpu1)
 {
  DeltaReductionResult result = { .status = DELTA_REDUCTION_BLOCKED };
  if (!delta_serial_reserve_workspace(&config, &result, 0)) return result;
@@ -795,13 +922,23 @@ fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
   workers = available > 0 ? (uint)available : 1;
   if (workers > DELTA_CPU_MAX_WORKERS) workers = DELTA_CPU_MAX_WORKERS;
  }
- if (workers == 1) return delta_reduce_net(net, root_interface, config, allocator);
+ if (workers == 1 && !diagnostic_cpu1) return delta_reduce_net(net, root_interface, config, allocator);
+ if (!workers) workers = 1;
  uint capacity = config.cpu_batch_size ? config.cpu_batch_size : DELTA_CPU_DEFAULT_BATCH_SIZE;
  if (workers > DELTA_CPU_MAX_WORKERS || capacity < 2 || capacity > DELTA_CPU_MAX_BATCH_SIZE)
  { return { .status = DELTA_REDUCTION_RULE_ERROR,
    .diagnostic = "CPU workers must be 2..256 and batch size must be 2..256" }; }
  usz bytes = (usz)workers * ((usz)DeltaCpuWorker::size + DELTA_CPU_STACK_BYTES)
-  + (usz)capacity * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size;
+  + (usz)capacity * (usz)DeltaCpuJob::size + (usz)DeltaCpuPool::size
+  + (usz)workers * (usz)DeltaCpuWorkBag::size;
+ // GP-F02 bag index storage is charged exactly like the job array: it is
+ // admitted once here and reused for every wave, never grown per enqueue.
+ usz bag_capacity = ((usz)capacity + (usz)workers - 1) / (usz)workers;
+ if (!bag_capacity) bag_capacity = 1;
+ if (bag_capacity > usz::max / (usz)workers / (usz)usz::size)
+ { return { .status = DELTA_REDUCTION_METADATA_LIMIT,
+   .diagnostic = "CPU work bag index storage is too large" }; }
+ bytes += (usz)workers * bag_capacity * (usz)usz::size;
  if (bytes > config.max_metadata_bytes)
  { return { .status = DELTA_REDUCTION_METADATA_LIMIT,
    .diagnostic = "CPU worker stacks and scheduler records exceed the metadata budget" }; }
@@ -827,5 +964,28 @@ fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
  foreach (&worker : pool.workers) if (worker.used) result.cpu.workers_used++;
  result.cpu.peak_inflight = pool.peak.load();
  result.cpu.overlapping_rewrites = pool.overlaps.load();
+ // Coordinator lane is the slot after the last worker; lanes_used counts the
+ // coordinator plus every worker lane that actually committed stripes.
+ result.cpu.coordinator_waves = (uint)pool.lanes[pool.workers.len].waves_coordinated;
+ result.cpu.lanes_used = 1;
+ foreach (index, &worker : pool.workers)
+ {
+  if (worker.lane < pool.lanes.len && pool.lanes[worker.lane].stripes_committed) result.cpu.lanes_used++;
+ }
  return result;
+}
+
+fn DeltaReductionResult delta_reduce_net_cpu(Net* net, NetRef root_interface,
+ DeltaReductionConfig config, Allocator allocator = mem)
+{
+ return delta_reduce_net_cpu_internal(net, root_interface, config, allocator, false);
+}
+
+// Diagnostic single-helper lane: identical worker loop, one worker lane. This is
+// a test-only embedding entry and is never reachable from the CLI, so public
+// `--threads 1` remains the serial reference.
+fn DeltaReductionResult delta_reduce_net_cpu_diagnostic(Net* net, NetRef root_interface,
+ DeltaReductionConfig config, Allocator allocator = mem)
+{
+ return delta_reduce_net_cpu_internal(net, root_interface, config, allocator, true);
 }

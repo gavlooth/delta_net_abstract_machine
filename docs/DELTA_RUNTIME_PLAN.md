@@ -883,9 +883,12 @@ and error priorities, GP-D07's exact affected preparation invalidation, GP-D08's
 removal, GP-D09's steady-state execution, GP-E01's practical rule family
 classification, GP-E02's owned practical preparation contract, GP-E03's
 callee-template preparation mechanism, GP-E04's local rewrite and reuse recipes,
-and GP-E05's owned one-lane execution path are accepted
-(GP-D01 through GP-D09, GP-E01, GP-E02, GP-E03, GP-E04, and GP-E05: 40/80 packages, 50.0%);
-GP-E06 through GP-J remain unimplemented/unaccepted.
+GP-E05's owned one-lane execution path, GP-E06's stale-plan and
+partial-allocation fail-closed behavior, GP-E07's admitted FIXED_ARITHMETIC
+family, GP-F01's lane and service-thread accounting, and GP-F02's bounded
+worker-local work bags are accepted
+(GP-D01 through GP-D09, GP-E01 through GP-E07, and GP-F01/GP-F02: 44/80 packages, 55.0%);
+GP-F03 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1280,14 +1283,38 @@ Targets: `delta_cpu.c3`, the proven GP-D/GP-E path, arena reservation services.
 Depends: GP-E07. Exit: adversarially correct local-progress CPU execution, with
 same-scheduler one-lane and public-route controls ready for GP-J.
 
-- [ ] **GP-F01 — Define lane and service-thread accounting.** Specify the
+- [x] **GP-F01 — Define lane and service-thread accounting.** Specify the
   calling thread's role, actual helper count and allocation-service fairness.
   Check: the same worker loop is usable at N=1 and N>1; public `--threads 1`
   remains the serial reference, while the diagnostic CPU1 is clearly separate.
-- [ ] **GP-F02 — Introduce bounded worker-local work bags.** Queue owned
+  Execution evidence: `gp-f01-lane-proof.txt` and `gp-f01-identity.txt` under
+  the GP evidence directory; explicit `DeltaCpuLaneRole`/`DeltaCpuLaneCounters`
+  lane records and the single-site `delta_cpu_service_yield` fairness helper in
+  `src/delta_cpu.c3`, public `delta_reduce_net_cpu` delegating to unchanged
+  serial `delta_reduce_net` at one worker (`workers_started == 0`,
+  `lanes_used == 0`), test-only `delta_reduce_net_cpu_diagnostic` CPU1 lane
+  (`workers_started == 1`, `lanes_used == 2`, `coordinator_waves > 0`,
+  `rewrites == 6`, `steps == 6`) and the parallel 4-worker route
+  (`workers_started == 4`, `rewrites == 6`) all `DELTA_REDUCTION_DONE` on the
+  same six values in `cpu_lane_serial_and_parallel_loops_agree`, with `cpu_`
+  7/0, `node_interaction_` 59/0, `runtime_contract_` 94/0, Memcheck `cpu_`
+  (367,580 allocs==frees, zero errors/live bytes) and 319-test assurance.
+- [x] **GP-F02 — Introduce bounded worker-local work bags.** Queue owned
   descriptors, not unleased pointers or partially constructed subnets.
   Check: local enqueue/dequeue, empty/full behavior and descriptor disposal are
   correct and charged before adding stealing.
+  Execution evidence: `gp-f02-bag-proof.txt` and `gp-f02-identity.txt` under
+  the GP evidence directory; owned `DeltaCpuWorkBag` init/enqueue/dequeue/dispose
+  over a bounded FIFO of indices into the pool-owned admitted job array with
+  fixed per-lane `bag_slots`, refuse-without-loss at capacity, and a counted
+  fail-closed `DELTA_REDUCTION_INVALID_NET` on the impossible-overflow path in
+  `src/delta_cpu.c3`; bag records and index storage charged in the
+  `delta_reduce_net_cpu` pool byte formula with the C08 workspace expectation
+  extended accordingly; `cpu_bag_enqueue_dequeue_dispose_charged_bounds` and
+  `cpu_bag_over_capacity_refuses_without_loss` pass with `cpu_` 7/0,
+  `node_interaction_` 59/0, `runtime_contract_` 94/0, Memcheck `cpu_`
+  (367,580 allocs==frees) and the C08 workspace test (35,009 allocs==frees)
+  both zero errors/live bytes, and 319-test assurance.
 - [ ] **GP-F03 — Drain locally within the admitted quantum.** Allow dependent
   local discovery and practical steps without a global join after each tiny group.
   Check: stop before exhausting reserved slots/bytes/steps or crossing an unproved

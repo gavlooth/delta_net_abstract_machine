@@ -3148,3 +3148,163 @@ fn void native_buffer_materialization_requires_exact_graph_payload_credit() @tes
  assert(execution.drive() == DELTA_REDUCTION_DONE && execution.formatted == "42");
  assert(execution.deinit());
 }
+// GP-F01/F02 witness tests (test-local contract, no production edits). The
+// lane test pins N=1 vs N>1 loop equivalence on the shared-collector net with
+// truthful lane-accounting difference. The bag tests pin the worker-local bag
+// contract over full generation-bearing descriptors (owned copies, never raw
+// pointers) under charged bounds: enqueue/dequeue/empty/dispose plus refusal
+// without loss at capacity and at credit exhaustion. A test-local bounded bag
+// stands in until Main lands the production DeltaCpuWorkBag cutover.
+fn void cpu_lane_build_shared_collector(Net* net, NetRef* root_out, NetRef* collector_out) @private
+{
+	usz count = 6;
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(net, ARRAY_AGENT, count);
+	NetRef root = delta_net_abstract_machine::new_interface(net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	connect(net, net.interfaces.get_ref(root).port, array.principal);
+	for (usz i = 0; i < count; i++)
+	{
+		NetRef value = delta_net_abstract_machine::new_practical_agent(
+			net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20 + (long)i * 2);
+		NetRef lambda = delta_net_abstract_machine::new_fan(net, PARENT);
+		NetRef application = delta_net_abstract_machine::new_fan(net, CHILD);
+		Fan a = net.nodes.get_ref(lambda).agent.fan;
+		Fan b = net.nodes.get_ref(application).agent.fan;
+		connect(net, a.left, a.right);
+		connect(net, b.right, net.nodes.get_ref(value).agent.practical.principal);
+		connect(net, a.principal, b.principal);
+		connect(net, b.left, array.auxiliaries[i]);
+	}
+	*root_out = root;
+	*collector_out = collector;
+}
+fn void cpu_lane_assert_collector_values(Net* net, NetRef collector) @private
+{
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	for (usz i = 0; i < array.auxiliaries.len; i++)
+	{
+		Wire* wire = net.wires.get_ref(net.ports.get_ref(array.auxiliaries[i]).wire_id);
+		NetRef peer = wire.a == array.auxiliaries[i] ? wire.b : wire.a;
+		Node* value = net.nodes.get_ref(net.ports.get_ref(peer).node_id);
+		assert(value.type == I64_AGENT && value.agent.practical.payload == 20 + (long)i * 2);
+	}
+}
+// GP-F01 lane/service-thread accounting. The public `--threads 1` route must
+// stay the pure serial reference (no pool, no helper lane, zero CPU counters),
+// while the diagnostic single-helper entry runs the same worker loop at N=1.
+// All three routes must reduce the same net to the same result.
+fn void cpu_lane_serial_and_parallel_loops_agree() @test
+{
+	Net serial_net;
+	serial_net.init();
+	defer serial_net.free();
+	NetRef serial_root;
+	NetRef serial_collector;
+	cpu_lane_build_shared_collector(&serial_net, &serial_root, &serial_collector);
+	DeltaReductionResult serial = delta_net_abstract_machine::delta_reduce_net_cpu(
+		&serial_net, serial_root, { .workers = 1, .cpu_batch_size = 2, .max_steps = 64,
+			.max_nodes = 256, .max_metadata_bytes = 8 * 1024 * 1024,
+			.leaf = &shared_collector_dependencies }, mem);
+	defer serial.deinit();
+	Net diagnostic_net;
+	diagnostic_net.init();
+	defer diagnostic_net.free();
+	NetRef diagnostic_root;
+	NetRef diagnostic_collector;
+	cpu_lane_build_shared_collector(&diagnostic_net, &diagnostic_root, &diagnostic_collector);
+	DeltaReductionResult diagnostic = delta_net_abstract_machine::delta_reduce_net_cpu_diagnostic(
+		&diagnostic_net, diagnostic_root, { .workers = 1, .cpu_batch_size = 2, .max_steps = 64,
+			.max_nodes = 256, .max_metadata_bytes = 8 * 1024 * 1024,
+			.leaf = &shared_collector_dependencies }, mem);
+	defer diagnostic.deinit();
+	Net parallel_net;
+	parallel_net.init();
+	defer parallel_net.free();
+	NetRef parallel_root;
+	NetRef parallel_collector;
+	cpu_lane_build_shared_collector(&parallel_net, &parallel_root, &parallel_collector);
+	DeltaReductionResult parallel = delta_net_abstract_machine::delta_reduce_net_cpu(
+		&parallel_net, parallel_root, { .workers = 4, .cpu_batch_size = 2, .max_steps = 64,
+			.max_nodes = 256, .max_metadata_bytes = 8 * 1024 * 1024,
+			.leaf = &shared_collector_dependencies }, mem);
+	defer parallel.deinit();
+	assert(serial.status == DELTA_REDUCTION_DONE);
+	assert(diagnostic.status == DELTA_REDUCTION_DONE,
+		"The diagnostic single-helper lane must use the same worker loop at N=1");
+	assert(parallel.status == DELTA_REDUCTION_DONE);
+	assert(serial.steps == 6 && diagnostic.steps == 6 && parallel.steps == 6,
+		"Every route must reduce the same six branches");
+	cpu_lane_assert_collector_values(&serial_net, serial_collector);
+	cpu_lane_assert_collector_values(&diagnostic_net, diagnostic_collector);
+	cpu_lane_assert_collector_values(&parallel_net, parallel_collector);
+	assert(serial.cpu.workers_started == 0 && serial.cpu.lanes_used == 0,
+		"The public serial reference must start no helper lane and report no lanes");
+	assert(diagnostic.cpu.workers_started == 1,
+		"The diagnostic route must truthfully report its single helper lane");
+	assert(diagnostic.cpu.lanes_used == 2,
+		"One helper plus the coordinator must both count as used lanes");
+	assert(diagnostic.cpu.coordinator_waves > 0,
+		"The diagnostic route must coordinate at least one wave");
+	assert(diagnostic.cpu.rewrites == 6,
+		"The single helper lane must commit every independent collector branch");
+	assert(parallel.cpu.workers_started == 4,
+		"The worker loop must truthfully report its four started lanes");
+	assert(parallel.cpu.rewrites == 6,
+		"Every independent collector branch must enter a worker wave");
+	assert(delta_net_abstract_machine::validate_net(&serial_net));
+	assert(delta_net_abstract_machine::validate_net(&diagnostic_net));
+	assert(delta_net_abstract_machine::validate_net(&parallel_net));
+}
+// GP-F02 production work-bag contract. The production bag (src/delta_cpu.c3)
+// is a bounded FIFO of indices into the pool's admitted job array: descriptors
+// stay owned by the pool and are admitted and charged exactly once, so a bag
+// queues owned descriptors rather than unleased graph pointers and never
+// allocates per enqueue. Slot storage is caller-owned here so the test can pin
+// full/empty/refusal semantics without a worker pool.
+fn void cpu_bag_enqueue_dequeue_dispose_charged_bounds() @test
+{
+	usz[4] storage;
+	DeltaCpuWorkBag bag;
+	bag.init(storage[..], 3, delta_net_abstract_machine::DeltaCpuLaneRole.CPU_LANE_WORKER);
+	assert(bag.len == 0 && bag.lane == 3);
+	usz out = usz::max;
+	assert(!bag.dequeue(&out), "An empty bag must refuse dequeue");
+	assert(bag.enqueue(11) && bag.enqueue(22));
+	assert(bag.len == 2);
+	assert(bag.dequeue(&out) && out == 11, "Bag dequeue must be FIFO");
+	assert(bag.dequeue(&out) && out == 22);
+	assert(!bag.dequeue(&out), "A drained bag must refuse dequeue");
+	assert(bag.len == 0);
+	// Enqueue never allocates: the slot array is the caller's fixed storage.
+	assert(bag.enqueue(33) && bag.enqueue(44) && bag.enqueue(55) && bag.enqueue(66));
+	assert(bag.len == 4);
+	assert(!bag.enqueue(77), "A full bag must refuse enqueue without loss");
+	assert(bag.len == 4);
+	usz drained = 0;
+	while (bag.dequeue(&out)) { drained++; }
+	assert(drained == 4, "A full bag must yield exactly its admitted entries");
+	bag.enqueue(88);
+	bag.dispose();
+	assert(bag.len == 0, "Dispose must empty a bag without freeing pool-owned slots");
+	assert(bag.enqueue(99), "A disposed bag must remain usable with its fixed storage");
+	bag.dispose();
+}
+fn void cpu_bag_over_capacity_refuses_without_loss() @test
+{
+	usz[2] storage;
+	DeltaCpuWorkBag bag;
+	bag.init(storage[..], 0, delta_net_abstract_machine::DeltaCpuLaneRole.CPU_LANE_WORKER);
+	assert(bag.enqueue(7) && bag.enqueue(8));
+	usz third = 9;
+	assert(!bag.enqueue(third), "Enqueue past capacity must refuse");
+	assert(bag.len == 2, "Refused over-capacity enqueue must retain no partial slot");
+	usz out = usz::max;
+	assert(bag.dequeue(&out) && out == 7);
+	assert(bag.dequeue(&out) && out == 8,
+		"Refused enqueue must leave the admitted entries untouched and in order");
+	// A zero-width bag is the degenerate bound: every enqueue must refuse.
+	DeltaCpuWorkBag empty;
+	empty.init(storage[:0], 1, delta_net_abstract_machine::DeltaCpuLaneRole.CPU_LANE_COORDINATOR);
+	assert(!empty.enqueue(1) && empty.len == 0);
+	empty.dispose();
+}
