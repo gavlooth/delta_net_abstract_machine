@@ -4548,3 +4548,48 @@ Signature: openai-codex/gpt-6-astra
   running validation job or external blocker remains.
 
 Signature: `openai-codex/gpt-6-astra`
+
+## 2026-09-10 — GP-E03 callee-template preparation mechanism
+
+- Objective: GP-E03 preserve the existing callee-template mechanism.
+- Mechanism: `DeltaCalleeTemplatePlan` struct (execution token, call node,
+  function node, signature index, captures count, type variables count,
+  operands count, total applications, result type, return contract flag, bound
+  type IDs, exact staging bounds of nodes/ports/wires, complete
+  `DeltaPreparationFootprint`, plan status) in `src/net_work_plan.c3`;
+  `delta_callee_template_prepare` (finite Fan application spine bounds and
+  type bindings directly from the immutable executable image, no AST execution
+  or whole-program copies), `delta_callee_template_validate` (call/function
+  liveness, signature bounds, footprint integrity),
+  `delta_callee_template_dispose` (plan reset). Explicit scope:
+  callee-template preparation for `PRACTICAL_NOMINAL_DISPATCH` only. GP-E04
+  through GP-E07 and GP-F through GP-J remain unimplemented/unaccepted.
+- Coverage: GP-E03 accepted, **38/80 roadmap packages (47.5%)** — GP-D01
+  through GP-D09, GP-E01, GP-E02, and GP-E03. GP-E04 through GP-J remain
+  unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter
+  callee_template_` passed 4, 0 failed, 294 skipped;
+  `practical_plan_` passed 4, 0 failed; `practical_classification_` passed 7,
+  0 failed; `work_seed_` passed 65, 0 failed with no regressions.
+  Filtered Valgrind on `callee_template_` passed: exit code 0,
+  144,987 allocations matched by 144,987 frees, zero exit bytes/blocks, zero
+  errors. Final-tree `bash scripts/run-assurance.sh` passed 298, 0 failed,
+  0 skipped, plus differential campaign and all six mandatory stateful
+  categories (arithmetic, effect_abort, effect_multi, effect_parallel,
+  storage_string, storage_record); "assurance: all checks passed".
+- Negative memory: fixture-only repairs in `test/work_seed_test.c3` (no
+  source changes): added a capturing-callee finder so the captures test binds
+  a closure call with auxiliaries > 1, and tolerated an unset
+  `signature.runtime_type` in the return-contract agreement check. No quota
+  increase, test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-e03-template-proof.txt`,
+  `gp-e03-callee-template-raw.txt`, `gp-e03-memcheck-template-raw.txt`,
+  `gp-e03-assurance-raw.txt` and `gp-e03-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: GP-E04 Specify local rewrite and reuse recipes. Do not
+  claim practical ownership beyond nominal dispatch templates, CPU scaling,
+  Vulkan benefit or full backend acceptance from template preparation alone.
+  No running validation job or external blocker remains.
+
+Signature: `openai-codex/gpt-6-astra`

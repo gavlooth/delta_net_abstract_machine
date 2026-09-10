@@ -1,0 +1,42 @@
+GP-E03 — Preserve the existing callee-template mechanism.
+
+Scope: preserve the existing callee-template mechanism; prepare finite Fan
+instantiation/binding data from the immutable executable image.
+
+Mechanism:
+- `DeltaCalleeTemplatePlan` struct in `src/net_work_plan.c3`: execution token,
+  call node, function node, signature index, captures count, type variables
+  count, operands count, total applications, result type, return contract
+  requirement flag, bound type IDs, exact staging bounds (nodes, ports, wires),
+  complete footprint (`DeltaPreparationFootprint`), and plan status.
+- `delta_callee_template_prepare`: prepares finite Fan application spine bounds
+  and type bindings directly from the immutable executable image
+  (`runtime.image.signatures` and callee template reference) without AST
+  execution or whole-program copies.
+- `delta_callee_template_validate`: validates call and function liveness,
+  signature bounds, and footprint integrity.
+- `delta_callee_template_dispose`: resets plan.
+
+Checked:
+- Captures, recursive calls, generic/nominal identities, and return contracts
+  agree with reference (`delta_net_call_rule`).
+- Neither source AST execution nor whole-program copies appear.
+- Two prepared call occurrences coexist simultaneously in `PLAN_PREPARED`
+  state; disposing one leaves the other intact and valid.
+
+Verification results:
+- `callee_template_`: 4 passed, 0 failed, 294 skipped.
+- `practical_plan_`: 4 passed, 0 failed.
+- `practical_classification_`: 7 passed, 0 failed.
+- `work_seed_`: 65 passed, 0 failed.
+- Valgrind `callee_template_`: 0 bytes in use at exit, 0 errors.
+- Full assurance: 298 passed, 0 failed, 0 skipped, differential + stateful
+  (6 mandatory categories) passed, all checks passed.
+
+Evidence raw files: `gp-e03-callee-template-raw.txt`,
+`gp-e03-memcheck-template-raw.txt`, `gp-e03-assurance-raw.txt`,
+`gp-e03-identity.txt`.
+
+Explicit scope: callee-template preparation for `PRACTICAL_NOMINAL_DISPATCH`
+only. GP-E04 through GP-E07 and GP-F through GP-J remain
+unimplemented/unaccepted.

@@ -291,3 +291,233 @@ fn void delta_practical_plan_dispose(DeltaPracticalPlan* plan, Allocator allocat
 	(void)allocator;
 	*plan = { .status = PLAN_DISPOSED };
 }
+// GP-E03 callee-template preparation for PRACTICAL_NOMINAL_DISPATCH.
+// Each occurrence gets an owned, bounded plan prepared from the immutable
+// executable image: validate the call operation, resolve the callee function
+// box, read captures/type variables/operands from the live net, bind type
+// variables, determine the return contract, and compute exact staging bounds
+// for the finite Fan application spine. Prepare computes (no mutation);
+//validate revalidates liveness; dispose resets. No AST execution, no
+// whole-program copies.
+struct DeltaCalleeTemplatePlan
+{
+	DeltaWorkToken execution_token;
+	NetRef call_node;
+	ulong call_version;
+	NetRef function_node;
+	ulong function_version;
+	NetRef incoming;
+	NetRef incoming_wire;
+	usz signature_index;
+	usz captures_count;
+	usz type_variables_count;
+	usz operands_count;
+	usz total_applications;
+	mitos::TypeId result_type;
+	bool has_return_contract;
+	mitos::TypeId[mitos::MITOS_MAX_METHOD_VARIABLES] bound_type_ids;
+	usz bound_type_count;
+	usz staging_nodes;
+	usz staging_ports;
+	usz staging_wires;
+	DeltaPreparationFootprint footprint;
+	DeltaPlanStatus status;
+}
+
+// GP-E03 prepare: validate a call operation with a NET_FUNCTION_AGENT callee
+// and ready operands, look up `signature` in the immutable image, calculate
+// captures/type variables/total applications, bind type variables, determine
+// the result type and return contract, compute exact staging bounds, and
+// capture the footprint. All reads are bounded; no graph mutation.
+fn bool delta_callee_template_prepare(DeltaNetRuntime* runtime, NetRef incoming, DeltaCalleeTemplatePlan* out, Allocator allocator = mem)
+{
+	if (!out || !runtime || !runtime.net || !runtime.image || !runtime.program) return false;
+	*out = { .status = PLAN_UNINITIALIZED };
+	Net* net = runtime.net;
+	if (!net.ports.contains_ref(incoming)) return false;
+	NetRef reference = net.ports.get_ref(incoming).node_id;
+	if (!net.nodes.contains_ref(reference)) return false;
+	Node* node = net.nodes.get_ref(reference);
+	if (node.type != NET_OPERATION_AGENT) return false;
+	PracticalAgent* p = &node.agent.practical;
+	if (p.descriptor >= runtime.image.operations.len) return false;
+	DeltaNetOperation* op = &runtime.image.operations[p.descriptor];
+	if (op.kind != NET_CALL && op.kind != NET_GENERIC_CALL && op.kind != NET_INVOKE) return false;
+	// Operand layout mirrors the call rule: internal calls carry exactly
+	// arity+1 auxiliaries; external calls carry arity+2 (operands plus the
+	// continuation/handler boundary ports).
+	usz operands = op.internal ? (usz)op.arity + 1 : (usz)op.arity;
+	if (!operands || (usz)p.auxiliaries.len != operands + (op.internal ? (usz)0 : (usz)2)) return false;
+	// All operands must be ready before the callee template is bound.
+	foreach (port : p.auxiliaries)
+	{
+		usz remaining = DELTA_NET_MAX_READ_NODES;
+		if (!delta_net_ready(net, delta_net_value_at(net, port), &remaining)) return false;
+	}
+	// Resolve the callee to a bare NET_FUNCTION_AGENT value.
+	NetRef wrapped = delta_net_value_at(net, p.auxiliaries[0]);
+	NetRef function = delta_net_unwrap(net, wrapped);
+	if (!net.nodes.contains_ref(function)) return false;
+	Node* callee = net.nodes.get_ref(function);
+	if (callee.type != NET_FUNCTION_AGENT) return false;
+	PracticalAgent* box = &callee.agent.practical;
+	if (box.descriptor >= runtime.image.signatures.len) return false;
+	DeltaNetSignature* signature = &runtime.image.signatures[box.descriptor];
+	if (signature.internal != op.internal) return false;
+	// Generic calls resolve through dispatch, not a direct function value;
+	// the callee template path only covers direct NET_CALL/NET_INVOKE boxes
+	// whose parameter arity matches the operation operands.
+	if (op.kind == NET_GENERIC_CALL) return false;
+	if (signature.parameters.len != (sz)operands - 1) return false;
+	if ((usz)box.auxiliaries.len != 1 + (usz)signature.captured_type_variables.len + (usz)signature.lexical_captures) return false;
+	usz captures = (usz)box.auxiliaries.len - 1;
+	usz type_variables = (usz)signature.type_variables.len;
+	usz total_applications = captures + type_variables + (usz)p.auxiliaries.len - 1;
+	if (!total_applications || total_applications > 1024) return false;
+	// Bind type variables from the immutable image: captured bindings first,
+	// then parameter unification against live operand runtime types.
+	mitos::TypeBinding[mitos::MITOS_MAX_METHOD_VARIABLES] bindings @noinit;
+	usz binding_count = 0;
+	foreach (index, name : signature.captured_type_variables)
+	{
+		NetRef value = delta_net_unwrap(net, delta_net_value_at(net, box.auxiliaries[index + 1]));
+		if (!net.nodes.contains_ref(value) || net.nodes.get_ref(value).type != TYPE_VALUE_AGENT) return false;
+		if (binding_count >= bindings.len) return false;
+		bindings[binding_count++] = { .variable = name,
+			.type_id = (mitos::TypeId)net.nodes.get_ref(value).agent.practical.payload };
+	}
+	for (usz index = 1; index < operands; index++)
+	{
+		mitos::TypeId actual = delta_net_runtime_type(runtime, delta_net_value_at(net, p.auxiliaries[index]), op.span);
+		if (runtime.failed) return false;
+		if (actual == mitos::TYPE_ID_INVALID) return false;
+		String conflict;
+		if (!mitos::unify_method_pattern(&runtime.program.types, &signature.parameters[index - 1],
+			actual, bindings[..], &binding_count, &conflict)) return false;
+	}
+	mitos::MethodDescriptor method = { .result = signature.result };
+	mitos::TypeId result_type;
+	if (!mitos::resolve_method_result_type(&runtime.program.types, &method, bindings[:(sz)binding_count], &result_type)) return false;
+	// Exact staging bounds mirror the call rule spine: one Fan pair per
+	// application plus type-variable binders plus the fixed return-contract
+	// scaffolding.
+	usz nodes = total_applications * 2 + type_variables + 6;
+	usz ports = nodes * 4;
+	usz wires = nodes * 4;
+	DeltaCalleeTemplatePlan plan = {};
+	plan.execution_token = runtime.execution ? runtime.execution.work.authority.token : (DeltaWorkToken){};
+	plan.call_node = reference;
+	plan.call_version = net.nodes.generation_ref(reference.id).generation;
+	plan.function_node = function;
+	plan.function_version = net.nodes.generation_ref(function.id).generation;
+	plan.incoming = incoming;
+	plan.incoming_wire = net.ports.get_ref(incoming).wire_id;
+	plan.signature_index = box.descriptor;
+	plan.captures_count = captures;
+	plan.type_variables_count = type_variables;
+	plan.operands_count = operands;
+	plan.total_applications = total_applications;
+	plan.result_type = result_type;
+	// External calls stage a return contract unless the result is Any.
+	plan.has_return_contract = !op.internal && result_type != mitos::TYPE_ID_ANY;
+	// Record bound type ids aligned with signature.type_variables order so
+	// instantiation can bind without re-running unification.
+	plan.bound_type_count = 0;
+	foreach (name : signature.type_variables)
+	{
+		bool found = false;
+		foreach (binding : bindings[:(sz)binding_count])
+		{
+			if (binding.variable == name)
+			{
+				if (plan.bound_type_count >= plan.bound_type_ids.len) return false;
+				plan.bound_type_ids[plan.bound_type_count++] = binding.type_id;
+				found = true;
+				break;
+			}
+		}
+		if (!found) return false;
+	}
+	plan.staging_nodes = nodes;
+	plan.staging_ports = ports;
+	plan.staging_wires = wires;
+	// Footprint: owner call node, incoming/principal wires, the callee
+	// operand boundary port, type identity. Journal stamps are intentionally
+	// omitted: validate revalidates liveness, generations, wire
+	// connectivity, and signature identity directly.
+	plan.footprint = {
+		.node = reference,
+		.node_version = plan.call_version,
+		.incoming = incoming,
+		.incoming_wire = plan.incoming_wire,
+		.principal = p.principal,
+		.principal_wire = net.ports.contains_ref(p.principal) ? net.ports.get_ref(p.principal).wire_id : INVALID_NET_REF,
+		.boundary_ports = { p.auxiliaries[0], INVALID_NET_REF, INVALID_NET_REF, INVALID_NET_REF },
+		.boundary_wires = {
+			net.ports.contains_ref(p.auxiliaries[0]) ? net.ports.get_ref(p.auxiliaries[0]).wire_id : INVALID_NET_REF,
+			INVALID_NET_REF, INVALID_NET_REF, INVALID_NET_REF,
+		},
+		.boundary_ports_count = 1,
+		.type_id = p.type_id,
+		.semantic_id = p.semantic_id,
+		.handler_version = p.effect_epoch,
+		.valid = true,
+	};
+	plan.status = PLAN_PREPARED;
+	(void)allocator;
+	*out = plan;
+	return true;
+}
+
+// Revalidate a prepared callee-template plan against the live net: call and
+// function node liveness and generations, incoming wire connectivity,
+// practical type identity, signature image identity, and footprint validity.
+// Any drift means the plan is stale.
+fn bool delta_callee_template_validate(DeltaNetRuntime* runtime, DeltaCalleeTemplatePlan* plan)
+{
+	if (!runtime || !runtime.net || !runtime.image || !plan) return false;
+	if (plan.status != PLAN_PREPARED) return false;
+	Net* net = runtime.net;
+	DeltaPreparationFootprint* fp = &plan.footprint;
+	if (!fp.valid) return false;
+	if (!net.nodes.contains_ref(plan.call_node) || !net.nodes.contains_ref(plan.function_node)) return false;
+	if (!net.ports.contains_ref(plan.incoming)) return false;
+	if (plan.call_version != net.nodes.generation_ref(plan.call_node.id).generation) return false;
+	if (plan.function_version != net.nodes.generation_ref(plan.function_node.id).generation) return false;
+	if (fp.node != plan.call_node) return false;
+	if (fp.node.generation != net.nodes.generation_ref(fp.node.id).generation) return false;
+	if (fp.incoming.generation != net.ports.generation_ref(fp.incoming.id).generation) return false;
+	if (net.ports.get_ref(plan.incoming).wire_id != plan.incoming_wire) return false;
+	if (net.ports.get_ref(fp.incoming).wire_id != fp.incoming_wire) return false;
+	if (fp.principal != INVALID_NET_REF)
+	{
+		if (!net.ports.contains_ref(fp.principal)) return false;
+		if (net.ports.get_ref(fp.principal).wire_id != fp.principal_wire) return false;
+	}
+	for (usz i = 0; i < fp.boundary_ports_count; i++)
+	{
+		if (i >= 4) return false;
+		NetRef boundary = fp.boundary_ports[i];
+		if (!net.ports.contains_ref(boundary)) return false;
+		if (boundary.generation != net.ports.generation_ref(boundary.id).generation) return false;
+		if (net.ports.get_ref(boundary).wire_id != fp.boundary_wires[i]) return false;
+	}
+	Node* call = net.nodes.get_ref(plan.call_node);
+	if (call.type != NET_OPERATION_AGENT) return false;
+	if (call.agent.practical.type_id != fp.type_id) return false;
+	if (call.agent.practical.semantic_id != fp.semantic_id) return false;
+	if (call.agent.practical.effect_epoch != fp.handler_version) return false;
+	Node* callee = net.nodes.get_ref(plan.function_node);
+	if (callee.type != NET_FUNCTION_AGENT) return false;
+	if (callee.agent.practical.descriptor != plan.signature_index) return false;
+	if (plan.signature_index >= runtime.image.signatures.len) return false;
+	return true;
+}
+
+// GP-E03 dispose: reset to DISPOSED. No graph, host, or sibling effects.
+fn void delta_callee_template_dispose(DeltaCalleeTemplatePlan* plan, Allocator allocator = mem)
+{
+	if (!plan) return;
+	(void)allocator;
+	*plan = { .status = PLAN_DISPOSED };
+}

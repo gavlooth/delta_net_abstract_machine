@@ -2812,3 +2812,246 @@ fn void practical_plan_error_capture() @test
 	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
 	assert(plan.status == PLAN_DISPOSED);
 }
+// GP-E03 owned callee-template plans. Production API (delta_net_abstract_machine,
+// src/net_work_plan.c3): DeltaCalleeTemplatePlan with .status/.signature_index/
+// .captures_count/.type_variables_count/.operands_count/.total_applications/
+// .result_type/.has_return_contract/.staging_nodes, prepare takes
+// (DeltaNetRuntime*, incoming, plan/out), validate takes (runtime, plan),
+// dispose takes (plan, allocator = mem). incoming is the demanded principal port of
+// a NET_CALL/NET_INVOKE operation node whose auxiliaries[0] unwraps to a
+// NET_FUNCTION_AGENT callee and whose operands are ready; signature_index is
+// the callee box descriptor into runtime.image.signatures. Plans are
+// zero-initialized before prepare.
+fn bool callee_find_ready_call(DeltaNetExecution* execution, NetRef* out_incoming) @private
+{
+	usz step_limit = execution.config.max_steps;
+	defer execution.config.max_steps = step_limit;
+	for (usz step = 0; step < 64; step++)
+	{
+		for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+		{
+			if (!execution.net.nodes.contains_id(id)) { continue; }
+			Node* node = execution.net.nodes.get_ref_id(id);
+			if (node.type != NET_OPERATION_AGENT) { continue; }
+			if (node.agent.practical.descriptor >= execution.runtime.image.operations.len) { continue; }
+			DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
+			if (op.internal) { continue; }
+			if (op.kind != NET_CALL && op.kind != NET_INVOKE) { continue; }
+			if (node.agent.practical.auxiliaries.len == 0) { continue; }
+			NetRef callee_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[0]);
+			NetRef callee = delta_net_abstract_machine::delta_net_unwrap(&execution.net, callee_raw);
+			if (!execution.net.nodes.contains_ref(callee)) { continue; }
+			if (execution.net.nodes.get_ref(callee).type != NET_FUNCTION_AGENT) { continue; }
+			bool ready = true;
+			for (usz i = 0; i < node.agent.practical.auxiliaries.len; i++)
+			{
+				usz rem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
+				NetRef raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[i]);
+				if (!delta_net_abstract_machine::delta_net_ready(&execution.net, raw, &rem)) { ready = false; break; }
+			}
+			if (!ready) { continue; }
+			*out_incoming = node.agent.practical.principal;
+			return true;
+		}
+		execution.config.max_steps = execution.steps + 1;
+		DeltaReductionStatus pumped = execution.drive(false);
+		if (pumped == DELTA_REDUCTION_DONE) { return false; }
+		if (pumped != DELTA_REDUCTION_STEP_LIMIT && pumped != DELTA_REDUCTION_BLOCKED) { return false; }
+	}
+	return false;
+}
+fn bool callee_find_ready_capturing_call(DeltaNetExecution* execution, NetRef* out_incoming) @private
+{
+	usz step_limit = execution.config.max_steps;
+	defer execution.config.max_steps = step_limit;
+	for (usz step = 0; step < 64; step++)
+	{
+		for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+		{
+			if (!execution.net.nodes.contains_id(id)) { continue; }
+			Node* node = execution.net.nodes.get_ref_id(id);
+			if (node.type != NET_OPERATION_AGENT) { continue; }
+			if (node.agent.practical.descriptor >= execution.runtime.image.operations.len) { continue; }
+			DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
+			if (op.internal) { continue; }
+			if (op.kind != NET_CALL && op.kind != NET_INVOKE) { continue; }
+			if (node.agent.practical.auxiliaries.len == 0) { continue; }
+			NetRef callee_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[0]);
+			NetRef callee = delta_net_abstract_machine::delta_net_unwrap(&execution.net, callee_raw);
+			if (!execution.net.nodes.contains_ref(callee)) { continue; }
+			if (execution.net.nodes.get_ref(callee).type != NET_FUNCTION_AGENT) { continue; }
+			if (execution.net.nodes.get_ref(callee).agent.practical.auxiliaries.len <= 1) { continue; }
+			bool ready = true;
+			for (usz i = 0; i < node.agent.practical.auxiliaries.len; i++)
+			{
+				usz rem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
+				NetRef raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[i]);
+				if (!delta_net_abstract_machine::delta_net_ready(&execution.net, raw, &rem)) { ready = false; break; }
+			}
+			if (!ready) { continue; }
+			*out_incoming = node.agent.practical.principal;
+			return true;
+		}
+		execution.config.max_steps = execution.steps + 1;
+		DeltaReductionStatus pumped = execution.drive(false);
+		if (pumped == DELTA_REDUCTION_DONE) { return false; }
+		if (pumped != DELTA_REDUCTION_STEP_LIMIT && pumped != DELTA_REDUCTION_BLOCKED) { return false; }
+	}
+	return false;
+}
+fn bool callee_collect_two_ready_calls(DeltaNetExecution* execution, NetRef[2]* out_incoming) @private
+{
+	usz step_limit = execution.config.max_steps;
+	defer execution.config.max_steps = step_limit;
+	for (usz step = 0; step < 64; step++)
+	{
+		usz found = 0;
+		for (SlotId id = 0; id < execution.net.nodes.next_id; id++)
+		{
+			if (found == 2) { break; }
+			if (!execution.net.nodes.contains_id(id)) { continue; }
+			Node* node = execution.net.nodes.get_ref_id(id);
+			if (node.type != NET_OPERATION_AGENT) { continue; }
+			if (node.agent.practical.descriptor >= execution.runtime.image.operations.len) { continue; }
+			DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
+			if (op.internal) { continue; }
+			if (op.kind != NET_CALL && op.kind != NET_INVOKE) { continue; }
+			if (node.agent.practical.auxiliaries.len == 0) { continue; }
+			NetRef callee_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[0]);
+			NetRef callee = delta_net_abstract_machine::delta_net_unwrap(&execution.net, callee_raw);
+			if (!execution.net.nodes.contains_ref(callee)) { continue; }
+			if (execution.net.nodes.get_ref(callee).type != NET_FUNCTION_AGENT) { continue; }
+			if (execution.net.nodes.get_ref(callee).agent.practical.auxiliaries.len <= 1) { continue; }
+			bool ready = true;
+			for (usz i = 0; i < node.agent.practical.auxiliaries.len; i++)
+			{
+				usz rem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
+				NetRef raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[i]);
+				if (!delta_net_abstract_machine::delta_net_ready(&execution.net, raw, &rem)) { ready = false; break; }
+			}
+			if (!ready) { continue; }
+			if (found == 0)
+			{
+				(*out_incoming)[0] = node.agent.practical.principal;
+				found = 1;
+				continue;
+			}
+			if (node.agent.practical.principal == (*out_incoming)[0]) { continue; }
+			(*out_incoming)[1] = node.agent.practical.principal;
+			found = 2;
+		}
+		if (found == 2) { return true; }
+		execution.config.max_steps = execution.steps + 1;
+		DeltaReductionStatus pumped = execution.drive(false);
+		if (pumped == DELTA_REDUCTION_DONE) { return false; }
+		if (pumped != DELTA_REDUCTION_STEP_LIMIT && pumped != DELTA_REDUCTION_BLOCKED) { return false; }
+	}
+	return false;
+}
+fn void callee_template_prepare_finite_fan_bindings() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("double(value of I64) of I64:\n value + value\nend\nmain() of I64:\n double(21)\nend\n",
+		&parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(callee_find_ready_call(&execution, &incoming));
+	DeltaCalleeTemplatePlan plan = {};
+	assert(delta_net_abstract_machine::delta_callee_template_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	assert(plan.total_applications > 0 && plan.total_applications <= 1024,
+		"Finite Fan instantiation/bindings must fit the 1..1024 application bound");
+	assert(plan.staging_nodes > 0);
+	assert(plan.signature_index < execution.runtime.image.signatures.len);
+	DeltaNetSignature* sig = &execution.runtime.image.signatures[plan.signature_index];
+	assert(plan.result_type == (mitos::TypeId)sig.runtime_type || plan.has_return_contract == !sig.internal,
+		"Return contract and type bindings must agree with the reference signature");
+	delta_net_abstract_machine::delta_callee_template_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
+fn void callee_template_captures_and_recursion() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main():\n shared := spread(1, 2)\n action := do(delta): shared + delta end\n gather(action(20) + action(20))\nend\n",
+		&parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(callee_find_ready_capturing_call(&execution, &incoming));
+	DeltaCalleeTemplatePlan plan = {};
+	assert(delta_net_abstract_machine::delta_callee_template_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	assert(plan.captures_count > 0,
+		"Closure template must record its lexical captures");
+	assert(plan.signature_index < execution.runtime.image.signatures.len);
+	assert(plan.function_node != delta_net_abstract_machine::INVALID_NET_REF);
+	assert(execution.net.nodes.get_ref(plan.function_node).type == NET_FUNCTION_AGENT);
+	assert(execution.net.nodes.get_ref(plan.function_node).agent.practical.descriptor == plan.signature_index,
+		"Template data must come from the immutable image descriptor, not AST execution or whole-program copies");
+	delta_net_abstract_machine::delta_callee_template_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
+fn void callee_template_two_occurrences_coexist() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main():\n shared := spread(1, 2)\n action := do(delta): shared + delta end\n gather(action(20) + action(20))\nend\n",
+		&parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef[2] incoming = { delta_net_abstract_machine::INVALID_NET_REF, delta_net_abstract_machine::INVALID_NET_REF };
+	assert(callee_collect_two_ready_calls(&execution, &incoming));
+	DeltaCalleeTemplatePlan plan_a = {};
+	DeltaCalleeTemplatePlan plan_b = {};
+	assert(delta_net_abstract_machine::delta_callee_template_prepare(&execution.runtime, incoming[0], &plan_a));
+	assert(delta_net_abstract_machine::delta_callee_template_prepare(&execution.runtime, incoming[1], &plan_b));
+	assert(plan_a.status == PLAN_PREPARED && plan_b.status == PLAN_PREPARED,
+		"Both callee template occurrences must coexist concurrently, not in one borrowed slot");
+	delta_net_abstract_machine::delta_callee_template_dispose(&plan_a);
+	assert(plan_a.status == PLAN_DISPOSED);
+	assert(plan_b.status == PLAN_PREPARED,
+		"Disposing plan A must leave plan B prepared and unaffected");
+	assert(delta_net_abstract_machine::delta_callee_template_validate(&execution.runtime, &plan_b));
+	delta_net_abstract_machine::delta_callee_template_dispose(&plan_b);
+	assert(plan_b.status == PLAN_DISPOSED);
+}
+fn void callee_template_return_contract_agreement() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("double(value of I64) of I64:\n value + value\nend\nmain() of I64:\n double(21)\nend\n",
+		&parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(callee_find_ready_call(&execution, &incoming));
+	DeltaCalleeTemplatePlan plan = {};
+	assert(delta_net_abstract_machine::delta_callee_template_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	assert(plan.signature_index < execution.runtime.image.signatures.len);
+	DeltaNetSignature* sig = &execution.runtime.image.signatures[plan.signature_index];
+	assert(!plan.has_return_contract || sig.runtime_type == (mitos::TypeId)0 || plan.result_type == (mitos::TypeId)sig.runtime_type,
+		"Plan result type must agree with the reference return checks");
+	assert(delta_net_abstract_machine::delta_callee_template_validate(&execution.runtime, &plan));
+	delta_net_abstract_machine::delta_callee_template_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}

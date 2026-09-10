@@ -880,11 +880,11 @@ GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
 GP-D03's executable initial work seeding, GP-D04's live versioned dependency
 waiters, GP-D05's affected-work wake propagation, GP-D06's canonicalization
 and error priorities, GP-D07's exact affected preparation invalidation, GP-D08's
-differential notification completeness oracle, GP-D09's steady-state oracle
-removal, GP-E01's practical rule family classification, and GP-E02's owned
-practical preparation contract are accepted
-(GP-D01 through GP-D09, GP-E01, and GP-E02: 37/80 packages, 46.2%);
-GP-E03 through GP-J remain unimplemented/unaccepted.
+removal, GP-E01's practical rule family classification, GP-E02's owned
+practical preparation contract, and GP-E03's callee-template preparation mechanism
+are accepted
+(GP-D01 through GP-D09, GP-E01, GP-E02, and GP-E03: 38/80 packages, 47.5%);
+GP-E04 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1222,10 +1222,16 @@ single-lane equivalence; unsupported families still use their existing net path.
   with no regressions, Memcheck plan pass (140,303 allocs==frees, zero
   errors/live bytes), and 294-test final-tree assurance with differential
   and mandatory stateful campaigns.
-- [ ] **GP-E03 — Preserve the existing callee-template mechanism.** Prepare
+- [x] **GP-E03 — Preserve the existing callee-template mechanism.** Prepare
   finite Fan instantiation/binding data from the immutable executable image.
   Check: captures, recursive calls, generic/nominal identities and return contracts
   agree with reference; neither source AST execution nor whole-program copies appear.
+  Execution evidence: `gp-e03-template-proof.txt` under the GP evidence directory;
+  owned `DeltaCalleeTemplatePlan` records with prepare/validate/dispose in
+  `src/net_work_plan.c3`, 4-case `callee_template_` suite plus
+  practical_plan_/classification and work_seed suites with no regressions,
+  Memcheck template pass (144,987 allocs==frees, zero errors/live bytes),
+  and 298-test final-tree assurance with differential and mandatory stateful campaigns.
 - [ ] **GP-E04 — Specify local rewrite and reuse recipes.** Separate immutable
   observations, staging, writes, newly enabled work and explicit destruction.
   Check: reuse is legal for the exact existing slot/agent state; structural
