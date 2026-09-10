@@ -878,8 +878,9 @@ Status: **implementation in progress**. GP-A and GP-B specification deliverables
 are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
 GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
 GP-D03's executable initial work seeding, GP-D04's live versioned dependency
-waiters, GP-D05's affected-work wake propagation, and GP-D06's canonicalization
-and error priorities are accepted; GP-D07
+waiters, GP-D05's affected-work wake propagation, GP-D06's canonicalization
+and error priorities, and GP-D07's exact affected preparation invalidation
+are accepted; GP-D08
 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
@@ -1151,11 +1152,18 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   assurance with differential and mandatory stateful campaigns. Canonical merge
   precedes decay, pair, commutation; eager demand_index orders left-to-right with
   deterministic first-error precedence; refused commutations seed WORK_BLOCKED
-  with can_commute=false.
-- [ ] **GP-D07 — Invalidate exact affected preparations.** Check captured
+- [x] **GP-D07 — Invalidate exact affected preparations.** Check captured
   versions and complete footprints before reuse. Check: unchanged active nodes
   with rewired boundary ports invalidate the old plan; type/image/handler
   dependencies are not hidden behind node-generation checks alone.
+  Execution evidence: `gp-d07-preparation-proof.txt` under the GP evidence directory;
+  6-case focused `work_preparation_` suite, 6-case `work_priority_`, 7-case
+  `work_wake_`, 8-case `work_waiter_` and 40-case `work_seed_` suites with no
+  regressions, Memcheck preparation pass (289 allocs==frees, zero errors/live
+  bytes), and 273-test final-tree assurance with differential and mandatory
+  stateful campaigns. Footprints carry boundary wire_ids, type/semantic/handler
+  identities and publisher versions; in-place rewires and type drift invalidate
+  while unrelated preparations stay reusable.
 - [ ] **GP-D08 — Differentially verify notification completeness.** In an
   isolated debug oracle, compare maintained admissible work with fresh reference
   discovery at stable boundaries over mutation/adverse schedules. Check: compare

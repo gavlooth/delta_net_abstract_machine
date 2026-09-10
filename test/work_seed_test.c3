@@ -1854,3 +1854,233 @@ fn void work_priority_error_ordering() @test
 	assert(execution.runtime.failed);
 	assert(execution.runtime.diagnostic.message.len > 0);
 }
+
+// GP-D07 preparation invalidation tests. Production API:
+// DeltaPreparationFootprint { node, node_version, incoming, incoming_wire,
+// incoming_port_version, principal, principal_wire, principal_port_version,
+// boundary_ports[4], boundary_wires[4], boundary_port_versions[4],
+// boundary_ports_count, type_id, semantic_id, handler_version, phase_version,
+// metadata_version, valid }, seed.capture_preparation(token, index, &footprint),
+// seed.validate_preparation(token, &footprint), seed.invalidate_preparation(&footprint).
+// A captured preparation records the complete footprint (boundary wire ids,
+// type/handler identities, publisher versions); any covered change must
+// invalidate the old plan while unrelated preparations stay reusable.
+
+fn void work_preparation_capture_records_complete_footprint() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(value).agent.practical.principal);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	DeltaWorkDescriptor descriptor;
+	assert(seed.lookup(token, 0, &descriptor));
+	DeltaPreparationFootprint footprint;
+	assert(seed.capture_preparation(token, 0, &footprint));
+	assert(footprint.valid, "A fresh capture must be valid");
+	assert(footprint.node == descriptor.node, "The footprint must name its descriptor node");
+	assert(footprint.incoming_wire != delta_net_abstract_machine::INVALID_NET_REF,
+		"The footprint must record the incoming boundary wire");
+	assert(footprint.type_id == net.nodes.get_ref(descriptor.node).agent.practical.type_id,
+		"The footprint must record the node type dependency");
+	assert(footprint.phase_version != 0 && footprint.metadata_version != 0,
+		"The footprint must bind live publisher versions");
+	assert(seed.validate_preparation(token, &footprint),
+		"An unchanged preparation must validate");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_preparation_rewired_boundary_invalidates_plan() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	NetRef aux = array.auxiliaries[0];
+	NetRef value_principal = net.nodes.get_ref(value).agent.practical.principal;
+	delta_net_abstract_machine::connect(&net, aux, value_principal);
+	// Spare practical boundary for the later rewire; created after the seed
+	// is captured so init only ever sees the minimal valid demanded graph.
+	NetRef spare = delta_net_abstract_machine::INVALID_NET_REF;
+	PracticalAgent* spare_array = null;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	DeltaPreparationFootprint footprint;
+	assert(seed.capture_preparation(token, 0, &footprint));
+	assert(seed.validate_preparation(token, &footprint));
+	ulong collector_generation = net.nodes.generation_ref(collector.id).generation;
+	ulong aux_generation = aux.generation;
+	spare = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	spare_array = &net.nodes.get_ref(spare).agent.practical;
+	// In-place boundary rewire: the single collector-auxiliary wire is
+	// replaced, preserving node and port generations while changing wire ids.
+	delta_net_abstract_machine::disconnect(&net, net.ports.get_ref(aux).wire_id);
+	delta_net_abstract_machine::connect(&net, aux, spare_array.principal);
+	delta_net_abstract_machine::connect(&net, value_principal, spare_array.auxiliaries[0]);
+	assert(net.nodes.generation_ref(collector.id).generation == collector_generation,
+		"The rewire must preserve the active node generation");
+	assert(net.ports.contains_ref(aux) && aux.generation == aux_generation,
+		"The rewire must preserve the boundary port generation");
+	assert(!seed.validate_preparation(token, &footprint),
+		"An unchanged active node with a rewired boundary port must invalidate its old plan");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_preparation_type_change_invalidates_plan() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(value).agent.practical.principal);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	DeltaPreparationFootprint footprint;
+	assert(seed.capture_preparation(token, 0, &footprint));
+	assert(seed.validate_preparation(token, &footprint));
+	DeltaWorkDescriptor descriptor;
+	assert(seed.lookup(token, 0, &descriptor));
+	ulong node_generation = net.nodes.generation_ref(descriptor.node.id).generation;
+	// In-place type change: the slot generation is preserved, so only a
+	// footprint carrying the type dependency can observe the drift.
+	net.nodes.get_ref(descriptor.node).agent.practical.type_id += 1;
+	assert(net.nodes.generation_ref(descriptor.node.id).generation == node_generation,
+		"The type change must preserve the node generation");
+	assert(!seed.validate_preparation(token, &footprint),
+		"A type dependency change must invalidate the preparation: types are not hidden behind node-generation checks");
+}
+
+fn void work_preparation_metadata_drift_invalidates_plan() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(value).agent.practical.principal);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	DeltaPreparationFootprint footprint;
+	assert(seed.capture_preparation(token, 0, &footprint));
+	assert(footprint.metadata_version == seed.metadata_version,
+		"The capture must bind the live metadata version");
+	assert(seed.validate_preparation(token, &footprint));
+	seed.metadata_version++;
+	assert(!seed.validate_preparation(token, &footprint),
+		"Publisher metadata drift must invalidate the preparation");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_preparation_unaffected_plan_remains_valid() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value_a = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(value_a).agent.practical.principal);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	DeltaPreparationFootprint footprint;
+	assert(seed.capture_preparation(token, 0, &footprint));
+	assert(seed.validate_preparation(token, &footprint));
+	DeltaPreparationFootprint other;
+	assert(seed.capture_preparation(token, 0, &other));
+	assert(seed.validate_preparation(token, &other));
+	seed.invalidate_preparation(&other);
+	assert(!seed.validate_preparation(token, &other),
+		"The explicitly invalidated footprint must not validate");
+	assert(seed.validate_preparation(token, &footprint),
+		"Exact affected invalidation must not invalidate unrelated preparations");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_preparation_explicit_invalidation() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(value).agent.practical.principal);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	DeltaPreparationFootprint footprint;
+	assert(seed.capture_preparation(token, 0, &footprint));
+	assert(seed.validate_preparation(token, &footprint));
+	seed.invalidate_preparation(&footprint);
+	assert(!seed.validate_preparation(token, &footprint),
+		"An explicitly invalidated preparation must not validate");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}

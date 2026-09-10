@@ -142,6 +142,34 @@ struct DeltaWorkWaiter
 	ulong metadata_version;
 	bool phase_two;
 }
+// GP-D07 exact affected-preparation footprint. A captured snapshot of the
+// complete reuse dependencies of one preparation: owner node, incoming and
+// principal ports with their live wire connectivity and journal stamps, up
+// to four practical boundary (auxiliary) ports with wires and stamps, plus
+// type/handler identity and publisher versions. Validation fails on any
+// in-place rewire (wire_id change) or type/handler drift, even when slot
+// generations are unchanged.
+struct DeltaPreparationFootprint
+{
+	NetRef node;
+	ulong node_version;
+	NetRef incoming;
+	NetRef incoming_wire;
+	ulong incoming_port_version;
+	NetRef principal;
+	NetRef principal_wire;
+	ulong principal_port_version;
+	NetRef[4] boundary_ports;
+	NetRef[4] boundary_wires;
+	ulong[4] boundary_port_versions;
+	usz boundary_ports_count;
+	uint type_id;
+	ulong semantic_id;
+	ulong handler_version;
+	ulong phase_version;
+	ulong metadata_version;
+	bool valid;
+}
 
 struct DeltaWorkSeed
 {
@@ -877,13 +905,31 @@ fn bool seed_wake_current(DeltaWorkSeed* self, DeltaWorkWake* wake) @private
 	ulong node_version = 0;
 	ulong port_version = 0;
 	ulong dependency_version = 0;
-	return self.journal.stamp(MUTATION_NODE, wake.node, &node_version)
-		&& self.journal.stamp(MUTATION_PORT, wake.incoming, &port_version)
-		&& self.journal.stamp(MUTATION_PORT, wake.dependency, &dependency_version)
-		&& node_version == wake.node_version
-		&& port_version == wake.port_version
-		&& dependency_version == wake.dependency_version
-		&& wake.mutation_version == dependency_version;
+	if (!self.journal.stamp(MUTATION_NODE, wake.node, &node_version)
+		|| !self.journal.stamp(MUTATION_PORT, wake.incoming, &port_version)
+		|| !self.journal.stamp(MUTATION_PORT, wake.dependency, &dependency_version)
+		|| node_version != wake.node_version
+		|| port_version != wake.port_version
+		|| dependency_version != wake.dependency_version
+		|| wake.mutation_version != dependency_version)
+	{ return false; }
+	// GP-D07 in-place rewire guard at the consumption boundary: the wake's
+	// dependency edge is a boundary port of the prepared plan. Require its
+	// live wire connectivity to be intact: the port must still name a live
+	// wire whose endpoints still include the port itself. A disconnect or
+	// wire retirement since admission leaves wire_id INVALID or dangling,
+	// so the wake no longer names the prepared demand edge and is pruned.
+	// (A rewire to a different live wire always bumps the port's journal
+	// stamp via mutation_should_emit, which the stamp comparison above
+	// already rejects; this explicit connectivity check makes the stale
+	// verdict exact at the consumption boundary.)
+	NetRef live_wire = self.authority.net.ports.get_ref(wake.dependency).wire_id;
+	if (live_wire == INVALID_NET_REF
+		|| !self.authority.net.wires.contains_ref(live_wire)
+		|| (self.authority.net.wires.get_ref(live_wire).a != wake.dependency
+			&& self.authority.net.wires.get_ref(live_wire).b != wake.dependency))
+	{ return false; }
+	return true;
 }
 
 // Drop stale notifications before any caller can observe a work record.
@@ -900,6 +946,138 @@ fn bool seed_prune_wakes(DeltaWorkSeed* self)
 	self.wake_count = kept;
 	return true;
 }
+// GP-D07 exact affected-preparation capture. Snapshot the complete reuse
+// dependencies of one descriptor from the live net: owner node, incoming
+// and principal ports with wires and journal stamps, practical boundary
+// (auxiliary) ports with wires and stamps, type/handler identity, and the
+// publisher versions. Reads only; mutates nothing.
+fn bool DeltaWorkSeed.capture_preparation(&self, DeltaWorkToken token, usz descriptor_index, DeltaPreparationFootprint* out)
+{
+	if (!out || descriptor_index >= self.count) return false;
+	if (!self.valid(token)) return false;
+	Net* net = self.authority.net;
+	DeltaWorkDescriptor* descriptor = &self.descriptors[(sz)descriptor_index];
+	NetRef node_ref = descriptor.node;
+	NetRef incoming_ref = descriptor.incoming;
+	if (!net.nodes.contains_ref(node_ref) || !net.ports.contains_ref(incoming_ref)) return false;
+	DeltaPreparationFootprint fp = {};
+	fp.node = node_ref;
+	fp.incoming = incoming_ref;
+	ulong node_version = 0;
+	ulong incoming_version = 0;
+	// Journal stamp fails for slots admitted after journal init (no entry):
+	// fall back to entry-version 0, which validate compares identically.
+	// A later touch/retirement publishes a nonzero epoch and mismatches.
+	(void)self.journal.stamp(MUTATION_NODE, node_ref, &node_version);
+	(void)self.journal.stamp(MUTATION_PORT, incoming_ref, &incoming_version);
+	fp.node_version = node_version;
+	fp.incoming_port_version = incoming_version;
+	fp.incoming_wire = net.ports.get_ref(incoming_ref).wire_id;
+	Node* node = net.nodes.get_ref(node_ref);
+	NetRef principal_ref = delta_serial_principal(node);
+	if (principal_ref != INVALID_NET_REF && net.ports.contains_ref(principal_ref))
+	{
+		ulong principal_version = 0;
+		(void)self.journal.stamp(MUTATION_PORT, principal_ref, &principal_version);
+		fp.principal = principal_ref;
+		fp.principal_wire = net.ports.get_ref(principal_ref).wire_id;
+		fp.principal_port_version = principal_version;
+	}
+	else
+	{
+		fp.principal = INVALID_NET_REF;
+		fp.principal_wire = INVALID_NET_REF;
+		fp.principal_port_version = 0;
+	}
+	fp.boundary_ports_count = 0;
+	if (is_practical_agent_type(node.type))
+	{
+		PracticalAgent* practical = &node.agent.practical;
+		fp.type_id = practical.type_id;
+		fp.semantic_id = practical.semantic_id;
+		fp.handler_version = practical.effect_epoch;
+		usz auxiliaries = (usz)practical.auxiliaries.len;
+		for (usz i = 0; i < auxiliaries && i < 4; i++)
+		{
+			NetRef aux = practical.auxiliaries[(sz)i];
+			if (!net.ports.contains_ref(aux)) return false;
+			ulong aux_version = 0;
+			(void)self.journal.stamp(MUTATION_PORT, aux, &aux_version);
+			fp.boundary_ports[i] = aux;
+			fp.boundary_wires[i] = net.ports.get_ref(aux).wire_id;
+			fp.boundary_port_versions[i] = aux_version;
+			fp.boundary_ports_count++;
+		}
+	}
+	fp.phase_version = self.phase_version;
+	fp.metadata_version = self.metadata_version;
+	fp.valid = true;
+	*out = fp;
+	return true;
+}
+
+// GP-D07 exact affected-preparation validation. Returns true only when every
+// captured dependency still holds: publisher versions, node/incoming liveness
+// and stamps, principal and boundary wire connectivity (an in-place rewire
+// changing wire_id fails even with generations preserved), and practical
+// type/handler identity.
+fn bool DeltaWorkSeed.validate_preparation(&self, DeltaWorkToken token, DeltaPreparationFootprint* footprint)
+{
+	if (!footprint || !footprint.valid) return false;
+	Net* net = self.authority.resolve(token);
+	if (!net) return false;
+	if (self.journal.net != net) return false;
+	if (footprint.phase_version != self.phase_version) return false;
+	if (footprint.metadata_version != self.metadata_version) return false;
+	if (!net.nodes.contains_ref(footprint.node)) return false;
+	if (!net.ports.contains_ref(footprint.incoming)) return false;
+	if (footprint.node.generation != net.nodes.generation_ref(footprint.node.id).generation) return false;
+	if (footprint.incoming.generation != net.ports.generation_ref(footprint.incoming.id).generation) return false;
+	ulong node_version = 0;
+	ulong incoming_version = 0;
+	if (!self.journal.stamp(MUTATION_NODE, footprint.node, &node_version)) return false;
+	if (!self.journal.stamp(MUTATION_PORT, footprint.incoming, &incoming_version)) return false;
+	if (node_version != footprint.node_version) return false;
+	if (incoming_version != footprint.incoming_port_version) return false;
+	if (net.ports.get_ref(footprint.incoming).wire_id != footprint.incoming_wire) return false;
+	if (footprint.principal != INVALID_NET_REF)
+	{
+		if (!net.ports.contains_ref(footprint.principal)) return false;
+		if (footprint.principal.generation != net.ports.generation_ref(footprint.principal.id).generation) return false;
+		ulong principal_version = 0;
+		if (!self.journal.stamp(MUTATION_PORT, footprint.principal, &principal_version)) return false;
+		if (principal_version != footprint.principal_port_version) return false;
+		if (net.ports.get_ref(footprint.principal).wire_id != footprint.principal_wire) return false;
+	}
+	for (usz i = 0; i < footprint.boundary_ports_count; i++)
+	{
+		if (i >= 4) return false;
+		NetRef boundary = footprint.boundary_ports[i];
+		if (!net.ports.contains_ref(boundary)) return false;
+		if (boundary.generation != net.ports.generation_ref(boundary.id).generation) return false;
+		if (net.ports.get_ref(boundary).wire_id != footprint.boundary_wires[i]) return false;
+		ulong boundary_version = 0;
+		if (!self.journal.stamp(MUTATION_PORT, boundary, &boundary_version)) return false;
+		if (boundary_version != footprint.boundary_port_versions[i]) return false;
+	}
+	Node* node = net.nodes.get_ref(footprint.node);
+	if (is_practical_agent_type(node.type))
+	{
+		if (node.agent.practical.type_id != footprint.type_id) return false;
+		if (node.agent.practical.semantic_id != footprint.semantic_id) return false;
+		if (node.agent.practical.effect_epoch != footprint.handler_version) return false;
+	}
+	return true;
+}
+
+// GP-D07 explicit preparation invalidation. Marks a captured footprint so
+// future validate_preparation calls refuse it.
+fn void DeltaWorkSeed.invalidate_preparation(&self, DeltaPreparationFootprint* footprint)
+{
+	if (!footprint) return;
+	footprint.valid = false;
+}
+
 
 // Shared per-waiter liveness/stamp guards: descriptor still WORK_BLOCKED and
 // bound to the recorded node/incoming versions, all three refs live, journal

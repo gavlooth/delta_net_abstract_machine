@@ -1,0 +1,77 @@
+GP-D07 — Invalidate exact affected preparations: proof
+
+Scope
+Invalidate exact affected preparations; check captured versions and complete
+footprints before reuse. Footprint capture and validation only. D08
+differential completeness oracle, D09 optimized cutover, and GP-E through
+GP-J remain unimplemented/unaccepted.
+
+Mechanism
+- DeltaPreparationFootprint captures the complete reuse footprint: node,
+  incoming port + incident wire_id + port stamp, principal port + incident
+  wire_id + port stamp, up to 4 boundary (auxiliary) ports + incident
+  wire_ids + port stamps, practical type_id, semantic_id, handler
+  effect_epoch, publisher phase_version, and metadata_version.
+- DeltaWorkSeed.capture_preparation takes a descriptor index and snapshots
+  the complete footprint from the live net and journal stamps.
+- DeltaWorkSeed.validate_preparation validates the complete footprint before
+  reuse. An in-place boundary rewire (different wire_id, even with preserved
+  node/port slot generation) returns false; a type/semantic/handler change
+  returns false; phase/metadata drift returns false; unaffected preparations
+  with matching footprints return true.
+- DeltaWorkSeed.invalidate_preparation explicitly marks a footprint invalid.
+- seed_wake_current validates wire intactness and prunes wakes whose
+  boundary wire or endpoints drifted.
+
+Checked
+- Unchanged active nodes with rewired boundary ports invalidate the old plan
+  (work_preparation_rewired_boundary_invalidates_plan: node and port
+  generations preserved across disconnect/reconnect, wire_id changed,
+  validate returns false).
+- Type/image/handler dependencies are not hidden behind node-generation
+  checks alone (work_preparation_type_change_invalidates_plan: type_id
+  mutated with generation preserved, validate returns false).
+
+Verification results
+- /home/heefoo/.c3/c3c test --test-filter work_preparation_: 6 passed,
+  0 failed, 267 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_priority_: 6 passed, 0 failed,
+  267 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_wake_: 7 passed, 0 failed,
+  266 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_waiter_: 8 passed, 0 failed,
+  265 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_seed_: 40 passed, 0 failed,
+  233 skipped (prefix filter covers work_seed_* plus work_preparation_*,
+  work_priority_*, work_waiter_*, work_wake_* suites).
+- valgrind --error-exitcode=99 --leak-check=full
+  --errors-for-leak-kinds=definite,indirect build/testrun --test-filter
+  work_preparation_: 0 bytes in use at exit, 289 allocs matched by 289 frees,
+  0 errors, exit code 0.
+- bash scripts/run-assurance.sh: 273 passed, 0 failed, 0 skipped;
+  differential campaign passed; stateful campaign passed with all 6 mandatory
+  categories (arithmetic, effect_abort, effect_multi, effect_parallel,
+  storage_string, storage_record); "assurance: all checks passed",
+  exit code 0.
+
+Evidence raw files (under .agents/evidence/gp/)
+- gp-d07-work-preparation-raw.txt
+- gp-d07-memcheck-preparation-raw.txt
+- gp-d07-assurance-raw.txt
+- gp-d07-identity.txt (sha256 of c3c binary, src/net_work_seed.c3,
+  test/work_seed_test.c3, project.json, scripts/run-assurance.sh)
+
+Negative memory & repairs
+- Node has no .generation field (generation lives on NetRef/SlotRef):
+  replaced net.nodes.get_ref(...).generation with
+  net.nodes.generation_ref(id).generation.
+- seed.init rejects extra disconnected components present at init: moved
+  spare-agent and disjoint-subgraph-B construction to after capture; the
+  unaffected-validity witness was rewritten to capture a second footprint and
+  explicitly invalidate only it, proving exactness without graph surgery.
+- Null spare_array pointer after the fixture move: refreshed
+  spare_array = &net.nodes.get_ref(spare).agent.practical after spare
+  creation.
+- Stale other_node/other declarations and duplicated lines from overlapping
+  fixture edits were collapsed to single declarations.
+- No quota increase, test deletion, or semantic exception was used.

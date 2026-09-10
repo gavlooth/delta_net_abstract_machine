@@ -4311,3 +4311,47 @@ Signature: openai-codex/gpt-6-astra
   validation job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — GP-D07 exact affected preparation invalidation
+
+- Objective: invalidate exact affected preparations; check captured versions
+  and complete footprints before reuse. Footprint capture and validation only.
+- Mechanism: `DeltaPreparationFootprint` (node, incoming/principal ports with
+  incident wire_ids and port stamps, up to 4 boundary aux ports with wire_ids
+  and stamps, practical type_id, semantic_id, handler effect_epoch, publisher
+  phase/metadata versions); `capture_preparation` snapshots from live net and
+  journal stamps; `validate_preparation` re-checks the complete footprint
+  before reuse; `invalidate_preparation` marks a footprint invalid;
+  `seed_wake_current` prunes wakes whose boundary wire or endpoints drifted.
+- Coverage: D07 accepted, **33/80 roadmap packages (41.2%)**. D08
+  differential completeness oracle, D09 optimized cutover, and GP-E through
+  GP-J remain unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_preparation_`
+  passed 6, 0 failed, 267 skipped; `work_priority_` passed 6, 0 failed,
+  267 skipped; `work_wake_` passed 7, 0 failed, 266 skipped; `work_waiter_`
+  passed 8, 0 failed, 265 skipped; `work_seed_` passed 40, 0 failed,
+  233 skipped with no regressions. Filtered Valgrind on `work_preparation_`
+  passed: exit code 0, 289 allocations matched by 289 frees, zero exit
+  bytes/blocks, zero errors. Final-tree `bash scripts/run-assurance.sh`
+  passed 273, 0 failed, 0 skipped, plus differential campaign and all six
+  mandatory stateful categories (arithmetic, effect_abort, effect_multi,
+  effect_parallel, storage_string, storage_record); "assurance: all checks
+  passed".
+- Negative memory: Node has no .generation field (used
+  generation_ref(id).generation); seed.init rejects extra disconnected
+  components at init (moved spare/disjoint-subgraph construction, rewrote the
+  unaffected-validity witness around a second footprint); null spare_array
+  after the fixture move (refreshed post-creation); stale/duplicate
+  declarations from overlapping fixture edits collapsed. No quota increase,
+  test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d07-preparation-proof.txt`,
+  `gp-d07-work-preparation-raw.txt`, `gp-d07-memcheck-preparation-raw.txt`,
+  `gp-d07-assurance-raw.txt` and `gp-d07-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: continue GP-D08 Differentially verify notification
+  completeness. Do not claim oracle completeness, optimized cutover, CPU
+  scaling, Vulkan benefit or full backend acceptance from footprint
+  validation alone. No running validation job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra
