@@ -2444,3 +2444,155 @@ fn void work_steady_state_oracle_remains_strictly_separate() @test
 	steady_metrics(&seed, token, 1, 2, 0);
 	assert(delta_net_abstract_machine::validate_net(&net));
 }
+
+// GP-E01 practical family classification tests. Production API (src/net_model.c3):
+// DeltaPracticalFamily { FIXED_ARITHMETIC, NOMINAL_DISPATCH, GENERIC_SELECTION,
+// SPREAD_LIFT_GATHER, HANDLER_STATE, AFFINE_CELL, OPAQUE_NATIVE },
+// DeltaPracticalEligibility { OWNED_PLAN, ORDERED_COORDINATOR, AWAITS_PREREQUISITE },
+// DeltaPracticalFamilyProperties { family, eligibility, pure, needs_callee_template,
+// needs_heap_payload, needs_host_coordination, max_nodes/ports/wires/payload_bytes },
+// delta_practical_classify(type, operation_kind, has_host_effect),
+// delta_practical_family_properties(family). operation_kind is the
+// DeltaNetOperationKind discriminant passed as NET_* (same module).
+fn void practical_classification_fixed_arithmetic() @test
+{
+	assert(delta_net_abstract_machine::delta_practical_classify(I64_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_FIXED_ARITHMETIC);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_FIXED_ARITHMETIC);
+	DeltaPracticalFamilyProperties props = delta_net_abstract_machine::delta_practical_family_properties(
+		PRACTICAL_FIXED_ARITHMETIC);
+	assert(props.eligibility == ELIGIBLE_OWNED_PLAN);
+	assert(props.pure && !props.needs_callee_template && !props.needs_heap_payload
+		&& !props.needs_host_coordination);
+}
+fn void practical_classification_nominal_dispatch() @test
+{
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_FUNCTION_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_NOMINAL_DISPATCH);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_CALL, false)
+		== PRACTICAL_NOMINAL_DISPATCH);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_GENERIC_CALL, false)
+		== PRACTICAL_NOMINAL_DISPATCH);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_INVOKE, false)
+		== PRACTICAL_NOMINAL_DISPATCH);
+	DeltaPracticalFamilyProperties nominal_props = delta_net_abstract_machine::delta_practical_family_properties(
+		PRACTICAL_NOMINAL_DISPATCH);
+	assert(nominal_props.eligibility == ELIGIBLE_ORDERED_COORDINATOR);
+	assert(nominal_props.needs_callee_template && !nominal_props.pure);
+}
+fn void practical_classification_generic_selection() @test
+{
+	assert(delta_net_abstract_machine::delta_practical_classify(CONSTRUCTOR_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_GENERIC_SELECTION);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_BRANCH_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_GENERIC_SELECTION);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_DEMAND_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_GENERIC_SELECTION);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_CONSTRUCT, false)
+		== PRACTICAL_GENERIC_SELECTION);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_MATCH, false)
+		== PRACTICAL_GENERIC_SELECTION);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_RETURN, false)
+		== PRACTICAL_GENERIC_SELECTION);
+	DeltaPracticalFamilyProperties selection_props = delta_net_abstract_machine::delta_practical_family_properties(
+		PRACTICAL_GENERIC_SELECTION);
+	assert(selection_props.eligibility == ELIGIBLE_OWNED_PLAN);
+	assert(selection_props.pure);
+}
+fn void practical_classification_spread_gather() @test
+{
+	assert(delta_net_abstract_machine::delta_practical_classify(ARRAY_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_SPREAD_LIFT_GATHER);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_ITERATION_CURSOR_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_SPREAD_LIFT_GATHER);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_SPREAD, false)
+		== PRACTICAL_SPREAD_LIFT_GATHER);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_GATHER, false)
+		== PRACTICAL_SPREAD_LIFT_GATHER);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_JOIN, false)
+		== PRACTICAL_SPREAD_LIFT_GATHER);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_AUTO_JOIN, false)
+		== PRACTICAL_SPREAD_LIFT_GATHER);
+	DeltaPracticalFamilyProperties spread_props = delta_net_abstract_machine::delta_practical_family_properties(
+		PRACTICAL_SPREAD_LIFT_GATHER);
+	assert(spread_props.eligibility == ELIGIBLE_ORDERED_COORDINATOR);
+	assert(spread_props.needs_heap_payload);
+}
+fn void practical_classification_handler_state() @test
+{
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_HANDLER_SCOPE_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_HANDLER_STATE);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_RESUMPTION_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_HANDLER_STATE);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_HANDLE, false)
+		== PRACTICAL_HANDLER_STATE);
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_PERFORM, false)
+		== PRACTICAL_HANDLER_STATE);
+	DeltaPracticalFamilyProperties handler_props = delta_net_abstract_machine::delta_practical_family_properties(
+		PRACTICAL_HANDLER_STATE);
+	assert(handler_props.eligibility == ELIGIBLE_ORDERED_COORDINATOR);
+	assert(handler_props.needs_host_coordination);
+}
+
+fn void practical_classification_affine_cell() @test
+{
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_CELL_AGENT, NET_PRIMITIVE, false)
+		== PRACTICAL_AFFINE_CELL);
+	DeltaPracticalFamilyProperties props = delta_net_abstract_machine::delta_practical_family_properties(
+		PRACTICAL_AFFINE_CELL);
+	assert(props.eligibility == ELIGIBLE_AWAITS_PREREQUISITE);
+	assert(props.needs_host_coordination && props.needs_heap_payload);
+}
+
+fn void practical_classification_opaque_native() @test
+{
+	// Stateful or host-effectful operations are opaque regardless of kind.
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_PRIMITIVE, true)
+		== PRACTICAL_OPAQUE_NATIVE);
+	assert(delta_net_abstract_machine::delta_practical_classify(I64_AGENT, NET_PRIMITIVE, true)
+		== PRACTICAL_OPAQUE_NATIVE);
+	// Non-practical core types are opaque, never silently practical.
+	assert(delta_net_abstract_machine::delta_practical_classify(FAN, NET_PRIMITIVE, false)
+		== PRACTICAL_OPAQUE_NATIVE);
+	DeltaPracticalFamilyProperties props = delta_net_abstract_machine::delta_practical_family_properties(
+		PRACTICAL_OPAQUE_NATIVE);
+	assert(props.eligibility == ELIGIBLE_AWAITS_PREREQUISITE);
+	assert(props.needs_host_coordination);
+}
+
+fn void practical_properties_reflect_bounds_and_requirements() @test
+{
+	// Every family exposes nonzero allocation bounds; owned-plan families are
+	// pure and host-free; ordered families carry their representation needs.
+	DeltaPracticalFamily[7] families = {
+		PRACTICAL_FIXED_ARITHMETIC,
+		PRACTICAL_NOMINAL_DISPATCH,
+		PRACTICAL_GENERIC_SELECTION,
+		PRACTICAL_SPREAD_LIFT_GATHER,
+		PRACTICAL_HANDLER_STATE,
+		PRACTICAL_AFFINE_CELL,
+		PRACTICAL_OPAQUE_NATIVE,
+	};
+	foreach (family : families)
+	{
+		DeltaPracticalFamilyProperties props = delta_net_abstract_machine::delta_practical_family_properties(family);
+		assert(props.family == family);
+		assert(props.max_nodes > 0 && props.max_ports > 0 && props.max_wires > 0
+			&& props.max_payload_bytes > 0, "Every family must publish explicit allocation bounds");
+		if (props.eligibility == ELIGIBLE_OWNED_PLAN)
+		{
+			assert(props.pure && !props.needs_host_coordination,
+				"Owned-plan families must be pure and host-free");
+		}
+	}
+	// No arithmetic slice is full practical coverage: exactly two of seven
+	// families are owned-plan eligible; the rest are ordered or gated.
+	usz owned = 0;
+	foreach (family : families)
+	{
+		if (delta_net_abstract_machine::delta_practical_family_properties(family).eligibility
+			== ELIGIBLE_OWNED_PLAN) { owned++; }
+	}
+	assert(owned == 2, "Only fixed arithmetic and generic selection are owned-plan eligible");
+}

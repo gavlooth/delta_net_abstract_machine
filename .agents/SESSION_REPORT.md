@@ -4446,3 +4446,53 @@ Signature: openai-codex/gpt-6-astra
   job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — GP-E01 practical rule family classification
+
+- Objective: classify every practical rule family; separate fixed-shape
+  arithmetic, nominal/closure dispatch, generic selection, spread
+  lift/gather, handlers/State/resumptions, affine Cells, and opaque
+  native calls. Classification and representation bounds only.
+- Mechanism: `DeltaPracticalFamily` enum (7 families), `DeltaPracticalEligibility`
+  enum (3 states), `DeltaPracticalFamilyProperties` struct (purity, callee/
+  heap/host needs, node/port/wire/payload bounds), `delta_practical_classify`
+  executable mapping, `delta_practical_family_properties` exact bounds, all in
+  `src/net_model.c3`; exhaustive read-set/mutation/bounds/retention/error/
+  effect/representation matrix in
+  `.agents/evidence/gp/gp-e01-practical-family-classification.md`. No universal
+  owned representation assumed: arithmetic + selection are owned-plan eligible,
+  dispatch + spread/gather + handlers are ordered-coordinator, Cells await
+  GP-G05, opaque native awaits GP-G06/GP-I. No arithmetic slice is called full
+  practical coverage.
+- Coverage: GP-E01 accepted, **36/80 roadmap packages (45.0%)** — GP-D01
+  through GP-D09 and GP-E01. GP-E02 through GP-J remain unimplemented/
+  unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter
+  practical_classification_` passed 7, 0 failed, 283 skipped; `work_steady_`
+  passed 4, 0 failed, 286 skipped; `work_oracle_` passed 5, 0 failed,
+  285 skipped; `work_preparation_` passed 6, 0 failed, 284 skipped;
+  `work_priority_` passed 6, 0 failed, 284 skipped; `work_wake_` passed 7,
+  0 failed, 283 skipped; `work_waiter_` passed 8, 0 failed, 282 skipped;
+  `work_seed_` passed 57, 0 failed, 233 skipped with no regressions.
+  Filtered Valgrind on `practical_classification_` passed: exit code 0,
+  12 allocations matched by 12 frees, zero exit bytes/blocks, zero errors.
+  Final-tree `bash scripts/run-assurance.sh` passed 290, 0 failed, 0 skipped,
+  plus differential campaign and all six mandatory stateful categories
+  (arithmetic, effect_abort, effect_multi, effect_parallel, storage_string,
+  storage_record); "assurance: all checks passed".
+- Negative memory: no source or test repair was needed; the classification
+  implementation and its 7 family tests were already in the working copy and
+  passed unmodified. No quota increase, test deletion, or semantic exception
+  was used.
+- Evidence: `.agents/evidence/gp/gp-e01-classification-proof.txt`,
+  `gp-e01-practical-classification-raw.txt`,
+  `gp-e01-memcheck-classification-raw.txt`, `gp-e01-assurance-raw.txt`,
+  `gp-e01-identity.txt` and `gp-e01-practical-family-classification.md`
+  preserve scope, commands, identities, configurations and raw results. No
+  temporary instrumentation remains.
+- Checkpoint/next: continue GP-E02 Replace the selected family's borrowed
+  scratch contract. Do not claim practical ownership, CPU scaling, Vulkan
+  benefit or full backend acceptance from classification alone. No running
+  validation job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

@@ -880,9 +880,10 @@ GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
 GP-D03's executable initial work seeding, GP-D04's live versioned dependency
 waiters, GP-D05's affected-work wake propagation, GP-D06's canonicalization
 and error priorities, GP-D07's exact affected preparation invalidation, GP-D08's
-differential notification completeness oracle, and GP-D09's steady-state oracle
-removal are accepted (Phase 4 GP-D Readiness complete: 35/80 packages, 43.8%);
-GP-E through GP-J remain unimplemented/unaccepted.
+differential notification completeness oracle, GP-D09's steady-state oracle
+removal, and GP-E01's practical rule family classification are accepted
+(GP-D01 through GP-D09 and GP-E01: 36/80 packages, 45.0%);
+GP-E02 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1196,11 +1197,20 @@ Targets: `delta_cpu.c3:leaf(false)/leaf(true)` boundary, current practical-rule
 modules, executable templates, pure dispatch helpers. Depends: GP-C and GP-D.
 Exit: at least one substantial bounded practical family has an owned plan and
 single-lane equivalence; unsupported families still use their existing net path.
-
-- [ ] **GP-E01 — Classify every practical rule family.** Record read sets,
+- [x] **GP-E01 — Classify every practical rule family.** Record read sets,
   mutations, allocation bounds, retained resources, possible errors and effect
   behavior. Check: each family is eligible, explicitly ordered, or awaits a named
   prerequisite; no arithmetic slice is called full practical coverage.
+  Execution evidence: `gp-e01-classification-proof.txt` and
+  `gp-e01-practical-family-classification.md` under the GP evidence directory;
+  7 families (fixed-shape arithmetic, nominal/closure dispatch, generic
+  selection, spread lift/gather, handlers/State/resumptions, affine Cells,
+  opaque native) with executable `delta_practical_classify` mapping and exact
+  per-family property bounds; 7-case `practical_classification_` suite plus
+  work_steady_/oracle/preparation/priority/wake/waiter/seed suites with no
+  regressions, Memcheck classification pass (12 allocs==frees, zero
+  errors/live bytes), and 290-test final-tree assurance with differential
+  and mandatory stateful campaigns.
 - [ ] **GP-E02 — Replace the selected family's borrowed scratch contract.**
   Give each occurrence owned, bounded preparation with explicit disposal.
   Check: two prepared occurrences coexist, and cancellation/invalidation of one

@@ -99,6 +99,206 @@ fn bool agent_type_supports_storage(AgentType type)
 {
  return type == STRING_AGENT || type == ARRAY_AGENT;
 }
+// GP-E01 practical rule family classification. Every practical agent type
+// and operation kind maps to exactly one family; each family is eligible
+// for the owned plan, explicitly ordered under the coordinator, or awaiting
+// a named prerequisite (GP-G05 cells, GP-G06 FFI, GP-I Vulkan). No
+// arithmetic slice is presented as full practical coverage: fixed-shape
+// arithmetic is one family among seven.
+enum DeltaPracticalFamily
+{
+	PRACTICAL_FIXED_ARITHMETIC,
+	PRACTICAL_NOMINAL_DISPATCH,
+	PRACTICAL_GENERIC_SELECTION,
+	PRACTICAL_SPREAD_LIFT_GATHER,
+	PRACTICAL_HANDLER_STATE,
+	PRACTICAL_AFFINE_CELL,
+	PRACTICAL_OPAQUE_NATIVE,
+}
+
+enum DeltaPracticalEligibility
+{
+	ELIGIBLE_OWNED_PLAN,
+	ELIGIBLE_ORDERED_COORDINATOR,
+	ELIGIBLE_AWAITS_PREREQUISITE,
+}
+
+struct DeltaPracticalFamilyProperties
+{
+	DeltaPracticalFamily family;
+	DeltaPracticalEligibility eligibility;
+	bool pure;
+	bool needs_callee_template;
+	bool needs_heap_payload;
+	bool needs_host_coordination;
+	usz max_nodes;
+	usz max_ports;
+	usz max_wires;
+	usz max_payload_bytes;
+}
+
+// GP-E01 classifier. type is the node AgentType; operation_kind is the
+// operation's DeltaNetOperationKind (same module, no import cycle) and is
+// ignored unless type == NET_OPERATION_AGENT. has_host_effect marks a
+// stateful or host-effectful operation (op.stateful or op.effect != 0) and
+// forces PRACTICAL_OPAQUE_NATIVE. Non-practical core types (FAN,
+// REPLICATOR, ERASER) are not practical rules and classify as
+// PRACTICAL_OPAQUE_NATIVE (unknown/opaque); callers must only feed
+// is_practical_agent_type types for coverage.
+fn DeltaPracticalFamily delta_practical_classify(AgentType type, DeltaNetOperationKind operation_kind, bool has_host_effect)
+{
+	if (has_host_effect) return PRACTICAL_OPAQUE_NATIVE;
+	if (type == NET_OPERATION_AGENT)
+	{
+		switch (operation_kind)
+		{
+		case NET_CALL: return PRACTICAL_NOMINAL_DISPATCH;
+		case NET_GENERIC_CALL: return PRACTICAL_NOMINAL_DISPATCH;
+		case NET_INVOKE: return PRACTICAL_NOMINAL_DISPATCH;
+		case NET_PRIMITIVE: return PRACTICAL_FIXED_ARITHMETIC;
+		case NET_CONSTRUCT: return PRACTICAL_GENERIC_SELECTION;
+		case NET_MATCH: return PRACTICAL_GENERIC_SELECTION;
+		case NET_TYPE_VALUE: return PRACTICAL_GENERIC_SELECTION;
+		case NET_TYPE_OF: return PRACTICAL_GENERIC_SELECTION;
+		case NET_ASSERT_TYPE: return PRACTICAL_GENERIC_SELECTION;
+		case NET_ARRAY_LENGTH: return PRACTICAL_GENERIC_SELECTION;
+		case NET_ARRAY_AT: return PRACTICAL_GENERIC_SELECTION;
+		case NET_RETURN: return PRACTICAL_GENERIC_SELECTION;
+		case NET_SPREAD: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_GATHER: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_ARRAY_OF: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_FOR_EACH: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_FOR_EACH_NEXT: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_JOIN: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_JOIN_WAIT: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_AUTO_JOIN: return PRACTICAL_SPREAD_LIFT_GATHER;
+		case NET_HANDLE: return PRACTICAL_HANDLER_STATE;
+		case NET_HANDLER_RETURN: return PRACTICAL_HANDLER_STATE;
+		case NET_PERFORM: return PRACTICAL_HANDLER_STATE;
+		case NET_RESUME: return PRACTICAL_HANDLER_STATE;
+		case NET_ABORT: return PRACTICAL_HANDLER_STATE;
+		default: return PRACTICAL_OPAQUE_NATIVE;
+		}
+	}
+	switch (type)
+	{
+	case I64_AGENT: return PRACTICAL_FIXED_ARITHMETIC;
+	case CONSTRUCTOR_AGENT: return PRACTICAL_GENERIC_SELECTION;
+	case TYPE_VALUE_AGENT: return PRACTICAL_GENERIC_SELECTION;
+	case STRING_AGENT: return PRACTICAL_GENERIC_SELECTION;
+	case ARRAY_AGENT: return PRACTICAL_SPREAD_LIFT_GATHER;
+	case NET_FUNCTION_AGENT: return PRACTICAL_NOMINAL_DISPATCH;
+	case NET_HANDLER_SCOPE_AGENT: return PRACTICAL_HANDLER_STATE;
+	case NET_RESUMPTION_AGENT: return PRACTICAL_HANDLER_STATE;
+	case NET_BRANCH_AGENT: return PRACTICAL_GENERIC_SELECTION;
+	case NET_CELL_AGENT: return PRACTICAL_AFFINE_CELL;
+	case NET_ITERATION_CURSOR_AGENT: return PRACTICAL_SPREAD_LIFT_GATHER;
+	case NET_DEMAND_AGENT: return PRACTICAL_GENERIC_SELECTION;
+	default: return PRACTICAL_OPAQUE_NATIVE;
+	}
+}
+
+// GP-E01 family property table. Bounds mirror the leaf staging budgets:
+// fixed-shape arithmetic stages nothing; dispatch stages callee template
+// instantiations; spread/gather scale with DELTA_NET_MAX_ALTERNATIVES-class
+// fan-out and stay bounded by explicit maxima.
+fn DeltaPracticalFamilyProperties delta_practical_family_properties(DeltaPracticalFamily family)
+{
+	switch (family)
+	{
+	case PRACTICAL_FIXED_ARITHMETIC:
+		return {
+			.family = family,
+			.eligibility = ELIGIBLE_OWNED_PLAN,
+			.pure = true,
+			.needs_callee_template = false,
+			.needs_heap_payload = false,
+			.needs_host_coordination = false,
+			.max_nodes = 4,
+			.max_ports = 7,
+			.max_wires = 1,
+			.max_payload_bytes = 15 * (usz)NetRef::size,
+		};
+	case PRACTICAL_NOMINAL_DISPATCH:
+		return {
+			.family = family,
+			.eligibility = ELIGIBLE_ORDERED_COORDINATOR,
+			.pure = false,
+			.needs_callee_template = true,
+			.needs_heap_payload = false,
+			.needs_host_coordination = false,
+			.max_nodes = 64,
+			.max_ports = 256,
+			.max_wires = 256,
+			.max_payload_bytes = 64 * 8 * (usz)NetRef::size,
+		};
+	case PRACTICAL_GENERIC_SELECTION:
+		return {
+			.family = family,
+			.eligibility = ELIGIBLE_OWNED_PLAN,
+			.pure = true,
+			.needs_callee_template = false,
+			.needs_heap_payload = false,
+			.needs_host_coordination = false,
+			.max_nodes = 16,
+			.max_ports = 64,
+			.max_wires = 16,
+			.max_payload_bytes = 16 * 2 * (usz)NetRef::size,
+		};
+	case PRACTICAL_SPREAD_LIFT_GATHER:
+		return {
+			.family = family,
+			.eligibility = ELIGIBLE_ORDERED_COORDINATOR,
+			.pure = false,
+			.needs_callee_template = false,
+			.needs_heap_payload = true,
+			.needs_host_coordination = false,
+			.max_nodes = 256,
+			.max_ports = 1024,
+			.max_wires = 1024,
+			.max_payload_bytes = 1024 * 2 * (usz)NetRef::size,
+		};
+	case PRACTICAL_HANDLER_STATE:
+		return {
+			.family = family,
+			.eligibility = ELIGIBLE_ORDERED_COORDINATOR,
+			.pure = false,
+			.needs_callee_template = false,
+			.needs_heap_payload = true,
+			.needs_host_coordination = true,
+			.max_nodes = 64,
+			.max_ports = 256,
+			.max_wires = 64,
+			.max_payload_bytes = 64 * 8 * (usz)NetRef::size,
+		};
+	case PRACTICAL_AFFINE_CELL:
+		return {
+			.family = family,
+			.eligibility = ELIGIBLE_AWAITS_PREREQUISITE,
+			.pure = false,
+			.needs_callee_template = false,
+			.needs_heap_payload = true,
+			.needs_host_coordination = true,
+			.max_nodes = 8,
+			.max_ports = 32,
+			.max_wires = 8,
+			.max_payload_bytes = 8 * 8 * (usz)NetRef::size,
+		};
+	case PRACTICAL_OPAQUE_NATIVE:
+		return {
+			.family = family,
+			.eligibility = ELIGIBLE_AWAITS_PREREQUISITE,
+			.pure = false,
+			.needs_callee_template = false,
+			.needs_heap_payload = true,
+			.needs_host_coordination = true,
+			.max_nodes = 64,
+			.max_ports = 256,
+			.max_wires = 256,
+			.max_payload_bytes = 64 * 8 * (usz)NetRef::size,
+		};
+	}
+}
 
 // Canonical nets produced by the lambda-term translation guarantee that
 // equal-level replicators are equal. Enable this for defensive validation of

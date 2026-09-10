@@ -1,0 +1,85 @@
+GP-E01 — Classify every practical rule family: proof
+
+Scope
+Classify every practical rule family; separate fixed-shape arithmetic,
+nominal/closure dispatch, generic selection, spread lift/gather,
+handlers/State/resumptions, affine Cells, and opaque native calls.
+Classification and representation bounds only. GP-E02 through GP-E07 and
+GP-F through GP-J remain unimplemented/unaccepted.
+
+Mechanism
+- DeltaPracticalFamily enum: 7 families (FIXED_ARITHMETIC,
+  NOMINAL_DISPATCH, GENERIC_SELECTION, SPREAD_LIFT_GATHER, HANDLER_STATE,
+  AFFINE_CELL, OPAQUE_NATIVE) in src/net_model.c3.
+- DeltaPracticalEligibility enum: 3 states (ELIGIBLE_OWNED_PLAN,
+  ELIGIBLE_ORDERED_COORDINATOR, ELIGIBLE_AWAITS_PREREQUISITE).
+- DeltaPracticalFamilyProperties struct: purity, needs_callee_template,
+  needs_heap_payload, needs_host_coordination, max bounds on nodes, ports,
+  wires, payload_bytes.
+- delta_practical_classify: executable mapping of agent types and
+  operation kinds (DeltaNetOperationKind discriminants, NET_* cases).
+- delta_practical_family_properties: returns exact property bounds per
+  family.
+- .agents/evidence/gp/gp-e01-practical-family-classification.md:
+  exhaustive matrix of read sets, mutations, bounds, retained resources,
+  errors, effects, and representation needs.
+
+Checked
+- Families needing callee templates: NOMINAL_DISPATCH only.
+- Families needing heap payloads: SPREAD_LIFT_GATHER (alternative plan
+  arrays + storage), HANDLER_STATE (authority/continuation records),
+  AFFINE_CELL (holder record), OPAQUE_NATIVE (job record).
+- Families needing host coordination: HANDLER_STATE, AFFINE_CELL,
+  OPAQUE_NATIVE.
+- No universal owned representation is assumed: FIXED_ARITHMETIC and
+  GENERIC_SELECTION are ELIGIBLE_OWNED_PLAN; NOMINAL_DISPATCH,
+  SPREAD_LIFT_GATHER, and HANDLER_STATE are ELIGIBLE_ORDERED_COORDINATOR;
+  AFFINE_CELL awaits GP-G05 and OPAQUE_NATIVE awaits GP-G06/GP-I.
+- Explicit check: no arithmetic slice is called full practical coverage.
+  Fixed-shape arithmetic is one family among seven; dispatch, selection,
+  spread/gather, handlers/state, cells, and opaque native calls are
+  classified with equal weight.
+
+Verification results
+- /home/heefoo/.c3/c3c test --test-filter practical_classification_:
+  7 passed, 0 failed, 283 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_steady_: 4 passed, 0 failed,
+  286 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_oracle_: 5 passed, 0 failed,
+  285 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_preparation_: 6 passed,
+  0 failed, 284 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_priority_: 6 passed, 0 failed,
+  284 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_wake_: 7 passed, 0 failed,
+  283 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_waiter_: 8 passed, 0 failed,
+  282 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_seed_: 57 passed, 0 failed,
+  233 skipped (prefix filter covers work_seed_* plus work_steady_*,
+  work_oracle_*, work_preparation_*, work_priority_*, work_waiter_*,
+  work_wake_* suites, plus practical_classification_* and
+  practical_properties_*).
+- valgrind --error-exitcode=99 --leak-check=full
+  --errors-for-leak-kinds=definite,indirect build/testrun --test-filter
+  practical_classification_: 0 bytes in use at exit, 12 allocs matched by
+  12 frees, 0 errors, exit code 0.
+- bash scripts/run-assurance.sh: 290 passed, 0 failed, 0 skipped;
+  differential campaign passed; stateful campaign passed with all 6 mandatory
+  categories (arithmetic, effect_abort, effect_multi, effect_parallel,
+  storage_string, storage_record); "assurance: all checks passed",
+  exit code 0.
+
+Evidence raw files (under .agents/evidence/gp/)
+- gp-e01-practical-classification-raw.txt
+- gp-e01-memcheck-classification-raw.txt
+- gp-e01-assurance-raw.txt
+- gp-e01-identity.txt (sha256 of c3c binary, src/net_model.c3,
+  test/work_seed_test.c3, project.json, scripts/run-assurance.sh)
+- gp-e01-practical-family-classification.md
+
+Negative memory & repairs
+- No repair to source or tests was needed for GP-E01 acceptance; the
+  classification implementation and its 7 family tests were already in the
+  working copy and passed unmodified.
+- No quota increase, test deletion, or semantic exception was used.
