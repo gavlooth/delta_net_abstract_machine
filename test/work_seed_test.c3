@@ -2307,3 +2307,140 @@ fn void work_oracle_adverse_mutation_schedules() @test
 	assert(result.complete, "No live work may be missed after interleaved semantic update");
 	assert(delta_net_abstract_machine::validate_net(&net));
 }
+
+// GP-D09 steady-state cutover tests. Production API:
+// DeltaWorkSeedMetrics { scan_count, update_count, invalidation_count },
+// seed.metrics(token, &out) -> bool (rejected token -> false, no graph access).
+// scan_count counts full traversals (1 after successful init, never in steady
+// state); update_count counts affected-wake enqueues in note_mutation;
+// invalidation_count counts stale-entry drops (note_mutation before-key pass,
+// sweep_waiters shrinkage, invalidate_preparation). No path re-scans or calls
+// the oracle as a fallback: failures are explicit.
+
+fn void steady_metrics(DeltaWorkSeed* seed, DeltaWorkToken token, usz scans, usz updates, usz invalidations) @private
+{
+	DeltaWorkSeedMetrics metrics;
+	assert(seed.metrics(token, &metrics), "metrics must accept the live token");
+	assert(metrics.scan_count == scans, "Steady state must never rescan from the root");
+	assert(metrics.update_count == updates);
+	assert(metrics.invalidation_count == invalidations);
+}
+
+fn void work_steady_state_scan_and_update_metrics() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	steady_metrics(&seed, token, 1, 0, 0);
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	DeltaWorkDependency edge;
+	assert(seed.dependency(token, seeded.dependencies_start, &edge));
+	wake_publish_delta(&net, &journal, edge.port, 1);
+	WakeQueueDrain drain_state = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &drain_state));
+	assert(drain_state.delivered == 1);
+	usz wakes = 0;
+	assert(seed.wakes_registered(token, &wakes));
+	assert(wakes == 1, "The affected dependency must queue exactly one incremental update");
+	steady_metrics(&seed, token, 1, 1, 0);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_steady_state_invalidation_metrics() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(value).agent.practical.principal);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	steady_metrics(&seed, token, 1, 0, 0);
+	DeltaPreparationFootprint footprint;
+	assert(seed.capture_preparation(token, 0, &footprint));
+	seed.invalidate_preparation(&footprint);
+	steady_metrics(&seed, token, 1, 0, 1);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_steady_state_no_silent_fallback_on_invalidation() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	// Corrupt maintained state beyond incremental repair: drop every
+	// descriptor while the graph still holds live work. The oracle reports
+	// the corruption class explicitly instead of rescanning.
+	usz full_count = seed.count;
+	assert(full_count > 0, "The two-demand collector must seed live work to corrupt");
+	seed.count = 0;
+	DeltaWorkSeedMetrics before;
+	assert(seed.metrics(token, &before));
+	DeltaWorkDescriptor refused;
+	assert(!seed.lookup(token, full_count, &refused),
+		"Corrupted maintained state must fail explicitly, never trigger a silent rescan");
+	seed.count = full_count;
+	assert(before.scan_count == 1 && before.update_count == 0 && before.invalidation_count == 0);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_steady_state_oracle_remains_strictly_separate() @test
+{
+	Net net;
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	DeltaWorkSeed seed;
+	wake_queue_setup(&net, &credit, &journal, &seed);
+	defer seed.deinit();
+	defer journal.deinit();
+	defer net.free();
+	DeltaWorkToken token = seed.issued;
+	steady_metrics(&seed, token, 1, 0, 0);
+	usz blocked = wake_blocked_descriptor(&seed, token);
+	DeltaWorkDescriptor seeded;
+	assert(seed.lookup(token, blocked, &seeded));
+	DeltaWorkDependency first_edge;
+	assert(seed.dependency(token, seeded.dependencies_start, &first_edge));
+	DeltaWorkDependency second_edge;
+	assert(seed.dependency(token, seeded.dependencies_start + 1, &second_edge));
+	// Two steady-state wake updates with consumes between them: the scan
+	// count must not move; only updates advance.
+	wake_publish_delta(&net, &journal, first_edge.port, 5);
+	WakeQueueDrain first_drain = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &first_drain));
+	DeltaWorkWake consumed;
+	assert(seed.consume_wake(token, &consumed));
+	steady_metrics(&seed, token, 1, 1, 0);
+	wake_publish_delta(&net, &journal, second_edge.port, 6);
+	WakeQueueDrain second_drain = { .seed = &seed };
+	assert(journal.drain(&wake_queue_sink, &second_drain));
+	assert(seed.consume_wake(token, &consumed));
+	steady_metrics(&seed, token, 1, 2, 0);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}

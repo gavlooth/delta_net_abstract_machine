@@ -184,6 +184,13 @@ enum DeltaWorkOracleMismatch
 	ORACLE_CORRUPT_STATE,
 }
 
+struct DeltaWorkSeedMetrics
+{
+	usz scan_count;
+	usz update_count;
+	usz invalidation_count;
+}
+
 struct DeltaWorkOracleResult
 {
 	DeltaWorkOracleMismatch mismatch;
@@ -240,6 +247,12 @@ struct DeltaWorkSeed
 	// Bound execution for future D05 use. Borrowed like journal: never owned/freed
 	// here. Sweep receives live publisher state at the stable boundary.
 	DeltaNetExecution* execution;
+	// GP-D09 steady-state counters. scan_count counts full traversals
+	// (init only, never steady state); update_count counts affected-wake
+	// enqueues; invalidation_count counts stale waiter/preparation drops.
+	usz scan_count;
+	usz update_count;
+	usz invalidation_count;
 	// Retained admission refunded exactly once by deinit.
 	usz retained_bytes;
 	DeltaWorkspaceRelease release_workspace;
@@ -1096,8 +1109,10 @@ fn bool DeltaWorkSeed.validate_preparation(&self, DeltaWorkToken token, DeltaPre
 // future validate_preparation calls refuse it.
 fn void DeltaWorkSeed.invalidate_preparation(&self, DeltaPreparationFootprint* footprint)
 {
-	if (!footprint) return;
+	if (!footprint || !footprint.valid) return;
 	footprint.valid = false;
+	// GP-D09: an explicit preparation invalidation.
+	self.invalidation_count++;
 }
 // GP-D08 isolated reference discovery. Runs the seed traversal into a
 // scratch seed without touching maintained state: same demanded-root walk,
@@ -1433,6 +1448,8 @@ fn bool seed_note_dependency_waiter(DeltaWorkSeed* self, DeltaWorkWaiter* waiter
 		.source_order = self.descriptors[(sz)waiter.descriptor_index].source_order,
 		.demand_index = self.descriptors[(sz)waiter.descriptor_index].demand_index,
 	};
+	// GP-D09: an affected update was enqueued (dedup skips above do not count).
+	self.update_count++;
 	return true;
 }
 
@@ -1503,6 +1520,8 @@ fn bool DeltaWorkSeed.note_mutation(&self, DeltaMutationChange* change)
 				if (kept != i) self.waiters[(sz)kept] = *waiter;
 				kept++;
 			}
+			// GP-D09: count exactly the stale entries dropped here.
+			self.invalidation_count += self.waiter_count - kept;
 			self.waiter_count = kept;
 			if (removed_any) seed_rebuild_watcher_index(self);
 		}
@@ -1536,6 +1555,8 @@ fn bool DeltaWorkSeed.note_mutation(&self, DeltaMutationChange* change)
 				if (kept != i) self.waiters[(sz)kept] = *waiter;
 				kept++;
 			}
+			// GP-D09: count exactly the stale entries dropped here.
+			self.invalidation_count += self.waiter_count - kept;
 			self.waiter_count = kept;
 			if (removed_any) seed_rebuild_watcher_index(self);
 		}
@@ -2051,6 +2072,10 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 	self.phase_version = config.phase_version;
 	self.metadata_version = config.metadata_version;
 	for (usz i = 0; i < self.count; i++) self.descriptors[(sz)i].execution_token = issued;
+	// GP-D09: exactly one full traversal produced this snapshot.
+	self.scan_count = 1;
+	self.update_count = 0;
+	self.invalidation_count = 0;
 	self.retained_bytes = s.bytes;
 	self.metadata_limit = config.max_metadata_bytes;
 	self.reserve_workspace = config.reserve_workspace;
@@ -2084,6 +2109,18 @@ fn bool DeltaWorkSeed.lookup(&self, DeltaWorkToken token, usz index, DeltaWorkDe
 	if (!out || index >= self.count) return false;
 	if (!self.valid(token)) return false;
 	*out = self.descriptors[(sz)index];
+	return true;
+}
+// GP-D09 steady-state counters. Identity-only token check: metrics describe
+// the snapshot even when the journal epoch has drifted stale. A rejected
+// token causes no graph access and no counter read.
+fn bool DeltaWorkSeed.metrics(&self, DeltaWorkToken token, DeltaWorkSeedMetrics* out)
+{
+	if (!out) return false;
+	if (!self.authority.resolve(token)) return false;
+	out.scan_count = self.scan_count;
+	out.update_count = self.update_count;
+	out.invalidation_count = self.invalidation_count;
 	return true;
 }
 fn bool DeltaWorkSeed.dependency(&self, DeltaWorkToken token, usz index, DeltaWorkDependency* out)
@@ -2157,6 +2194,8 @@ fn bool DeltaWorkSeed.sweep_waiters(&self, ulong live_phase, ulong live_metadata
 		if (kept != i) self.waiters[(sz)kept] = *waiter;
 		kept++;
 	}
+	// GP-D09: count exactly the stale entries swept here.
+	self.invalidation_count += self.waiter_count - kept;
 	if (removed) *removed = self.waiter_count - kept;
 	self.waiter_count = kept;
 	// Rebuild all three watcher index families over the survivors,

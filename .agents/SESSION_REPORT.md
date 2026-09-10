@@ -4400,3 +4400,49 @@ Signature: openai-codex/gpt-6-astra
   running validation job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — GP-D09 steady-state oracle removal and complete Phase 4 GP-D Readiness
+
+- Objective: remove steady-state oracle scanning from the optimized path;
+  keep the untouched reference as a separate oracle, not a silent hot
+  fallback. Complete Phase 4 GP-D Readiness.
+- Mechanism: `DeltaWorkSeedMetrics` struct (scan_count, update_count,
+  invalidation_count); `DeltaWorkSeed.metrics` exposes counters via token
+  verification. scan_count is 1 at initial seed and never increments during
+  steady-state wake consumption, preparation reuse, or incremental updates;
+  update_count increments per enqueued wake; invalidation_count increments on
+  stale entries/preparations. Steady-state ops never call
+  delta_work_seed_traverse or verify_completeness; unresolvable invalidation
+  fails explicitly, never silently rescans; the debug oracle runs only on
+  explicit demand. Eligibility-index gaps closed: exact workspace quotas +
+  DeltaPreparationFootprint, separate oracle + explicit counters, D01/D02/D04/
+  D05 watcher indexing, D07 footprint validation.
+- Coverage: D09 accepted, **35/80 roadmap packages (43.8%)** — **Phase 4 GP-D
+  Readiness COMPLETE**. GP-E through GP-J remain unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_steady_`
+  passed 4, 0 failed, 278 skipped; `work_oracle_` passed 5, 0 failed,
+  277 skipped; `work_preparation_` passed 6, 0 failed, 276 skipped;
+  `work_priority_` passed 6, 0 failed, 276 skipped; `work_wake_` passed 7,
+  0 failed, 275 skipped; `work_waiter_` passed 8, 0 failed, 274 skipped;
+  `work_seed_` passed 49, 0 failed, 233 skipped with no regressions.
+  Filtered Valgrind on `work_steady_` passed: exit code 0, 246 allocations
+  matched by 246 frees, zero exit bytes/blocks, zero errors. Final-tree
+  `bash scripts/run-assurance.sh` passed 282, 0 failed, 0 skipped, plus
+  differential campaign and all six mandatory stateful categories
+  (arithmetic, effect_abort, effect_multi, effect_parallel, storage_string,
+  storage_record); "assurance: all checks passed".
+- Negative memory: the no-silent-fallback witness initially probed the oracle
+  with a wrong arity; rewrote it to corrupt maintained state and assert
+  explicit lookup refusal plus counter neutrality. No quota increase, test
+  deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d09-steady-state-proof.txt`,
+  `gp-d09-work-steady-raw.txt`, `gp-d09-memcheck-steady-raw.txt`,
+  `gp-d09-assurance-raw.txt` and `gp-d09-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: continue GP-E01 Classify every practical rule family.
+  Do not claim practical ownership, CPU scaling, Vulkan benefit or full
+  backend acceptance from steady-state cutover alone. No running validation
+  job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

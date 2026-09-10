@@ -1,0 +1,80 @@
+GP-D09 — Remove steady-state oracle scanning from the optimized path: proof
+
+Scope
+Remove steady-state oracle scanning from the optimized path; keep the
+untouched reference as a separate oracle, not a silent hot fallback.
+Steady-state oracle removal and metrics exposure only. Phase 4 "GP-D
+Readiness" is now 100% complete (packages GP-D01 through GP-D09). GP-E
+through GP-J remain unimplemented/unaccepted.
+
+Mechanism
+- DeltaWorkSeedMetrics struct: scan_count, update_count,
+  invalidation_count.
+- DeltaWorkSeed.metrics exposes scan, update, and invalidation counters via
+  token verification (rejected token returns false with no graph access).
+- scan_count is 1 at initial seed and never increments during steady-state
+  wake consumption, preparation reuse, or incremental updates. update_count
+  increments per enqueued wake; invalidation_count increments on stale
+  entries/preparations (note_mutation before-key pass, sweep_waiters
+  shrinkage, invalidate_preparation).
+- Steady-state operations never call delta_work_seed_traverse or
+  verify_completeness.
+- If an unresolvable invalidation occurs, an explicit error/failure is
+  returned; silent fallback to root scanning is strictly prohibited and
+  verified absent (scan_count pinned at 1 across corruption and refusal
+  paths).
+- The debug oracle (verify_completeness) remains strictly separate and
+  on-demand: multiple wake updates and consumes advance only update_count.
+- Prior unadopted eligibility-index proof gaps are closed: unbounded rearm
+  memory is replaced by exact workspace quotas and DeltaPreparationFootprint;
+  silent fallback is replaced by the separate oracle and explicit counters;
+  missing mutation notifications are replaced by D01/D02/D04/D05 watcher
+  indexing; unvalidated boundary rewires are replaced by D07 complete
+  footprint validation.
+
+Checked
+- The new path exposes scan/update counts and explicit invalidation errors
+  (metrics asserted 1/0/0 at seed, 1/1/0 after one wake, 1/0/1 after explicit
+  invalidation, 1/2/0 after two publish/consume cycles).
+- The prior unadopted eligibility-index proof gaps are actually closed (see
+  mechanism mapping above).
+
+Verification results
+- /home/heefoo/.c3/c3c test --test-filter work_steady_: 4 passed, 0 failed,
+  278 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_oracle_: 5 passed, 0 failed,
+  277 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_preparation_: 6 passed,
+  0 failed, 276 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_priority_: 6 passed, 0 failed,
+  276 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_wake_: 7 passed, 0 failed,
+  275 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_waiter_: 8 passed, 0 failed,
+  274 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_seed_: 49 passed, 0 failed,
+  233 skipped (prefix filter covers work_seed_* plus work_steady_*,
+  work_oracle_*, work_preparation_*, work_priority_*, work_waiter_*,
+  work_wake_* suites).
+- valgrind --error-exitcode=99 --leak-check=full
+  --errors-for-leak-kinds=definite,indirect build/testrun --test-filter
+  work_steady_: 0 bytes in use at exit, 246 allocs matched by 246 frees,
+  0 errors, exit code 0.
+- bash scripts/run-assurance.sh: 282 passed, 0 failed, 0 skipped;
+  differential campaign passed; stateful campaign passed with all 6 mandatory
+  categories (arithmetic, effect_abort, effect_multi, effect_parallel,
+  storage_string, storage_record); "assurance: all checks passed",
+  exit code 0.
+
+Evidence raw files (under .agents/evidence/gp/)
+- gp-d09-work-steady-raw.txt
+- gp-d09-memcheck-steady-raw.txt
+- gp-d09-assurance-raw.txt
+- gp-d09-identity.txt (sha256 of c3c binary, src/net_work_seed.c3,
+  test/work_seed_test.c3, project.json, scripts/run-assurance.sh)
+
+Negative memory & repairs
+- The no-silent-fallback witness initially probed the oracle with a wrong
+  arity; rewrote it to corrupt maintained state (seed.count = 0) and assert
+  explicit lookup refusal plus counter neutrality (scan pinned at 1).
+- No quota increase, test deletion, or semantic exception was used.
