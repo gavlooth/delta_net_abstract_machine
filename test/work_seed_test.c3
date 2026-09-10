@@ -2812,6 +2812,159 @@ fn void practical_plan_error_capture() @test
 	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
 	assert(plan.status == PLAN_DISPOSED);
 }
+// GP-E04 local rewrite and reuse recipes. Production API
+// (delta_net_abstract_machine, src/net_work_plan.c3): DeltaRewritePhase
+// { REWRITE_OBSERVE, REWRITE_STAGE, REWRITE_WRITE, REWRITE_ENABLE,
+// REWRITE_DESTROY }, DeltaReuseLegality { REUSE_LEGAL,
+// REUSE_REFUSED_LIVE_CELL, REUSE_REFUSED_STORAGE_LEASE,
+// REUSE_REFUSED_FOREIGN_AUTHORITY, ... }, DeltaRewriteRecipe with
+// .consumed_operation/.consumed_operands/.staged_nodes/.splice_incoming/
+// .splice_target/.newly_enabled_nodes/.reuse_legality/.reused_slot,
+// delta_rewrite_check_reuse_legality takes (Net*, candidate, needed ports),
+// delta_practical_plan_execute_recipe takes (runtime, plan, recipe/out, result/out).
+fn void practical_recipe_five_phase_execution() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	DeltaRewriteRecipe recipe = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &res));
+	assert(plan.status == PLAN_COMMITTED);
+	assert(recipe.consumed_operation == plan.operation_node, "Phase 1 must record the consumed operation");
+	assert(recipe.consumed_operands_count == 2, "Phase 1 must record both operand nodes");
+	assert(recipe.staged_nodes_count > 0, "Phase 2 must stage a result node");
+	assert(recipe.splice_incoming == plan.incoming, "Phase 3 must record the spliced incoming port");
+	assert(res != delta_net_abstract_machine::INVALID_NET_REF, "Recipe execution must produce a result");
+	assert(execution.net.nodes.get_ref(res).type == I64_AGENT
+		&& execution.net.nodes.get_ref(res).agent.practical.payload == 30,
+		"Recipe execution must compute the correct result value");
+	assert(res == recipe.staged_nodes[0]);
+}
+fn void practical_recipe_reuse_refused_for_live_cell() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef cell_ref = delta_net_abstract_machine::new_practical_agent(&execution.net, NET_CELL_AGENT, 0);
+	assert(cell_ref != delta_net_abstract_machine::INVALID_NET_REF);
+	assert(delta_net_abstract_machine::delta_rewrite_check_reuse_legality(&execution.net, cell_ref, 1)
+		== REUSE_REFUSED_LIVE_CELL, "Structural similarity alone must never reuse a live Cell");
+}
+fn void practical_recipe_reuse_refused_for_storage_lease() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef storage_node = delta_net_abstract_machine::new_practical_agent(&execution.net, ARRAY_AGENT, 0);
+	assert(storage_node != delta_net_abstract_machine::INVALID_NET_REF);
+	execution.net.nodes.get_ref(storage_node).agent.practical.storage.id = 0;
+	assert(delta_net_abstract_machine::delta_rewrite_check_reuse_legality(&execution.net, storage_node, 1)
+		== REUSE_REFUSED_STORAGE_LEASE, "A node holding an unreleased storage lease must never be reused");
+	execution.net.nodes.get_ref(storage_node).agent.practical.storage =
+		delta_net_abstract_machine::mitos_storage::INVALID_STORAGE_HANDLE;
+}
+fn void practical_recipe_reuse_refused_for_foreign_authority() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef auth_node = delta_net_abstract_machine::new_practical_agent(&execution.net, ARRAY_AGENT, 0);
+	assert(auth_node != delta_net_abstract_machine::INVALID_NET_REF);
+	execution.net.nodes.get_ref(auth_node).agent.practical.effect_epoch = 1;
+	assert(delta_net_abstract_machine::delta_rewrite_check_reuse_legality(&execution.net, auth_node, 1)
+		== REUSE_REFUSED_FOREIGN_AUTHORITY, "A node holding an active foreign authority must never be reused");
+	execution.net.nodes.get_ref(auth_node).agent.practical.effect_epoch = 0;
+}
+fn void practical_recipe_newly_enabled_work_emitted() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	DeltaRewriteRecipe recipe = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &res));
+	NetRef peer = delta_net_abstract_machine::delta_net_peer(&execution.net,
+		execution.net.nodes.get_ref(res).agent.practical.principal);
+	if (peer != delta_net_abstract_machine::INVALID_NET_REF
+		&& execution.net.ports.contains_ref(peer)
+		&& execution.net.nodes.contains_ref(execution.net.ports.get_ref(peer).node_id))
+	{
+		assert(recipe.newly_enabled_count > 0, "Phase 4 must record newly enabled work");
+		assert(recipe.newly_enabled_nodes[0] == execution.net.ports.get_ref(peer).node_id,
+			"Phase 4 must identify the result principal peer as newly enabled work");
+	}
+}
+fn void practical_recipe_explicit_destruction() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	NetRef op = plan.operation_node;
+	NetRef left = plan.left_operand;
+	NetRef right = plan.right_operand;
+	DeltaRewriteRecipe recipe = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &res));
+	if (recipe.reused_slot == delta_net_abstract_machine::INVALID_NET_REF)
+	{
+		assert(!execution.net.nodes.contains_ref(left), "Phase 5 must retire the left operand");
+	}
+	assert(!execution.net.nodes.contains_ref(right) || right == res,
+		"Phase 5 must retire the right operand");
+	assert(!execution.net.nodes.contains_ref(op), "Phase 5 must retire the consumed operation node");
+}
 // GP-E03 owned callee-template plans. Production API (delta_net_abstract_machine,
 // src/net_work_plan.c3): DeltaCalleeTemplatePlan with .status/.signature_index/
 // .captures_count/.type_variables_count/.operands_count/.total_applications/

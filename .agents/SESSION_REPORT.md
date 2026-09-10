@@ -4593,3 +4593,51 @@ Signature: `openai-codex/gpt-6-astra`
   No running validation job or external blocker remains.
 
 Signature: `openai-codex/gpt-6-astra`
+
+## 2026-09-10 — GP-E04 local rewrite and reuse recipes
+
+- Objective: GP-E04 specify local rewrite and reuse recipes.
+- Mechanism: `DeltaRewritePhase` enum (`REWRITE_OBSERVE`, `REWRITE_STAGE`,
+  `REWRITE_WRITE`, `REWRITE_ENABLE`, `REWRITE_DESTROY`),
+  `DeltaReuseLegality` enum (`REUSE_LEGAL`, `REUSE_REFUSED_LIVE_CELL`,
+  `REUSE_REFUSED_STORAGE_LEASE`, `REUSE_REFUSED_FOREIGN_AUTHORITY`,
+  `REUSE_REFUSED_CAPACITY_MISMATCH`, `REUSE_REFUSED_LIVE_NODE`),
+  `DeltaRewriteRecipe` struct (consumed operation/operands, staged nodes,
+  splice incoming/target, newly enabled nodes, reuse legality, reused slot)
+  in `src/net_work_plan.c3`; `delta_rewrite_check_reuse_legality` (exact
+  slot/agent state check; structural similarity alone never reuses a live
+  Cell, storage lease, or foreign authority),
+  `delta_practical_plan_execute_recipe` (all five phases sequentially with
+  complete recipe trace). Explicit scope: local rewrite and reuse recipes
+  for `PRACTICAL_FIXED_ARITHMETIC` only. GP-E05 through GP-E07 and GP-F
+  through GP-J remain unimplemented/unaccepted.
+- Coverage: GP-E04 accepted, **39/80 roadmap packages (48.8%)** — GP-D01
+  through GP-D09, GP-E01, GP-E02, GP-E03, and GP-E04. GP-E05 through GP-J
+  remain unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter
+  practical_recipe_` passed 6, 0 failed, 298 skipped;
+  `callee_template_` passed 4, 0 failed; `practical_plan_` passed 4,
+  0 failed; `practical_classification_` passed 7, 0 failed; `work_seed_`
+  passed 71, 0 failed with no regressions. Filtered Valgrind on
+  `practical_recipe_` passed: exit code 0, 209,847 allocations matched by
+  209,847 frees, zero exit bytes/blocks, zero errors. Final-tree `bash
+  scripts/run-assurance.sh` passed 304, 0 failed, 0 skipped, plus
+  differential campaign and all six mandatory stateful categories
+  (arithmetic, effect_abort, effect_multi, effect_parallel,
+  storage_string, storage_record); "assurance: all checks passed".
+- Negative memory: no source or fixture repairs were needed; the
+  implementation and 6-case `practical_recipe_` suite landed purely
+  additively (`jj diff` shows zero removed lines in `src/net_work_plan.c3`
+  and `test/work_seed_test.c3`). No quota increase, test deletion, or
+  semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-e04-recipe-proof.txt`,
+  `gp-e04-practical-recipe-raw.txt`, `gp-e04-memcheck-recipe-raw.txt`,
+  `gp-e04-assurance-raw.txt` and `gp-e04-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: GP-E05 Execute owned plans with one lane first. Do not
+  claim practical execution, stale-plan safety, admitted families, CPU
+  scaling, Vulkan benefit or full backend acceptance from rewrite recipes
+  alone. No running validation job or external blocker remains.
+
+Signature: `openai-codex/gpt-6-astra`

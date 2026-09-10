@@ -1,0 +1,25 @@
+==1369420== Memcheck, a memory error detector
+==1369420== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==1369420== Using Valgrind-3.25.1 and LibVEX; rerun with -h for copyright info
+==1369420== Command: build/testrun --test-filter practical_recipe_
+==1369420== 
+----------------------------------------------------------------------- TESTS ------------------------------------------------------------------------
+Testing delta_net_abstract_machine::work_seed_test::practical_recipe_explicit_destruction ....................................................... [PASS] (1.83s)
+Testing delta_net_abstract_machine::work_seed_test::practical_recipe_five_phase_execution ....................................................... [PASS] (1.07s)
+Testing delta_net_abstract_machine::work_seed_test::practical_recipe_newly_enabled_work_emitted ................................................. [PASS] (1.06s)
+Testing delta_net_abstract_machine::work_seed_test::practical_recipe_reuse_refused_for_foreign_authority ........................................ [PASS] (1.04s)
+Testing delta_net_abstract_machine::work_seed_test::practical_recipe_reuse_refused_for_live_cell ................................................ [PASS] (1.04s)
+Testing delta_net_abstract_machine::work_seed_test::practical_recipe_reuse_refused_for_storage_lease ............................................ [PASS] (1.04s)
+
+6 tests run.
+
+Test Result: PASSED: 6 passed, 0 failed, 298 skipped.
+==1369420== 
+==1369420== HEAP SUMMARY:
+==1369420==     in use at exit: 0 bytes in 0 blocks
+==1369420==   total heap usage: 209,847 allocs, 209,847 frees, 71,461,705 bytes allocated
+==1369420== 
+==1369420== All heap blocks were freed -- no leaks are possible
+==1369420== 
+==1369420== For lists of detected and suppressed errors, rerun with: -s
+==1369420== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

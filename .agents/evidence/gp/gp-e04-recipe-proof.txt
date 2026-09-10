@@ -1,0 +1,47 @@
+GP-E04 — Specify local rewrite and reuse recipes.
+
+Scope: specify local rewrite and reuse recipes; separate immutable
+observations, staging, writes, newly enabled work, and explicit destruction.
+
+Mechanism:
+- `DeltaRewritePhase` enum in `src/net_work_plan.c3`: `REWRITE_OBSERVE`,
+  `REWRITE_STAGE`, `REWRITE_WRITE`, `REWRITE_ENABLE`, `REWRITE_DESTROY`.
+- `DeltaReuseLegality` enum in `src/net_work_plan.c3`: `REUSE_LEGAL`,
+  `REUSE_REFUSED_LIVE_CELL`, `REUSE_REFUSED_STORAGE_LEASE`,
+  `REUSE_REFUSED_FOREIGN_AUTHORITY`, `REUSE_REFUSED_CAPACITY_MISMATCH`,
+  `REUSE_REFUSED_LIVE_NODE`.
+- `DeltaRewriteRecipe` struct in `src/net_work_plan.c3`: records consumed
+  operation and operands, staged nodes, splice incoming and target, newly
+  enabled nodes, reuse legality, and reused slot.
+- `delta_rewrite_check_reuse_legality`: verifies exact slot/agent state
+  before permitting in-place reuse; structural similarity alone never reuses
+  a live Cell (`REUSE_REFUSED_LIVE_CELL`), storage lease
+  (`REUSE_REFUSED_STORAGE_LEASE`), or foreign authority
+  (`REUSE_REFUSED_FOREIGN_AUTHORITY`).
+- `delta_practical_plan_execute_recipe`: executes all five phases
+  sequentially and records complete recipe trace.
+
+Checked:
+- Five phases are explicitly separated and recorded.
+- Reuse legality is checked against exact existing slot/agent state.
+- Structural similarity alone never reuses a live Cell, storage lease, or
+  foreign authority.
+- Consumed operands and operations undergo explicit destruction in Phase 5.
+
+Verification results:
+- `practical_recipe_`: 6 passed, 0 failed, 298 skipped.
+- `callee_template_`: 4 passed, 0 failed.
+- `practical_plan_`: 4 passed, 0 failed.
+- `practical_classification_`: 7 passed, 0 failed.
+- `work_seed_`: 71 passed, 0 failed.
+- Valgrind `practical_recipe_`: 0 bytes in use at exit, 0 errors.
+- Full assurance: 304 passed, 0 failed, 0 skipped, differential + stateful
+  (6 mandatory categories) passed, all checks passed.
+
+Evidence raw files: `gp-e04-practical-recipe-raw.txt`,
+`gp-e04-memcheck-recipe-raw.txt`, `gp-e04-assurance-raw.txt`,
+`gp-e04-identity.txt`.
+
+Explicit scope: local rewrite and reuse recipes for
+`PRACTICAL_FIXED_ARITHMETIC` only. GP-E05 through GP-E07 and GP-F through
+GP-J remain unimplemented/unaccepted.

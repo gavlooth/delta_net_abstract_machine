@@ -521,3 +521,185 @@ fn void delta_callee_template_dispose(DeltaCalleeTemplatePlan* plan, Allocator a
 	(void)allocator;
 	*plan = { .status = PLAN_DISPOSED };
 }
+// GP-E04 local rewrite and reuse recipes for PRACTICAL_FIXED_ARITHMETIC.
+// A recipe separates the five rewrite phases explicitly: immutable
+// observations (footprint revalidation), staging (reuse-or-allocate),
+// writes (wire splicing), newly enabled work, and explicit destruction.
+// Reuse is legal only for the exact existing slot/agent state; structural
+// similarity alone never reuses a live Cell, storage lease, or foreign
+// authority.
+enum DeltaRewritePhase
+{
+	REWRITE_OBSERVE,
+	REWRITE_STAGE,
+	REWRITE_WRITE,
+	REWRITE_ENABLE,
+	REWRITE_DESTROY,
+}
+
+enum DeltaReuseLegality
+{
+	REUSE_LEGAL,
+	REUSE_REFUSED_LIVE_CELL,
+	REUSE_REFUSED_STORAGE_LEASE,
+	REUSE_REFUSED_FOREIGN_AUTHORITY,
+	REUSE_REFUSED_CAPACITY_MISMATCH,
+	REUSE_REFUSED_LIVE_NODE,
+}
+
+struct DeltaRewriteRecipe
+{
+	NetRef consumed_operation;
+	NetRef[4] consumed_operands;
+	usz consumed_operands_count;
+	NetRef[4] staged_nodes;
+	usz staged_nodes_count;
+	NetRef splice_incoming;
+	NetRef splice_target;
+	NetRef[4] newly_enabled_nodes;
+	usz newly_enabled_count;
+	DeltaReuseLegality reuse_legality;
+	NetRef reused_slot;
+}
+
+// GP-E04 reuse legality: exact slot/agent state decides, never structural
+// similarity. A live Cell agent or a live Cell lease refuses as a cell; an
+// unreleased storage lease refuses as storage; an active foreign authority
+// (effect epoch) refuses as foreign; a currently live node refuses as live;
+// insufficient auxiliary capacity refuses as capacity.
+fn DeltaReuseLegality delta_rewrite_check_reuse_legality(Net* net, NetRef candidate_slot, usz needed_ports)
+{
+	if (!net) return REUSE_REFUSED_LIVE_NODE;
+	if (!net.nodes.contains_ref(candidate_slot)) return REUSE_REFUSED_LIVE_NODE;
+	Node* node = net.nodes.get_ref(candidate_slot);
+	// Live Cell agents are never reusable: structural match says nothing
+	// about affine ownership. A slot holding a Cell on any auxiliary wire
+	// carries the same lease and refuses the same way.
+	if (node.type == NET_CELL_AGENT) return REUSE_REFUSED_LIVE_CELL;
+	if (is_practical_agent_type(node.type))
+	{
+		foreach (aux : node.agent.practical.auxiliaries)
+		{
+			NetRef peer = delta_net_peer(net, aux);
+			if (peer != INVALID_NET_REF && net.ports.contains_ref(peer)
+				&& net.nodes.contains_ref(net.ports.get_ref(peer).node_id)
+				&& net.nodes.get_ref(net.ports.get_ref(peer).node_id).type == NET_CELL_AGENT)
+			{
+				return REUSE_REFUSED_LIVE_CELL;
+			}
+		}
+		// Unreleased storage leases carry host ownership; never reuse.
+		if (node.agent.practical.storage != mitos_storage::INVALID_STORAGE_HANDLE) return REUSE_REFUSED_STORAGE_LEASE;
+		// Active effect epochs name a foreign authority; never reuse.
+		if (node.agent.practical.effect_epoch != 0) return REUSE_REFUSED_FOREIGN_AUTHORITY;
+	}
+	// A currently live and active node is still owned work; never reuse.
+	if (net.nodes.state_of(candidate_slot) == SLOT_STATE_LIVE) return REUSE_REFUSED_LIVE_NODE;
+	if (is_practical_agent_type(node.type) && (usz)node.agent.practical.auxiliaries.len < needed_ports) return REUSE_REFUSED_CAPACITY_MISMATCH;
+	return REUSE_LEGAL;
+}
+
+// GP-E04 recipe execute: exactly-once commit of a prepared fixed-arithmetic
+// plan, recorded as an explicit five-phase recipe. Revalidates the footprint
+// (observe); reuses the retired left-operand slot only when
+// delta_rewrite_check_reuse_legality allows, else allocates a fresh I64 agent
+// (stage); moves the demander's wire to the result principal (write);
+// records the result peer as newly enabled when it names a live node
+// (enable); retires consumed operands and the operation node via
+// delta_net_destroy_checked (destroy). On a recorded arithmetic error, fails
+// the runtime with the recorded diagnostic and consumes the plan without
+// staging or writing.
+fn bool delta_practical_plan_execute_recipe(DeltaNetRuntime* runtime, DeltaPracticalPlan* plan, DeltaRewriteRecipe* recipe_out, NetRef* out_result)
+{
+	if (!runtime || !runtime.net || !plan || !recipe_out || !out_result) return false;
+	if (plan.status != PLAN_PREPARED || !plan.allocated) return false;
+	DeltaRewriteRecipe recipe = { .reuse_legality = REUSE_REFUSED_LIVE_NODE, .reused_slot = INVALID_NET_REF,
+		.splice_incoming = INVALID_NET_REF, .splice_target = INVALID_NET_REF };
+	// Phase 1 (Observe): immutable footprint revalidation only.
+	DeltaRewritePhase phase = REWRITE_OBSERVE;
+	if (!delta_plan_footprint_current(runtime, plan)) return false;
+	recipe.consumed_operation = plan.operation_node;
+	recipe.consumed_operands[0] = plan.left_operand;
+	recipe.consumed_operands[1] = plan.right_operand;
+	recipe.consumed_operands_count = 2;
+	Net* net = runtime.net;
+	if (plan.has_error)
+	{
+		String diagnostic = plan.error_diagnostic.len ? plan.error_diagnostic : "arithmetic error";
+		delta_net_fail(runtime, diagnostic);
+		plan.status = PLAN_COMMITTED;
+		*recipe_out = recipe;
+		return false;
+	}
+	// Phase 2 (Stage): reuse-or-allocate the result slot.
+	phase = REWRITE_STAGE;
+	NetRef value = INVALID_NET_REF;
+	recipe.reuse_legality = delta_rewrite_check_reuse_legality(net, plan.left_operand, 0);
+	if (recipe.reuse_legality == REUSE_LEGAL)
+	{
+		recipe.reused_slot = plan.left_operand;
+		value = plan.left_operand;
+		net_mutation_touch_node(net, value);
+		Node* slot = net.nodes.get_ref(value);
+		PracticalAgent* reused = &slot.agent.practical;
+		if (reused.owns_text && reused.text.len) alloc::free(runtime.allocator, reused.text);
+		NetRef principal = reused.principal;
+		NetRef[] auxiliaries = reused.auxiliaries;
+		slot.type = I64_AGENT;
+		*reused = {
+			.principal = principal,
+			.auxiliaries = auxiliaries[:0],
+			.type_id = (uint)plan.result_type,
+			.payload = (long)plan.computed_result,
+			.storage = mitos_storage::INVALID_STORAGE_HANDLE,
+		};
+	}
+	else
+	{
+		value = delta_net_new_agent(runtime, I64_AGENT, 0, (uint)plan.result_type, (long)plan.computed_result, 0, null);
+		if (value == INVALID_NET_REF) return false;
+	}
+	recipe.staged_nodes[0] = value;
+	recipe.staged_nodes_count = 1;
+	// Phase 3 (Write): splice the demander's wire onto the result principal.
+	phase = REWRITE_WRITE;
+	PracticalAgent* result = &net.nodes.get_ref(value).agent.practical;
+	NetRef demand_wire = net.ports.get_ref(plan.incoming).wire_id;
+	if (demand_wire == INVALID_NET_REF || !net.wires.contains_ref(demand_wire)) { return false; }
+	net_mutation_touch_port(net, plan.incoming);
+	net_mutation_touch_port(net, result.principal);
+	net_mutation_touch_wire(net, demand_wire);
+	Wire* wire = net.wires.get_ref(demand_wire);
+	if (wire.a == plan.incoming) { wire.a = result.principal; }
+	else if (wire.b == plan.incoming) { wire.b = result.principal; }
+	else { return false; }
+	recipe.splice_incoming = plan.incoming;
+	recipe.splice_target = result.principal;
+	net.ports.get_ref(plan.incoming).wire_id = INVALID_NET_REF;
+	net.ports.get_ref(result.principal).wire_id = demand_wire;
+	// Phase 4 (Enable): the result peer may now name newly enabled work.
+	phase = REWRITE_ENABLE;
+	NetRef peer = delta_net_peer(net, result.principal);
+	if (peer != INVALID_NET_REF && net.ports.contains_ref(peer))
+	{
+		NetRef peer_node = net.ports.get_ref(peer).node_id;
+		if (peer_node != INVALID_NET_REF && net.nodes.contains_ref(peer_node))
+		{
+			recipe.newly_enabled_nodes[0] = peer_node;
+			recipe.newly_enabled_count = 1;
+		}
+	}
+	// Phase 5 (Destroy): explicitly retire consumed operands and operation.
+	phase = REWRITE_DESTROY;
+	if (recipe.reused_slot == INVALID_NET_REF)
+	{
+		if (!delta_net_destroy_checked(runtime, null, plan.left_operand)) return false;
+	}
+	if (plan.right_operand != value && !delta_net_destroy_checked(runtime, null, plan.right_operand)) return false;
+	if (!delta_net_destroy_checked(runtime, null, plan.operation_node)) return false;
+	plan.status = PLAN_COMMITTED;
+	*recipe_out = recipe;
+	*out_result = value;
+	(void)phase;
+	return true;
+}

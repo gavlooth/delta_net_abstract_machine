@@ -881,10 +881,10 @@ GP-D03's executable initial work seeding, GP-D04's live versioned dependency
 waiters, GP-D05's affected-work wake propagation, GP-D06's canonicalization
 and error priorities, GP-D07's exact affected preparation invalidation, GP-D08's
 removal, GP-E01's practical rule family classification, GP-E02's owned
-practical preparation contract, and GP-E03's callee-template preparation mechanism
-are accepted
-(GP-D01 through GP-D09, GP-E01, GP-E02, and GP-E03: 38/80 packages, 47.5%);
-GP-E04 through GP-J remain unimplemented/unaccepted.
+practical preparation contract, GP-E03's callee-template preparation mechanism,
+and GP-E04's local rewrite and reuse recipes are accepted
+(GP-D01 through GP-D09, GP-E01, GP-E02, GP-E03, and GP-E04: 39/80 packages, 48.8%);
+GP-E05 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1232,10 +1232,18 @@ single-lane equivalence; unsupported families still use their existing net path.
   practical_plan_/classification and work_seed suites with no regressions,
   Memcheck template pass (144,987 allocs==frees, zero errors/live bytes),
   and 298-test final-tree assurance with differential and mandatory stateful campaigns.
-- [ ] **GP-E04 — Specify local rewrite and reuse recipes.** Separate immutable
+- [x] **GP-E04 — Specify local rewrite and reuse recipes.** Separate immutable
   observations, staging, writes, newly enabled work and explicit destruction.
   Check: reuse is legal for the exact existing slot/agent state; structural
   similarity alone never reuses a live Cell, storage lease or foreign authority.
+  Execution evidence: `gp-e04-recipe-proof.txt` under the GP evidence directory;
+  `DeltaRewritePhase` (observe/stage/write/enable/destroy) and `DeltaReuseLegality`
+  enums plus owned `DeltaRewriteRecipe` records with `delta_rewrite_check_reuse_legality`
+  and `delta_practical_plan_execute_recipe` in `src/net_work_plan.c3`, 6-case
+  `practical_recipe_` suite plus callee_template_/practical_plan_/classification and
+  work_seed suites with no regressions, Memcheck recipe pass (209,847 allocs==frees,
+  zero errors/live bytes), and 304-test final-tree assurance with differential
+  and mandatory stateful campaigns.
 - [ ] **GP-E05 — Execute owned plans with one lane first.** Use the new
   discovery/plan path on the same graph and compare with the unchanged reference.
   Check: values, positioned errors, effects, sharing and resources match; changed
