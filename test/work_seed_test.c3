@@ -2084,3 +2084,226 @@ fn void work_preparation_explicit_invalidation() @test
 		"An explicitly invalidated preparation must not validate");
 	assert(delta_net_abstract_machine::validate_net(&net));
 }
+
+// GP-D08 differential completeness oracle tests. Production API:
+// DeltaWorkOracleMismatch { ORACLE_MATCH, ORACLE_MISSED_WORK,
+// ORACLE_SPURIOUS_WORK, ORACLE_MISMATCHED_KIND, ORACLE_CORRUPT_STATE },
+// DeltaWorkOracleResult { mismatch, missed_node, reference_count,
+// maintained_count, complete },
+// seed.verify_completeness(token, net, root, config, &out) -> bool.
+// The oracle compares maintained admissible work against isolated fresh
+// reference discovery at a stable boundary as a SET: incidental queue order
+// never matters. Drift is simulated by mutating public DeltaWorkSeed fields
+// (count shrink hides a descriptor -> MISSED; descriptor overwrite injects a
+// spurious kind -> SPURIOUS/MISMATCHED_KIND).
+
+fn void work_oracle_stable_boundary_matches_fresh_discovery() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	for (usz i = 0; i < 2; i++)
+	{
+		NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+		delta_net_abstract_machine::connect(&net, array.auxiliaries[i], net.nodes.get_ref(value).agent.practical.principal);
+	}
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	DeltaWorkOracleResult result;
+	assert(seed.verify_completeness(token, &net, root, &config, &result),
+		"The oracle must run on a stable seeded boundary");
+	assert(result.complete, "Maintained work must match fresh discovery on a stable boundary");
+	assert(result.mismatch == ORACLE_MATCH);
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_oracle_detects_missed_live_work() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	for (usz i = 0; i < 2; i++)
+	{
+		NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+		delta_net_abstract_machine::connect(&net, array.auxiliaries[i], net.nodes.get_ref(value).agent.practical.principal);
+	}
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	// Artificially hide one obligation from maintained state: the graph (and
+	// hence fresh reference discovery) still contains it.
+	usz full_count = seed.count;
+	seed.count = full_count - 1;
+	DeltaWorkOracleResult result;
+	assert(seed.verify_completeness(token, &net, root, &config, &result),
+		"The oracle must run even under maintained-state drift");
+	assert(!result.complete, "A hidden obligation must fail completeness");
+	assert(result.mismatch == ORACLE_MISSED_WORK);
+	seed.count = full_count;
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_oracle_detects_spurious_work() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(value).agent.practical.principal);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count > 0, "The collector demand must seed at least one descriptor");
+	// Artificially inject a spurious obligation: all reference obligations
+	// stay present in maintained state PLUS one extra obligation that fresh
+	// discovery never produces.
+	usz orig_count = seed.count;
+	DeltaWorkDescriptor spurious = {
+		.node = { .id = 9999, .generation = 1 },
+		.incoming = { .id = 9998, .generation = 1 },
+		.disposition = WORK_CORE_READY,
+	};
+	DeltaWorkDescriptor[] saved_descriptors = seed.descriptors;
+	bool used_spare = seed.count < saved_descriptors.len;
+	DeltaWorkDescriptor[] grown = saved_descriptors;
+	if (!used_spare)
+	{
+		DeltaWorkDescriptor[]? grown_opt = alloc::new_array_try(mem, DeltaWorkDescriptor, (sz)(orig_count + 1));
+		if (catch grown_opt) { assert(false, "Spurious injection must admit its backing"); }
+		grown = grown_opt;
+		for (usz i = 0; i < orig_count; i++) { grown[i] = saved_descriptors[i]; }
+		grown[orig_count] = spurious;
+		seed.descriptors = grown;
+		seed.count = orig_count + 1;
+	}
+	else
+	{
+		seed.descriptors[orig_count] = spurious;
+		seed.count = orig_count + 1;
+	}
+	DeltaWorkOracleResult result;
+	assert(seed.verify_completeness(token, &net, root, &config, &result),
+		"The oracle must run even under maintained-state drift");
+	assert(!result.complete, "A spurious obligation must fail completeness");
+	assert(result.mismatch == ORACLE_SPURIOUS_WORK,
+		"An extra obligation must report ORACLE_SPURIOUS_WORK");
+	seed.count = orig_count;
+	seed.descriptors = saved_descriptors;
+	if (!used_spare) { alloc::free(mem, grown); }
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_oracle_permits_different_incidental_queue_order() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	for (usz i = 0; i < 2; i++)
+	{
+		NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+		delta_net_abstract_machine::connect(&net, array.auxiliaries[i], net.nodes.get_ref(value).agent.practical.principal);
+	}
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	assert(seed.count >= 2, "The two-demand collector must seed at least two obligations for an order check");
+	// Incidental queue order permutation: swap the first two maintained
+	// descriptors. The allowed-obligation SET is unchanged, so the oracle
+	// must still report MATCH.
+	DeltaWorkDescriptor first = seed.descriptors[0];
+	seed.descriptors[0] = seed.descriptors[1];
+	seed.descriptors[1] = first;
+	DeltaWorkOracleResult result;
+	assert(seed.verify_completeness(token, &net, root, &config, &result),
+		"The oracle must run under permuted incidental order");
+	assert(result.complete, "Incidental queue order must not affect completeness");
+	assert(result.mismatch == ORACLE_MATCH);
+	DeltaWorkDescriptor restored = seed.descriptors[0];
+	seed.descriptors[0] = seed.descriptors[1];
+	seed.descriptors[1] = restored;
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_oracle_adverse_mutation_schedules() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	// Multi-branch spread: collector with two auxiliaries, each fed by its
+	// own value, so branch mutations can be applied in adverse orders.
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef[2] values;
+	for (usz i = 0; i < 2; i++)
+	{
+		values[i] = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0, 0, (uint)mitos::TYPE_ID_I64, 20);
+		delta_net_abstract_machine::connect(&net, array.auxiliaries[i], net.nodes.get_ref(values[i]).agent.practical.principal);
+	}
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = seed_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	DeltaWorkOracleResult result;
+	assert(seed.verify_completeness(token, &net, root, &config, &result));
+	assert(result.complete, "The initial stable boundary must be complete");
+	// Adverse schedule: touch branch 1 before branch 0 (reversed order),
+	// then interleave a semantic update on branch 0. Each step re-runs the
+	// oracle at the new stable boundary.
+	delta_net_abstract_machine::net_mutation_touch_node(&net, values[1]);
+	assert(seed.verify_completeness(token, &net, root, &config, &result));
+	assert(result.complete, "No live work may be missed after reversed branch completion");
+	delta_net_abstract_machine::net_mutation_touch_node(&net, values[0]);
+	net.nodes.get_ref(values[0]).agent.practical.semantic_id = 7;
+	assert(seed.verify_completeness(token, &net, root, &config, &result));
+	assert(result.complete, "No live work may be missed after interleaved semantic update");
+	assert(delta_net_abstract_machine::validate_net(&net));
+}

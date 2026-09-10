@@ -142,6 +142,7 @@ struct DeltaWorkWaiter
 	ulong metadata_version;
 	bool phase_two;
 }
+
 // GP-D07 exact affected-preparation footprint. A captured snapshot of the
 // complete reuse dependencies of one preparation: owner node, incoming and
 // principal ports with their live wire connectivity and journal stamps, up
@@ -169,6 +170,27 @@ struct DeltaPreparationFootprint
 	ulong phase_version;
 	ulong metadata_version;
 	bool valid;
+}
+
+// GP-D08 differential completeness oracle. Compares maintained admissible
+// work against isolated fresh reference discovery at a stable boundary.
+// Set comparison only: incidental queue order never matters.
+enum DeltaWorkOracleMismatch
+{
+	ORACLE_MATCH,
+	ORACLE_MISSED_WORK,
+	ORACLE_SPURIOUS_WORK,
+	ORACLE_MISMATCHED_KIND,
+	ORACLE_CORRUPT_STATE,
+}
+
+struct DeltaWorkOracleResult
+{
+	DeltaWorkOracleMismatch mismatch;
+	NetRef missed_node;
+	usz reference_count;
+	usz maintained_count;
+	bool complete;
 }
 
 struct DeltaWorkSeed
@@ -1076,6 +1098,257 @@ fn void DeltaWorkSeed.invalidate_preparation(&self, DeltaPreparationFootprint* f
 {
 	if (!footprint) return;
 	footprint.valid = false;
+}
+// GP-D08 isolated reference discovery. Runs the seed traversal into a
+// scratch seed without touching maintained state: same demanded-root walk,
+// same classification, no commits, no waiter registration. Caps and
+// admission mirror DeltaWorkSeed.init; the caller frees with
+// seed_oracle_free, which refunds every reserved workspace byte.
+fn bool seed_oracle_discover(Net* net, NetRef root, DeltaReductionConfig* config, Allocator allocator, DeltaWorkSeedScratch* s) @private
+{
+	usz ports_hw = (usz)net.ports.next_id;
+	usz nodes_hw = (usz)net.nodes.next_id;
+	if (ports_hw > (usz)sz::max || nodes_hw > (usz)sz::max) return false;
+	usz desc_cap;
+	usz stack_cap;
+	usz seen_ports = ports_hw;
+	usz seen_nodes = nodes_hw;
+	if (!replicator_footprint_add(ports_hw, 1, &desc_cap)
+		|| !replicator_footprint_multiply(ports_hw, 2, &stack_cap)
+		|| !replicator_footprint_add(stack_cap, 8, &stack_cap)
+		|| desc_cap > (usz)sz::max || stack_cap > (usz)sz::max)
+	{
+		return false;
+	}
+	*s = {
+		.allocator = allocator,
+		.reserve = config.reserve_workspace,
+		.release = config.release_workspace,
+		.context = config.workspace_context,
+		.failure = DELTA_REDUCTION_DONE,
+	};
+	usz total = 0;
+	usz component;
+	if (!replicator_footprint_multiply(desc_cap, (usz)DeltaWorkDescriptor::size, &component)
+		|| !replicator_footprint_add(total, component, &total)
+		|| !replicator_footprint_multiply(ports_hw, (usz)DeltaWorkDependency::size, &component)
+		|| !replicator_footprint_add(total, component, &total)
+		|| !replicator_footprint_multiply(stack_cap, (usz)DeltaWorkSeedVisit::size, &component)
+		|| !replicator_footprint_add(total, component, &total)
+		|| !replicator_footprint_multiply(seen_ports, (usz)uint::size, &component)
+		|| !replicator_footprint_add(total, component, &total)
+		|| !replicator_footprint_multiply(seen_nodes, (usz)uint::size, &component)
+		|| !replicator_footprint_add(total, component, &total))
+	{
+		return false;
+	}
+	usz owned;
+	if (!replicator_net_owned_bytes(net, &owned)
+		|| !replicator_footprint_add(owned, total, &owned)
+		|| owned > config.max_metadata_bytes)
+	{
+		return false;
+	}
+	s.graph_bytes = owned - total;
+	s.metadata_limit = config.max_metadata_bytes;
+	if (total && !config.reserve_workspace(total, config.workspace_context)) return false;
+	s.bytes = total;
+	bool admitted = false;
+	defer if (!admitted)
+	{
+		if (s.descriptors.len) alloc::free(allocator, s.descriptors);
+		if (s.dependencies.len) alloc::free(allocator, s.dependencies);
+		if (s.stack.len) alloc::free(allocator, s.stack);
+		if (s.ports_seen.len) alloc::free(allocator, s.ports_seen);
+		if (s.nodes_seen.len) alloc::free(allocator, s.nodes_seen);
+		if (s.bytes) config.release_workspace(s.bytes, config.workspace_context);
+	}
+	if (desc_cap)
+	{
+		DeltaWorkDescriptor[]? pending = alloc::new_array_try(allocator, DeltaWorkDescriptor, (sz)desc_cap);
+		if (catch pending) return false;
+		s.descriptors = pending;
+	}
+	if (ports_hw)
+	{
+		DeltaWorkDependency[]? pending = alloc::new_array_try(allocator, DeltaWorkDependency, (sz)ports_hw);
+		if (catch pending) return false;
+		s.dependencies = pending;
+	}
+	DeltaWorkSeedVisit[]? pending_stack = alloc::new_array_try(allocator, DeltaWorkSeedVisit, (sz)stack_cap);
+	if (catch pending_stack) return false;
+	s.stack = pending_stack;
+	if (seen_ports)
+	{
+		uint[]? pending = alloc::new_array_try(allocator, uint, (sz)seen_ports);
+		if (catch pending) return false;
+		s.ports_seen = pending;
+		foreach (&seen : s.ports_seen) *seen = 0;
+	}
+	if (seen_nodes)
+	{
+		uint[]? pending = alloc::new_array_try(allocator, uint, (sz)seen_nodes);
+		if (catch pending) return false;
+		s.nodes_seen = pending;
+		foreach (&seen : s.nodes_seen) *seen = 0;
+	}
+	if (!delta_work_seed_traverse(net, root, config, s)) return false;
+	admitted = true;
+	return true;
+}
+
+// GP-D08 oracle teardown. Frees every scratch array (including any grown by
+// traversal) and refunds the full reserved workspace credit.
+fn void seed_oracle_free(DeltaWorkSeedScratch* s) @private
+{
+	if (!s || !s.allocator) return;
+	Allocator allocator = s.allocator;
+	if (s.descriptors.len) alloc::free(allocator, s.descriptors);
+	if (s.dependencies.len) alloc::free(allocator, s.dependencies);
+	if (s.waiters.len) alloc::free(allocator, s.waiters);
+	if (s.node_buckets.len) alloc::free(allocator, s.node_buckets);
+	if (s.node_next.len) alloc::free(allocator, s.node_next);
+	if (s.incoming_buckets.len) alloc::free(allocator, s.incoming_buckets);
+	if (s.incoming_next.len) alloc::free(allocator, s.incoming_next);
+	if (s.dependency_buckets.len) alloc::free(allocator, s.dependency_buckets);
+	if (s.dependency_next.len) alloc::free(allocator, s.dependency_next);
+	if (s.stack.len) alloc::free(allocator, s.stack);
+	if (s.ports_seen.len) alloc::free(allocator, s.ports_seen);
+	if (s.nodes_seen.len) alloc::free(allocator, s.nodes_seen);
+	if (s.release && s.bytes) s.release(s.bytes, s.context);
+	*s = {};
+}
+
+// GP-D08 obligation identity: owner node, demanding port, and disposition.
+// Generations ride inside the refs; stamps, versions, and queue order are
+// incidental and never compared.
+fn bool seed_oracle_same_obligation(DeltaWorkDescriptor* a, DeltaWorkDescriptor* b) @private
+{
+	return a.node == b.node && a.incoming == b.incoming && a.disposition == b.disposition;
+}
+
+// GP-D08 differential completeness oracle. Compares the maintained admissible
+// obligations (live descriptors) against an isolated fresh reference
+// discovery pass at this stable boundary. Set comparison only: incidental
+// queue order never matters, so both directions scan by identity, not index.
+// Returns false only when the oracle itself cannot run (bad token, unstable
+// boundary, untrusted config, failed reference pass); then out reports
+// ORACLE_CORRUPT_STATE. Otherwise returns true with the verdict in out:
+// ORACLE_MATCH (complete), ORACLE_MISSED_WORK (a live reference obligation
+// is absent from maintained state), ORACLE_SPURIOUS_WORK (maintained state
+// holds an obligation fresh discovery does not), or ORACLE_MISMATCHED_KIND
+// (same node and demanding port, different disposition). Dependency demand
+// edges are compared as a port multiset the same way. Scratch memory from
+// the isolated pass is fully freed with its workspace refunded before
+// returning. Wakes need no separate comparison: each wake names a
+// (descriptor, dependency) pair already covered by the descriptor and
+// dependency set checks.
+fn bool DeltaWorkSeed.verify_completeness(&self, DeltaWorkToken token, Net* net, NetRef root, DeltaReductionConfig* config, DeltaWorkOracleResult* out)
+{
+	if (out) *out = { .mismatch = ORACLE_CORRUPT_STATE, .missed_node = INVALID_NET_REF };
+	if (!out || !net || !config) return false;
+	// Identity only, never the epoch gate: the oracle exists to verify a
+	// snapshot that later mutations may already have rendered stale, so
+	// self.valid (which rejects epoch drift) must not refuse the run.
+	Net* owned = self.authority.resolve(token);
+	if (!owned || owned != net) return false;
+	if (!self.allocator || !self.journal || self.journal.net != net) return false;
+	// Stable boundary only: no batch may be active, draining, or pending.
+	if (self.journal.active || self.journal.draining || self.journal.pending_count
+		|| self.journal.cancelled) return false;
+	if (!net.interfaces.contains_ref(root)) return false;
+	// The reference pass must classify exactly like init: same nonmutating
+	// trusted probe contract, same paired workspace admission.
+	if (!config.leaf || config.leaf != config.trusted_leaf
+		|| !config.prepare_leaf || config.prepare_leaf != config.trusted_prepare) return false;
+	if ((!config.reserve_workspace) != (!config.release_workspace)) return false;
+	DeltaWorkSeedScratch s = {};
+	if (!seed_oracle_discover(net, root, config, self.allocator, &s)) return false;
+	defer seed_oracle_free(&s);
+	out.reference_count = s.count;
+	out.maintained_count = self.count;
+	// Missed work: every fresh reference obligation must exist in maintained
+	// state. Multiset counting keeps duplicate per-occurrence obligations
+	// exact without allocating a matched set.
+	for (usz i = 0; i < s.count; i++)
+	{
+		usz need = 0;
+		for (usz j = 0; j <= i; j++) if (seed_oracle_same_obligation(&s.descriptors[(sz)j], &s.descriptors[(sz)i])) need++;
+		usz have = 0;
+		for (usz k = 0; k < self.count; k++) if (seed_oracle_same_obligation(&self.descriptors[(sz)k], &s.descriptors[(sz)i])) have++;
+		if (have < need)
+		{
+			out.mismatch = ORACLE_MISSED_WORK;
+			out.missed_node = s.descriptors[(sz)i].node;
+			out.complete = false;
+			return true;
+		}
+	}
+	// Spurious or kind-mismatched work: every maintained obligation must
+	// exist in fresh discovery.
+	for (usz i = 0; i < self.count; i++)
+	{
+		usz need = 0;
+		for (usz j = 0; j <= i; j++) if (seed_oracle_same_obligation(&self.descriptors[(sz)j], &self.descriptors[(sz)i])) need++;
+		usz have = 0;
+		for (usz k = 0; k < s.count; k++) if (seed_oracle_same_obligation(&s.descriptors[(sz)k], &self.descriptors[(sz)i])) have++;
+		if (have >= need) continue;
+		DeltaWorkDescriptor* kept = &self.descriptors[(sz)i];
+		out.missed_node = kept.node;
+		out.complete = false;
+		if (net.nodes.contains_ref(kept.node))
+		{
+			bool same_edge = false;
+			for (usz k = 0; k < s.count; k++)
+			{
+				if (s.descriptors[(sz)k].node == kept.node && s.descriptors[(sz)k].incoming == kept.incoming) { same_edge = true; break; }
+			}
+			out.mismatch = same_edge ? ORACLE_MISMATCHED_KIND : ORACLE_SPURIOUS_WORK;
+		}
+		else
+		{
+			out.mismatch = ORACLE_SPURIOUS_WORK;
+		}
+		return true;
+	}
+	// Demand edges: the blocked-demand port multiset must match the same way.
+	for (usz i = 0; i < s.dependency_count; i++)
+	{
+		usz need = 0;
+		for (usz j = 0; j <= i; j++) if (s.dependencies[(sz)j].port == s.dependencies[(sz)i].port) need++;
+		usz have = 0;
+		for (usz k = 0; k < self.dependency_count; k++) if (self.dependencies[(sz)k].port == s.dependencies[(sz)i].port) have++;
+		if (have < need)
+		{
+			out.mismatch = ORACLE_MISSED_WORK;
+			out.missed_node = INVALID_NET_REF;
+			for (usz d = 0; d < s.count; d++)
+			{
+				DeltaWorkDescriptor* owner = &s.descriptors[(sz)d];
+				if (i >= owner.dependencies_start && i < owner.dependencies_start + owner.dependencies_count) { out.missed_node = owner.node; break; }
+			}
+			out.complete = false;
+			return true;
+		}
+	}
+	for (usz i = 0; i < self.dependency_count; i++)
+	{
+		usz need = 0;
+		for (usz j = 0; j <= i; j++) if (self.dependencies[(sz)j].port == self.dependencies[(sz)i].port) need++;
+		usz have = 0;
+		for (usz k = 0; k < s.dependency_count; k++) if (s.dependencies[(sz)k].port == self.dependencies[(sz)i].port) have++;
+		if (have < need)
+		{
+			out.mismatch = ORACLE_SPURIOUS_WORK;
+			out.missed_node = INVALID_NET_REF;
+			out.complete = false;
+			return true;
+		}
+	}
+	out.mismatch = ORACLE_MATCH;
+	out.missed_node = INVALID_NET_REF;
+	out.complete = true;
+	return true;
 }
 
 

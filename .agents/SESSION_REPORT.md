@@ -4355,3 +4355,48 @@ Signature: openai-codex/gpt-6-astra
   validation alone. No running validation job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — GP-D08 differential notification completeness oracle
+
+- Objective: differentially verify notification completeness; in an isolated
+  debug oracle, compare maintained admissible work with fresh reference
+  discovery at stable boundaries over mutation/adverse schedules.
+  Differential oracle verification only.
+- Mechanism: `DeltaWorkOracleMismatch` enum (MATCH, MISSED_WORK,
+  SPURIOUS_WORK, MISMATCHED_KIND, CORRUPT_STATE); `DeltaWorkOracleResult`
+  struct (mismatch, missed_node, reference_count, maintained_count,
+  complete); `DeltaWorkSeed.verify_completeness` runs isolated fresh
+  reference discovery and multiset-compares admissible obligations
+  (core redexes, coordinator rewrites, practical leaves, blocked demands)
+  as a set, tolerating incidental queue order; all scratch freed and
+  workspace refunded before return.
+- Coverage: D08 accepted, **34/80 roadmap packages (42.5%)**. D09
+  steady-state oracle removal, and GP-E through GP-J remain
+  unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_oracle_`
+  passed 5, 0 failed, 273 skipped; `work_preparation_` passed 6, 0 failed,
+  272 skipped; `work_priority_` passed 6, 0 failed, 272 skipped; `work_wake_`
+  passed 7, 0 failed, 271 skipped; `work_waiter_` passed 8, 0 failed,
+  270 skipped; `work_seed_` passed 45, 0 failed, 233 skipped with no
+  regressions. Filtered Valgrind on `work_oracle_` passed: exit code 0,
+  313 allocations matched by 313 frees, zero exit bytes/blocks, zero errors.
+  Final-tree `bash scripts/run-assurance.sh` passed 278, 0 failed, 0 skipped,
+  plus differential campaign and all six mandatory stateful categories
+  (arithmetic, effect_abort, effect_multi, effect_parallel, storage_string,
+  storage_record); "assurance: all checks passed".
+- Negative memory: module-qualified enum variants rejected (used bare
+  ORACLE_*); disposition-flip drift reads as missed work, not spurious
+  (rewrote spurious witness to append an extra obligation); C3 catch may only
+  appear in if/while/defer conditions (moved null check into if). No quota
+  increase, test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d08-oracle-proof.txt`,
+  `gp-d08-work-oracle-raw.txt`, `gp-d08-memcheck-oracle-raw.txt`,
+  `gp-d08-assurance-raw.txt` and `gp-d08-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: continue GP-D09 Remove steady-state oracle scanning from
+  the optimized path. Do not claim optimized cutover, CPU scaling, Vulkan
+  benefit or full backend acceptance from oracle verification alone. No
+  running validation job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

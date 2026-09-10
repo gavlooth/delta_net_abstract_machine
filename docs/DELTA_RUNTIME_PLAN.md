@@ -879,8 +879,8 @@ are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
 GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
 GP-D03's executable initial work seeding, GP-D04's live versioned dependency
 waiters, GP-D05's affected-work wake propagation, GP-D06's canonicalization
-and error priorities, and GP-D07's exact affected preparation invalidation
-are accepted; GP-D08
+and error priorities, GP-D07's exact affected preparation invalidation, and
+GP-D08's differential notification completeness oracle are accepted; GP-D09
 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
@@ -1164,10 +1164,18 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   stateful campaigns. Footprints carry boundary wire_ids, type/semantic/handler
   identities and publisher versions; in-place rewires and type drift invalidate
   while unrelated preparations stay reusable.
-- [ ] **GP-D08 — Differentially verify notification completeness.** In an
+- [x] **GP-D08 — Differentially verify notification completeness.** In an
   isolated debug oracle, compare maintained admissible work with fresh reference
   discovery at stable boundaries over mutation/adverse schedules. Check: compare
   allowed obligations, not identical incidental queue order; no missed live work.
+  Execution evidence: `gp-d08-oracle-proof.txt` under the GP evidence directory;
+  5-case focused `work_oracle_` suite, 6-case `work_preparation_`, 6-case
+  `work_priority_`, 7-case `work_wake_`, 8-case `work_waiter_` and 45-case
+  `work_seed_` suites with no regressions, Memcheck oracle pass (313
+  allocs==frees, zero errors/live bytes), and 278-test final-tree assurance
+  with differential and mandatory stateful campaigns. Multiset comparison of
+  admissible obligations detects missed/spurious/mismatched-kind drift while
+  tolerating incidental queue order.
 - [ ] **GP-D09 — Remove steady-state oracle scanning from the optimized path.**
   Keep the untouched reference as a separate oracle, not a silent hot fallback.
   Check: the new path exposes scan/update counts and explicit invalidation errors;
