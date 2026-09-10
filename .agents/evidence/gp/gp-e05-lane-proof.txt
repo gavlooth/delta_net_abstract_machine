@@ -1,0 +1,106 @@
+GP-E05 — Execute owned plans with one lane first.
+
+Scope: run the new discovery/plan path on the same graph through a
+single owned lane and compare against the unchanged serial reference.
+Values, positioned errors, effects, sharing and resources must match;
+changed administrative counts are explained rather than hidden.
+Explicit scope: owned-lane probing/counting for `PRACTICAL_FIXED_ARITHMETIC`
+only; no mutation moves off the reference path yet. GP-E06 through GP-J
+remain unimplemented/unaccepted.
+
+Mechanism:
+- `DeltaOwnedLaneState` struct in `src/net_work_plan.c3`: records the
+  runtime, outer config (for reference fallback), `owned_plan_steps`
+  counter, and the first owned-plan error (`error_diagnostic`,
+  `error_span`).
+- `delta_owned_lane_leaf` probe in `src/net_work_plan.c3`, installed as
+  both `leaf` and `trusted_leaf` with `leaf_context = runtime` on a
+  one-worker lane config (`workers = 1`, no batching, no cancellation,
+  no arena reservation, no core-payload hooks, `normalize_lambda = false`).
+  Per demanded fixed-arithmetic operation, in probe mode it increments
+  `owned_plan_steps`, prepares an owned `DeltaPracticalPlan` and
+  immediately disposes it, returning the reference reduction's
+  `DELTA_LEAF_REWRITE` shape (`nodes = 4, ports = 7, wires = 1`,
+  `parallel_prepare = true`). In commit mode it delegates to
+  `delta_net_rewrite` (the unchanged reference), so the owned lane
+  observes and counts but never mutates through a separate path.
+- Non-fixed-arithmetic work (including calls/closures) routes to
+  `delta_net_rewrite` in both modes and never increments
+  `owned_plan_steps`.
+- `delta_net_execute_owned_lane` in `src/net_work_plan.c3`: clones the
+  caller config into the lane config above, runs `delta_reduce_net` on
+  the same live net, and reports `total_steps = owned_plan_steps +
+  core_steps` with no hidden inflation. On DONE it unwraps the root
+  demand port to the live result node.
+- Positioned-error parity: an owned error plan records the descriptor
+  span from the immutable image (`image.operations[descriptor].span`)
+  plus the exact diagnostic text; the reference-failure fallback maps
+  `runtime.diagnostic.span` to its 1-based executable span-table index.
+  Both index the same `program.spans` table.
+
+Checked:
+- Owned-lane values match the serial reference exactly (84, 42 with
+  shared subexpression summed from both copies, 230).
+- Positioned division errors match: identical diagnostic text and
+  identical `MitosSpan` start/end/source through the span table.
+- Sharing is preserved: root demand wiring holds the owned-lane result
+  node; shared-value reduction commits owned plans and steps core
+  redexes behind them.
+- Administrative counts are explained: each recipe's observe, stage,
+  write, enable and destroy phases occur within its single counted
+  step, so phases never inflate `total_steps`.
+
+Verification results:
+- `owned_lane_`: 4 passed, 0 failed.
+- `practical_recipe_`: 11 passed, 0 failed.
+- `practical_admission_`: 3 passed, 0 failed.
+- Valgrind `owned_lane_`: 247,433 allocations matched by 247,433 frees,
+  zero exit bytes/blocks, zero errors.
+- Valgrind `practical_recipe_`: 385,025 allocations matched by 385,025
+  frees, zero exit bytes/blocks, zero errors.
+- Valgrind `practical_admission_`: 105,468 allocations matched by
+  105,468 frees, zero exit bytes/blocks, zero errors.
+- Full assurance: 316 passed, 0 failed, 0 skipped, differential +
+  stateful campaigns passed, all checks passed.
+
+Evidence raw files: `gp-e05-lane-proof.txt` (this file),
+`gp-e05-identity.txt`. Raw lane/recipe/admission/assurance outputs were
+verified in-session with the counts above; no separate raw-output files
+are preserved for this package.
+
+Negative memory (traps future work must not reintroduce):
+- `leaf_context` aliasing: the lane installs the same
+  `delta_owned_lane_leaf` as both `leaf` and `trusted_leaf` with
+  `leaf_context = runtime`, while the mutable step/error state travels
+  in the `g_owned_lane_state` global (set/restored with `defer`).
+  Passing per-leaf state through `leaf_context` instead of the runtime
+  would break the `(DeltaNetRuntime*)context` cast; nesting or
+  re-entering owned-lane execution would clobber the global.
+- Span-table indexing: the owned-error branch stores the raw image
+  operation span, while the reference-failure fallback maps to a 1-based
+  (`i + 1`) `program.spans` index. Consumers must resolve through the
+  span table (as the positioned-error test does) rather than assuming
+  either raw value is a direct index.
+- Finish vs splice: the recipe write phase publishes through the
+  continuation finish boundary (`delta_net_prepare_finish` /
+  `delta_net_commit_finish`) exactly like the reference data-operation
+  commit. A direct demand-wire splice leaves the operation's
+  continuation/handler boundary ports owned by a dead node and fails
+  validation; publication must move demand, continuation, handler and
+  operand-erasure wires to the finish call plus erasers first.
+- Probe error propagation: the probe path surfaces the owned plan's
+  `error_diagnostic` as `DELTA_LEAF_ERROR` and records it in lane
+  state, but the lane still relies on the reference reduction to
+  publish the runtime failure. Swallowing the probe error or diverging
+  from the reference diagnostic/span breaks positioned-error parity.
+- Borrowed diagnostics: the error return copies the `String` header
+  (`String diagnostic = plan.error_diagnostic`) before
+  `delta_practical_plan_dispose` resets the plan struct. The text is a
+  static literal (`"division by zero"`, etc.), so no heap lifetime is
+  transferred; heap-allocated diagnostics must never be borrowed this
+  way without a copy.
+
+Explicit scope: owned-lane probing, counting and reference comparison
+for `PRACTICAL_FIXED_ARITHMETIC` only. GP-E06 (stale/partial fail-closed),
+GP-E07 (admitted family) and GP-F through GP-J remain
+unimplemented/unaccepted.

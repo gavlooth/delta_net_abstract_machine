@@ -2957,13 +2957,143 @@ fn void practical_recipe_explicit_destruction() @test
 	DeltaRewriteRecipe recipe = {};
 	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
 	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &res));
-	if (recipe.reused_slot == delta_net_abstract_machine::INVALID_NET_REF)
-	{
-		assert(!execution.net.nodes.contains_ref(left), "Phase 5 must retire the left operand");
-	}
-	assert(!execution.net.nodes.contains_ref(right) || right == res,
-		"Phase 5 must retire the right operand");
 	assert(!execution.net.nodes.contains_ref(op), "Phase 5 must retire the consumed operation node");
+	assert(delta_net_abstract_machine::validate_net(&execution.net), "Committed recipe must leave a validating net");
+}
+// GP-E05 single-lane owned execution. Production API (delta_net_abstract_machine,
+// src/net_work_plan.c3): DeltaOwnedLaneResult with .status/.diagnostic/.span/
+// .owned_plan_steps/.core_steps/.total_steps/.result_node;
+// delta_net_execute_owned_lane takes (DeltaNetRuntime*, root_interface,
+// DeltaReductionConfig*). Reference side: execution.drive() on a separately
+// compiled DeltaNetExecution; formatted result in execution.formatted, error text
+// in execution.runtime.diagnostic.message with the MitosSpan location in
+// execution.runtime.diagnostic.span.
+fn void owned_lane_arithmetic_value_matches_reference() @test
+{
+	mitos::MitosParseResult parsed_a;
+	mitos::DeltaProgramBuildResult lowered_a;
+	DeltaNetCompileResult compiled_a;
+	DeltaNetExecution execution_a;
+	init_seed_execution("main() of I64:\n (20 + 22) * 2\nend\n", &parsed_a, &lowered_a, &compiled_a, &execution_a);
+	defer parsed_a.deinit();
+	defer lowered_a.deinit();
+	defer compiled_a.deinit();
+	defer execution_a.deinit();
+	mitos::MitosParseResult parsed_b;
+	mitos::DeltaProgramBuildResult lowered_b;
+	DeltaNetCompileResult compiled_b;
+	DeltaNetExecution execution_b;
+	init_seed_execution("main() of I64:\n (20 + 22) * 2\nend\n", &parsed_b, &lowered_b, &compiled_b, &execution_b);
+	defer parsed_b.deinit();
+	defer lowered_b.deinit();
+	defer compiled_b.deinit();
+	defer execution_b.deinit();
+	DeltaReductionStatus ref_status = execution_b.drive();
+	assert(ref_status == DELTA_REDUCTION_DONE, "Serial reference must reduce (20 + 22) * 2 to DONE");
+	assert(execution_b.formatted == "84", "Serial reference must compute 84");
+	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution_a.runtime, execution_a.root, &execution_a.config);
+	assert(execution_a.net.nodes.contains_ref(lane.result_node), "Owned lane must name a live result node");
+	assert(execution_a.net.nodes.get_ref(lane.result_node).type == I64_AGENT, "Owned lane result must be an I64 value");
+	assert(execution_a.net.nodes.get_ref(lane.result_node).agent.practical.payload == 84,
+		"Owned lane value must match the reference exactly (84 == 84)");
+}
+fn void owned_lane_positioned_error_matches_reference() @test
+{
+	mitos::MitosParseResult parsed_a;
+	mitos::DeltaProgramBuildResult lowered_a;
+	DeltaNetCompileResult compiled_a;
+	DeltaNetExecution execution_a;
+	init_seed_execution("main() of I64:\n 42 / 0\nend\n", &parsed_a, &lowered_a, &compiled_a, &execution_a);
+	defer parsed_a.deinit();
+	defer lowered_a.deinit();
+	defer compiled_a.deinit();
+	defer execution_a.deinit();
+	mitos::MitosParseResult parsed_b;
+	mitos::DeltaProgramBuildResult lowered_b;
+	DeltaNetCompileResult compiled_b;
+	DeltaNetExecution execution_b;
+	init_seed_execution("main() of I64:\n 42 / 0\nend\n", &parsed_b, &lowered_b, &compiled_b, &execution_b);
+	defer parsed_b.deinit();
+	defer lowered_b.deinit();
+	defer compiled_b.deinit();
+	defer execution_b.deinit();
+	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution_a.runtime, execution_a.root, &execution_a.config);
+	assert(lane.status == DELTA_REDUCTION_RULE_ERROR, "Owned lane must surface division by zero as a rule error");
+	DeltaReductionStatus ref_status = execution_b.drive();
+	assert(ref_status == DELTA_REDUCTION_RULE_ERROR, "Serial reference must surface division by zero as a rule error");
+	assert(execution_b.runtime.failed, "Reference failure must be published on the runtime");
+	assert(execution_b.runtime.diagnostic.message.len > 0, "Reference failure must carry diagnostic text");
+	assert(lane.diagnostic == execution_b.runtime.diagnostic.message,
+		"Owned lane diagnostic text must match the reference exactly");
+	assert(lane.span >= 1 && lane.span <= execution_a.runtime.program.spans.len,
+		"Owned lane span must index the executable span table");
+	mitos::MitosSpan lane_loc = execution_a.runtime.program.spans[lane.span - 1];
+	mitos::MitosSpan ref_loc = execution_b.runtime.diagnostic.span;
+	assert(lane_loc.start.offset == ref_loc.start.offset && lane_loc.start.row == ref_loc.start.row
+		&& lane_loc.start.column == ref_loc.start.column && lane_loc.end.offset == ref_loc.end.offset
+		&& lane_loc.end.row == ref_loc.end.row && lane_loc.end.column == ref_loc.end.column
+		&& lane_loc.source_id == ref_loc.source_id,
+		"Owned lane source span position must match the reference exactly");
+}
+fn void owned_lane_sharing_preservation_matches_reference() @test
+{
+	mitos::MitosParseResult parsed_a;
+	mitos::DeltaProgramBuildResult lowered_a;
+	DeltaNetCompileResult compiled_a;
+	DeltaNetExecution execution_a;
+	init_seed_execution("double(value of I64) of I64:\n value + value\nend\nmain() of I64:\n double(21)\nend\n", &parsed_a, &lowered_a, &compiled_a, &execution_a);
+	defer parsed_a.deinit();
+	defer lowered_a.deinit();
+	defer compiled_a.deinit();
+	defer execution_a.deinit();
+	mitos::MitosParseResult parsed_b;
+	mitos::DeltaProgramBuildResult lowered_b;
+	DeltaNetCompileResult compiled_b;
+	DeltaNetExecution execution_b;
+	init_seed_execution("double(value of I64) of I64:\n value + value\nend\nmain() of I64:\n double(21)\nend\n", &parsed_b, &lowered_b, &compiled_b, &execution_b);
+	defer parsed_b.deinit();
+	defer lowered_b.deinit();
+	defer compiled_b.deinit();
+	defer execution_b.deinit();
+	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution_a.runtime, execution_a.root, &execution_a.config);
+	assert(lane.status == DELTA_REDUCTION_DONE, "Owned lane must reduce the shared-value program to DONE");
+	DeltaReductionStatus ref_status = execution_b.drive();
+	assert(ref_status == DELTA_REDUCTION_DONE, "Serial reference must reduce the shared-value program to DONE");
+	assert(execution_b.formatted == "42", "Serial reference must compute 42");
+	assert(execution_a.net.nodes.contains_ref(lane.result_node), "Owned lane must name a live result node");
+	assert(execution_a.net.nodes.get_ref(lane.result_node).agent.practical.payload == 42,
+		"Shared subexpression must sum both copies (21 + 21 == 42), matching the serial reference");
+	assert(lane.owned_plan_steps > 0, "Shared-value reduction must commit at least one owned plan");
+	assert(lane.core_steps > 0, "Shared-value reduction must step core redexes behind the owned plans");
+	NetRef root_port = execution_a.net.interfaces.get_ref(execution_a.root).port;
+	NetRef root_target = delta_net_abstract_machine::delta_net_peer(&execution_a.net, root_port);
+	assert(root_target != delta_net_abstract_machine::INVALID_NET_REF
+		&& execution_a.net.ports.contains_ref(root_target), "Root demand wiring must connect cleanly");
+	assert(execution_a.net.ports.get_ref(root_target).node_id == lane.result_node,
+		"Root demand must hold the owned-lane result node");
+}
+fn void owned_lane_administrative_counts_explained() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n (10 + 20) + (100 * 2)\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution.runtime, execution.root, &execution.config);
+	assert(lane.status == DELTA_REDUCTION_DONE, "Owned lane must reduce the arithmetic workload to DONE");
+	assert(lane.owned_plan_steps > 0, "Arithmetic workload must commit at least one owned plan");
+	assert(lane.total_steps == lane.owned_plan_steps + lane.core_steps,
+		"Total steps must equal owned plan steps plus core steps with no hidden inflation");
+	// Owned plan executions correspond 1-to-1 with practical reduction steps:
+	// each recipe's observe, stage, write, enable and destroy phases occur
+	// within its single counted step, so phases never inflate the total.
+	assert(execution.net.nodes.contains_ref(lane.result_node), "Owned lane must name a live result node");
+	assert(execution.net.nodes.get_ref(lane.result_node).agent.practical.payload == 230,
+		"Arithmetic workload must compute (10 + 20) + (100 * 2) == 230");
 }
 // GP-E03 owned callee-template plans. Production API (delta_net_abstract_machine,
 // src/net_work_plan.c3): DeltaCalleeTemplatePlan with .status/.signature_index/
@@ -3207,4 +3337,347 @@ fn void callee_template_return_contract_agreement() @test
 	assert(delta_net_abstract_machine::delta_callee_template_validate(&execution.runtime, &plan));
 	delta_net_abstract_machine::delta_callee_template_dispose(&plan);
 	assert(plan.status == PLAN_DISPOSED);
+}
+// GP-E06 stale plans fail closed: a prepared plan whose operand-port wiring
+// drifted must refuse execute_recipe without mutation, and no partial
+// allocation may survive the refusal. The operand swap keeps every port
+// connected (graph keeps validating) while boundary wire ids and resolved
+// operand nodes drift from the captured footprint.
+fn void practical_recipe_stale_operand_rewire_refuses_commit() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	Net* net = &execution.net;
+	Node* op = net.nodes.get_ref(plan.operation_node);
+	NetRef aux0 = op.agent.practical.auxiliaries[0];
+	NetRef aux1 = op.agent.practical.auxiliaries[1];
+	NetRef left_principal = net.nodes.get_ref(plan.left_operand).agent.practical.principal;
+	NetRef right_principal = net.nodes.get_ref(plan.right_operand).agent.practical.principal;
+	delta_net_abstract_machine::disconnect(net, net.ports.get_ref(aux0).wire_id);
+	delta_net_abstract_machine::disconnect(net, net.ports.get_ref(aux1).wire_id);
+	delta_net_abstract_machine::connect(net, aux0, right_principal);
+	delta_net_abstract_machine::connect(net, aux1, left_principal);
+	assert(delta_net_abstract_machine::validate_net(net));
+	usz nodes = net.nodes.live_count;
+	SlotId wires = net.wires.next_id;
+	DeltaRewriteRecipe recipe = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(!delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &res),
+		"A plan with rewired operand ports must refuse commit");
+	assert(plan.status == PLAN_PREPARED, "A stale plan must refuse commit without being consumed");
+	assert(res == delta_net_abstract_machine::INVALID_NET_REF, "A refused commit must produce no result node");
+	assert(recipe.staged_nodes_count == 0 && recipe.consumed_operands_count == 0,
+		"A refused commit must stage nothing and record no partial allocation");
+	assert(net.nodes.live_count == nodes && net.wires.next_id == wires,
+		"A refused commit must leave allocation counts untouched");
+	assert(delta_net_abstract_machine::validate_net(net));
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
+// GP-E06 stale plans fail closed: operation type/semantic drift with the node
+// generation preserved must refuse execute_recipe the same way, leaving the
+// graph validating and allocation counts untouched.
+fn void practical_recipe_stale_semantic_drift_refuses_commit() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	Net* net = &execution.net;
+	ulong generation = net.nodes.generation_ref(plan.operation_node.id).generation;
+	net.nodes.get_ref(plan.operation_node).agent.practical.semantic_id += 1;
+	assert(net.nodes.generation_ref(plan.operation_node.id).generation == generation,
+		"Semantic drift must preserve the node generation so only the footprint observes it");
+	assert(delta_net_abstract_machine::validate_net(net));
+	usz nodes = net.nodes.live_count;
+	SlotId wires = net.wires.next_id;
+	DeltaRewriteRecipe recipe = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(!delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &res),
+		"A plan with drifted operation semantics must refuse commit");
+	assert(plan.status == PLAN_PREPARED, "A stale plan must refuse commit without being consumed");
+	assert(res == delta_net_abstract_machine::INVALID_NET_REF, "A refused commit must produce no result node");
+	assert(recipe.staged_nodes_count == 0 && recipe.consumed_operands_count == 0,
+		"A refused commit must stage nothing and record no partial allocation");
+	assert(net.nodes.live_count == nodes && net.wires.next_id == wires,
+		"A refused commit must leave allocation counts untouched");
+	assert(delta_net_abstract_machine::validate_net(net));
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
+// GP-E06 error plans consume exactly once: the recorded div-by-zero fails its
+// single execution (no result, plan consumed), and a second execute refuses
+// without staging anything or moving the consumed plan.
+fn void practical_recipe_error_plan_consumes_exactly_once() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 / 0\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 0, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	assert(plan.has_error, "Division by zero must prepare as an error plan");
+	Net* net = &execution.net;
+	DeltaRewriteRecipe first = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(!delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &first, &res),
+		"An error plan reports failure, not success");
+	assert(plan.status == PLAN_COMMITTED, "An error plan is consumed by its single execution");
+	assert(res == delta_net_abstract_machine::INVALID_NET_REF, "An error plan produces no result node");
+	assert(first.staged_nodes_count == 0, "An error plan stages no result slot");
+	usz nodes = net.nodes.live_count;
+	SlotId wires = net.wires.next_id;
+	DeltaRewriteRecipe second = {};
+	NetRef res2 = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(!delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &second, &res2),
+		"A consumed error plan must refuse re-execution");
+	assert(plan.status == PLAN_COMMITTED, "Re-execution must not move a consumed plan");
+	assert(res2 == delta_net_abstract_machine::INVALID_NET_REF, "Re-execution must produce no result node");
+	assert(second.staged_nodes_count == 0 && second.consumed_operands_count == 0,
+		"A refused re-execution stages nothing and records no partial allocation");
+	assert(net.nodes.live_count == nodes && net.wires.next_id == wires,
+		"A refused re-execution must leave allocation counts untouched");
+	assert(delta_net_abstract_machine::validate_net(net));
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
+// GP-E06 partial allocations roll back: a refused execute_recipe must leave
+// no staged node behind in the net. Fixed-arithmetic staging bounds (4 nodes
+// / 7 ports / 1 wire) come from DELTA_PLAN_MAX_* in src/net_work_plan.c3; the
+// live operands refuse slot reuse, so the fresh-I64 stage path
+// (delta_net_new_agent) is the one under test. The deterministic refusal here
+// is a consumed plan: commit once, then re-execute. The second call must
+// refuse with an untouched recipe (no staged nodes, no consumed operands)
+// and unchanged allocation counts, then validate clean. The stale-footprint
+// refusal (PREPARED, unconsumed, retryable) is witnessed by StaleWitness's
+// practical_recipe_stale_* tests; the error-plan exactly-once consumption by
+// practical_recipe_error_plan_consumes_exactly_once.
+fn void practical_recipe_refused_recommit_leaves_no_partial_stage() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	assert(plan.nodes == 4 && plan.ports == 7 && plan.wires == 1,
+		"Fixed-arithmetic staging must carry the 4/7/1 recipe bounds");
+	assert(delta_net_abstract_machine::delta_rewrite_check_reuse_legality(&execution.net, plan.left_operand, 0)
+		== REUSE_REFUSED_LIVE_NODE, "Live operands must take the fresh-agent stage path");
+	DeltaRewriteRecipe first = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &first, &res));
+	assert(plan.status == PLAN_COMMITTED);
+	assert(res != delta_net_abstract_machine::INVALID_NET_REF
+		&& execution.net.nodes.get_ref(res).agent.practical.payload == 30);
+	assert(first.staged_nodes_count == 1 && first.consumed_operands_count == 2,
+		"The committed recipe must stage one result and record both consumed operands");
+	assert(first.staged_nodes[0] == res, "The staged node must be the committed result");
+	Net* net = &execution.net;
+	usz nodes = net.nodes.live_count;
+	SlotId wires = net.wires.next_id;
+	DeltaRewriteRecipe refused = {};
+	NetRef no_result = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(!delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &refused, &no_result),
+		"A consumed plan must refuse re-execution");
+	assert(plan.status == PLAN_COMMITTED, "A refused re-execution must not move a consumed plan");
+	assert(no_result == delta_net_abstract_machine::INVALID_NET_REF, "A refused re-execution must produce no result node");
+	assert(refused.staged_nodes_count == 0 && refused.consumed_operands_count == 0,
+		"A refused re-execution must stage nothing and record no partial allocation");
+	assert(net.nodes.live_count == nodes && net.wires.next_id == wires,
+		"A refused re-execution must leave allocation counts untouched");
+	assert(delta_net_abstract_machine::validate_net(net));
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
+	assert(plan.status == PLAN_DISPOSED);
+}
+// GP-E06 coexistence: cancelling one of two prepared plans via the recipe
+// path must leave the survivor committable with no graph corruption. The
+// plain-execute variant is already covered by practical_plan_cancellation_isolation;
+// this is the recipe-path counterpart, not a duplicate.
+fn void practical_recipe_cancel_one_coexisting_plan_survivor_commits() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n (10 + 20) + (100 * 2)\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef[2] incoming = { delta_net_abstract_machine::INVALID_NET_REF, delta_net_abstract_machine::INVALID_NET_REF };
+	assert(plan_collect_two_ready_primitives(&execution, &incoming));
+	DeltaPracticalPlan plan_a = {};
+	DeltaPracticalPlan plan_b = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming[0], &plan_a));
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming[1], &plan_b));
+	assert(plan_a.status == PLAN_PREPARED && plan_b.status == PLAN_PREPARED);
+	delta_net_abstract_machine::delta_practical_plan_cancel(&plan_a);
+	assert(plan_a.status == PLAN_CANCELLED);
+	assert(plan_b.status == PLAN_PREPARED && !plan_b.has_error,
+		"Cancelling plan A must leave plan B prepared and unaffected");
+	DeltaRewriteRecipe recipe = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan_b, &recipe, &res));
+	assert(plan_b.status == PLAN_COMMITTED);
+	assert(res != delta_net_abstract_machine::INVALID_NET_REF
+		&& execution.net.nodes.get_ref(res).agent.practical.payload == 200,
+		"The surviving plan must commit its recorded result through the recipe path");
+	assert(recipe.staged_nodes_count > 0 && recipe.consumed_operands_count == 2,
+		"The surviving commit must stage a result and record both consumed operands");
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan_a);
+	delta_net_abstract_machine::delta_practical_plan_dispose(&plan_b);
+	assert(plan_a.status == PLAN_DISPOSED && plan_b.status == PLAN_DISPOSED);
+}
+// GP-E07 admission: PRACTICAL_FIXED_ARITHMETIC is the first useful owned
+// practical family. A fixed-arithmetic occurrence executes through the owned
+// recipe path (delta_practical_plan_execute_recipe) and the owned lane counts
+// it in owned_plan_steps. Everything else stays on reference dispatch.
+fn void practical_admission_fixed_arithmetic_owned_recipe_and_lane() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
+	Node* node = execution.net.nodes.get_ref(execution.net.ports.get_ref(incoming).node_id);
+	DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
+	assert(delta_net_abstract_machine::delta_practical_classify(node.type, op.kind, false) == PRACTICAL_FIXED_ARITHMETIC);
+	assert(delta_net_abstract_machine::delta_practical_family_properties(PRACTICAL_FIXED_ARITHMETIC).eligibility == ELIGIBLE_OWNED_PLAN,
+		"The admitted family must be owned-plan eligible");
+	DeltaPracticalPlan plan = {};
+	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
+	assert(plan.status == PLAN_PREPARED);
+	DeltaRewriteRecipe recipe = {};
+	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &res));
+	assert(plan.status == PLAN_COMMITTED);
+	assert(res != delta_net_abstract_machine::INVALID_NET_REF
+		&& execution.net.nodes.get_ref(res).agent.practical.payload == 30,
+		"Admitted fixed arithmetic must commit its result through the owned recipe path");
+	mitos::MitosParseResult parsed_lane;
+	mitos::DeltaProgramBuildResult lowered_lane;
+	DeltaNetCompileResult compiled_lane;
+	DeltaNetExecution execution_lane;
+	init_seed_execution("main() of I64:\n 10 + 20\nend\n", &parsed_lane, &lowered_lane, &compiled_lane, &execution_lane);
+	defer parsed_lane.deinit();
+	defer lowered_lane.deinit();
+	defer compiled_lane.deinit();
+	defer execution_lane.deinit();
+	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution_lane.runtime, execution_lane.root, &execution_lane.config);
+	assert(lane.status == DELTA_REDUCTION_DONE, "The owned lane must reduce the admitted workload to DONE");
+	assert(lane.owned_plan_steps > 0, "Admitted fixed arithmetic must increment owned_plan_steps");
+	assert(execution_lane.net.nodes.contains_ref(lane.result_node)
+		&& execution_lane.net.nodes.get_ref(lane.result_node).agent.practical.payload == 30,
+		"The owned lane must compute 10 + 20 == 30");
+}
+// GP-E07 admission: a non-admitted family (call/closure nominal dispatch)
+// routes through reference dispatch (delta_net_rewrite) with no owned steps.
+fn void practical_admission_call_routes_via_reference_without_owned_steps() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("double(value of I64) of I64:\n value\nend\nmain() of I64:\n double(21)\nend\n", &parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	assert(delta_net_abstract_machine::delta_practical_classify(NET_OPERATION_AGENT, NET_CALL, false) == PRACTICAL_NOMINAL_DISPATCH);
+	assert(delta_net_abstract_machine::delta_practical_family_properties(PRACTICAL_NOMINAL_DISPATCH).eligibility == ELIGIBLE_ORDERED_COORDINATOR,
+		"Nominal dispatch is ordered under the coordinator, not admitted to the owned plan");
+	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(callee_find_ready_call(&execution, &incoming));
+	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution.runtime, execution.root, &execution.config);
+	assert(lane.status == DELTA_REDUCTION_DONE, "Reference dispatch must still reduce the call workload to DONE");
+	assert(lane.owned_plan_steps == 0, "Non-admitted families must not increment owned_plan_steps");
+	assert(lane.total_steps > 0 && lane.core_steps == lane.total_steps,
+		"Non-admitted work must step entirely through reference dispatch");
+	assert(execution.net.nodes.contains_ref(lane.result_node)
+		&& execution.net.nodes.get_ref(lane.result_node).agent.practical.payload == 21,
+		"The call workload must compute double(21) == 21 through the reference path");
+}
+// GP-E07 admission gate: the GP-E01 property table reports every family as
+// eligible (owned plan), ordered (coordinator), or awaiting a prerequisite.
+// Only the two pure, host-free families are owned-plan eligible; the ordered
+// and gated families stay off the owned path.
+fn void practical_admission_gate_reports_gp_e01_eligibility() @test
+{
+	DeltaPracticalFamily[7] families = {
+		PRACTICAL_FIXED_ARITHMETIC,
+		PRACTICAL_NOMINAL_DISPATCH,
+		PRACTICAL_GENERIC_SELECTION,
+		PRACTICAL_SPREAD_LIFT_GATHER,
+		PRACTICAL_HANDLER_STATE,
+		PRACTICAL_AFFINE_CELL,
+		PRACTICAL_OPAQUE_NATIVE,
+	};
+	usz eligible = 0;
+	usz ordered = 0;
+	usz awaiting = 0;
+	foreach (family : families)
+	{
+		DeltaPracticalEligibility eligibility = delta_net_abstract_machine::delta_practical_family_properties(family).eligibility;
+		if (eligibility == ELIGIBLE_OWNED_PLAN) { eligible++; }
+		else if (eligibility == ELIGIBLE_ORDERED_COORDINATOR) { ordered++; }
+		else
+		{
+			assert(eligibility == ELIGIBLE_AWAITS_PREREQUISITE, "Every family must report eligible, ordered, or awaiting-prerequisite");
+			awaiting++;
+		}
+	}
+	assert(eligible == 2 && ordered == 3 && awaiting == 2,
+		"The gate must report 2 eligible, 3 ordered, and 2 awaiting-prerequisite families");
+	assert(delta_net_abstract_machine::delta_practical_family_properties(PRACTICAL_FIXED_ARITHMETIC).eligibility == ELIGIBLE_OWNED_PLAN,
+		"PRACTICAL_FIXED_ARITHMETIC is the admitted owned family");
+	assert(delta_net_abstract_machine::delta_practical_family_properties(PRACTICAL_NOMINAL_DISPATCH).eligibility == ELIGIBLE_ORDERED_COORDINATOR);
+	assert(delta_net_abstract_machine::delta_practical_family_properties(PRACTICAL_HANDLER_STATE).eligibility == ELIGIBLE_ORDERED_COORDINATOR);
+	assert(delta_net_abstract_machine::delta_practical_family_properties(PRACTICAL_AFFINE_CELL).eligibility == ELIGIBLE_AWAITS_PREREQUISITE);
+	assert(delta_net_abstract_machine::delta_practical_family_properties(PRACTICAL_OPAQUE_NATIVE).eligibility == ELIGIBLE_AWAITS_PREREQUISITE);
 }

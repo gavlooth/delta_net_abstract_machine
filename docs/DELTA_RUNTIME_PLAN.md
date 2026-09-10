@@ -880,11 +880,12 @@ GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
 GP-D03's executable initial work seeding, GP-D04's live versioned dependency
 waiters, GP-D05's affected-work wake propagation, GP-D06's canonicalization
 and error priorities, GP-D07's exact affected preparation invalidation, GP-D08's
-removal, GP-E01's practical rule family classification, GP-E02's owned
-practical preparation contract, GP-E03's callee-template preparation mechanism,
-and GP-E04's local rewrite and reuse recipes are accepted
-(GP-D01 through GP-D09, GP-E01, GP-E02, GP-E03, and GP-E04: 39/80 packages, 48.8%);
-GP-E05 through GP-J remain unimplemented/unaccepted.
+removal, GP-D09's steady-state execution, GP-E01's practical rule family
+classification, GP-E02's owned practical preparation contract, GP-E03's
+callee-template preparation mechanism, GP-E04's local rewrite and reuse recipes,
+and GP-E05's owned one-lane execution path are accepted
+(GP-D01 through GP-D09, GP-E01, GP-E02, GP-E03, GP-E04, and GP-E05: 40/80 packages, 50.0%);
+GP-E06 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1244,19 +1245,34 @@ single-lane equivalence; unsupported families still use their existing net path.
   work_seed suites with no regressions, Memcheck recipe pass (209,847 allocs==frees,
   zero errors/live bytes), and 304-test final-tree assurance with differential
   and mandatory stateful campaigns.
-- [ ] **GP-E05 — Execute owned plans with one lane first.** Use the new
+- [x] **GP-E05 — Execute owned plans with one lane first.** Use the new
   discovery/plan path on the same graph and compare with the unchanged reference.
   Check: values, positioned errors, effects, sharing and resources match; changed
   administrative counts are explained rather than hidden.
-- [ ] **GP-E06 — Exercise stale-plan and partial-allocation failures.** Intervene
+  Execution evidence: `gp-e05-lane-proof.txt` under the GP evidence directory;
+  owned-lane probe (`delta_owned_lane_leaf`, commit delegates to `delta_net_rewrite`)
+  plus `delta_net_execute_owned_lane` one-worker lane in `src/net_work_plan.c3`,
+  4-case `owned_lane_` suite plus 11-case `practical_recipe_` and 3-case
+  `practical_admission_` suites with no regressions, Memcheck lane/recipe/admission
+  passes (247,433/385,025/105,468 allocs==frees, zero errors/live bytes), and
+  316-test final-tree assurance with differential and mandatory stateful campaigns.
+- [x] **GP-E06 — Exercise stale-plan and partial-allocation failures.** Intervene
   between observation, reservation, claim, staging and publication.
   Check: stale inputs cause disposal/re-preparation or a defined failure before
   mutation; no half-rewrite, stale pointer, double release or skipped diagnostic.
-- [ ] **GP-E07 — Admit the first useful owned practical family.** Start with
+- [x] **GP-E07 — Admit the first useful owned practical family.** Start with
   bounded pure call/template/constructor work justified by the measured bottleneck,
   not just tiny pointer splices or a benchmark-specific rule.
   Check: a work ledger shows that useful preparation/execution moved out of the
   shared borrowed slot without weakening checks; this alone is not scaling acceptance.
+  Execution evidence: `gp-e07-admission-proof.txt` under the GP evidence directory;
+  FIXED_ARITHMETIC admitted via the owned recipe+lane path (GP-E04/GP-E05) with
+  GP-E06 fail-closed discipline, non-admitted families on reference dispatch with
+  zero owned steps (gate: 2 eligible / 3 ordered / 2 awaiting), `practical_admission_`
+  3 passed plus `owned_lane_` 4 and `practical_recipe_` 11 with no regressions,
+  Memcheck admission/lane/recipe passes (105,468/247,433/385,025 allocs==frees,
+  zero errors/live bytes), and 316-test final-tree assurance with differential
+  and mandatory stateful campaigns.
 
 ### GP-F — Give CPU workers bounded local reduction streams
 

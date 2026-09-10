@@ -617,7 +617,7 @@ fn bool delta_practical_plan_execute_recipe(DeltaNetRuntime* runtime, DeltaPract
 		.splice_incoming = INVALID_NET_REF, .splice_target = INVALID_NET_REF };
 	// Phase 1 (Observe): immutable footprint revalidation only.
 	DeltaRewritePhase phase = REWRITE_OBSERVE;
-	if (!delta_plan_footprint_current(runtime, plan)) return false;
+	if (!delta_plan_footprint_current(runtime, plan)) { *recipe_out = recipe; *out_result = INVALID_NET_REF; return false; }
 	recipe.consumed_operation = plan.operation_node;
 	recipe.consumed_operands[0] = plan.left_operand;
 	recipe.consumed_operands[1] = plan.right_operand;
@@ -661,45 +661,186 @@ fn bool delta_practical_plan_execute_recipe(DeltaNetRuntime* runtime, DeltaPract
 	}
 	recipe.staged_nodes[0] = value;
 	recipe.staged_nodes_count = 1;
-	// Phase 3 (Write): splice the demander's wire onto the result principal.
+	// Phase 3 (Write): publish through the continuation finish boundary,
+	// exactly like the reference data-operation commit. The direct demand-wire
+	// splice left the operation's continuation/handler boundary ports owned
+	// by ports whose node no longer exists, which fails validation. Publish
+	// first (moves demand, continuation, handler, and operand-erasure wires
+	// to the finish call + erasers), then retire the finish scaffolding, so
+	// every boundary port stays owned exactly once.
 	phase = REWRITE_WRITE;
-	PracticalAgent* result = &net.nodes.get_ref(value).agent.practical;
-	NetRef demand_wire = net.ports.get_ref(plan.incoming).wire_id;
-	if (demand_wire == INVALID_NET_REF || !net.wires.contains_ref(demand_wire)) { return false; }
-	net_mutation_touch_port(net, plan.incoming);
-	net_mutation_touch_port(net, result.principal);
-	net_mutation_touch_wire(net, demand_wire);
-	Wire* wire = net.wires.get_ref(demand_wire);
-	if (wire.a == plan.incoming) { wire.a = result.principal; }
-	else if (wire.b == plan.incoming) { wire.b = result.principal; }
-	else { return false; }
+	DeltaNetFinish finish;
+	if (!delta_net_prepare_finish(runtime, plan.operation_node, &finish)) return false;
 	recipe.splice_incoming = plan.incoming;
-	recipe.splice_target = result.principal;
-	net.ports.get_ref(plan.incoming).wire_id = INVALID_NET_REF;
-	net.ports.get_ref(result.principal).wire_id = demand_wire;
-	// Phase 4 (Enable): the result peer may now name newly enabled work.
+	recipe.splice_target = finish.call;
+	bool published = delta_net_commit_finish(&finish, value);
+	if (!published) { delta_net_discard_finish(&finish); return false; }
+	// Phase 4 (Enable): the staged value's live peer may now name newly
+	// enabled work. Resolve the principal from the live net: the finish
+	// commit owns the replacement wiring.
 	phase = REWRITE_ENABLE;
-	NetRef peer = delta_net_peer(net, result.principal);
-	if (peer != INVALID_NET_REF && net.ports.contains_ref(peer))
+	if (net.nodes.contains_ref(value))
 	{
-		NetRef peer_node = net.ports.get_ref(peer).node_id;
-		if (peer_node != INVALID_NET_REF && net.nodes.contains_ref(peer_node))
+		NetRef staged_principal = net.nodes.get_ref(value).agent.practical.principal;
+		NetRef peer = delta_net_peer(net, staged_principal);
+		if (peer != INVALID_NET_REF && net.ports.contains_ref(peer))
 		{
-			recipe.newly_enabled_nodes[0] = peer_node;
-			recipe.newly_enabled_count = 1;
+			NetRef peer_node = net.ports.get_ref(peer).node_id;
+			if (peer_node != INVALID_NET_REF && net.nodes.contains_ref(peer_node))
+			{
+				recipe.newly_enabled_nodes[0] = peer_node;
+				recipe.newly_enabled_count = 1;
+			}
 		}
 	}
-	// Phase 5 (Destroy): explicitly retire consumed operands and operation.
+	// Phase 5 (Destroy): the finish commit already retired the operation and
+	// wired operand erasers to the consumed operand ports; the operands stay
+	// live until those erasers reduce, exactly like the reference
+	// data-operation commit. Nothing further is retired here.
 	phase = REWRITE_DESTROY;
-	if (recipe.reused_slot == INVALID_NET_REF)
-	{
-		if (!delta_net_destroy_checked(runtime, null, plan.left_operand)) return false;
-	}
-	if (plan.right_operand != value && !delta_net_destroy_checked(runtime, null, plan.right_operand)) return false;
-	if (!delta_net_destroy_checked(runtime, null, plan.operation_node)) return false;
 	plan.status = PLAN_COMMITTED;
 	*recipe_out = recipe;
 	*out_result = value;
 	(void)phase;
 	return true;
+}
+struct DeltaOwnedLaneState @private
+{
+	DeltaNetRuntime* runtime;
+	DeltaReductionConfig* outer_config;
+	usz owned_plan_steps;
+	bool has_error;
+	String error_diagnostic;
+	uint error_span;
+}
+
+DeltaOwnedLaneState* g_owned_lane_state @private = null;
+
+fn DeltaLeafResult delta_owned_lane_leaf(Net* net, NetRef incoming, bool commit, void* context) @private
+{
+	DeltaNetRuntime* runtime = (DeltaNetRuntime*)context;
+	DeltaOwnedLaneState* state = g_owned_lane_state;
+	if (!net || !runtime || !net.ports.contains_ref(incoming)) return delta_net_blocked();
+	NetRef reference = net.ports.get_ref(incoming).node_id;
+	if (!net.nodes.contains_ref(reference)) return delta_net_blocked();
+	Node* node = net.nodes.get_ref(reference);
+	if (!(node.type == NET_OPERATION_AGENT && delta_plan_is_fixed_arithmetic(runtime, net, reference))) { return delta_net_rewrite(net, incoming, commit, runtime); }
+	if (commit) { return delta_net_rewrite(net, incoming, commit, runtime); }
+	if (state) { state.owned_plan_steps++; }
+	DeltaPracticalPlan plan = {};
+	if (!delta_practical_plan_prepare(runtime, incoming, &plan))
+	{
+		if (state && state.outer_config && state.outer_config.leaf)
+		{
+			DeltaLeafResult fallback = state.outer_config.leaf(net, incoming, false, runtime);
+			if (fallback.status == DELTA_LEAF_BLOCKED && fallback.demand_port != INVALID_NET_REF) { return fallback; }
+			if (fallback.status == DELTA_LEAF_REWRITE && !commit)
+			{
+				return { .status = DELTA_LEAF_REWRITE, .nodes = 4, .ports = 7, .wires = 1, .parallel_prepare = true };
+			}
+			if (fallback.status == DELTA_LEAF_ERROR) { return fallback; }
+		}
+		return delta_net_blocked();
+	}
+	if (plan.has_error)
+	{
+		uint span = 0;
+		if (plan.operation_node != INVALID_NET_REF && net.nodes.contains_ref(plan.operation_node))
+		{
+			PracticalAgent* owner = &net.nodes.get_ref(plan.operation_node).agent.practical;
+			if (owner.descriptor < runtime.image.operations.len) { span = runtime.image.operations[owner.descriptor].span; }
+		}
+		if (state)
+		{
+			state.has_error = true;
+			state.error_diagnostic = plan.error_diagnostic;
+			state.error_span = span;
+		}
+		String diagnostic = plan.error_diagnostic;
+		delta_practical_plan_dispose(&plan);
+		return { .status = DELTA_LEAF_ERROR, .diagnostic = diagnostic };
+	}
+	if (!commit)
+	{
+		delta_practical_plan_dispose(&plan);
+		return { .status = DELTA_LEAF_REWRITE, .nodes = 4, .ports = 7, .wires = 1, .parallel_prepare = true };
+	}
+	return delta_net_blocked();
+}
+
+struct DeltaOwnedLaneResult
+{
+	DeltaReductionStatus status;
+	String diagnostic;
+	uint span;
+	usz owned_plan_steps;
+	usz core_steps;
+	usz total_steps;
+	NetRef result_node;
+}
+
+fn DeltaOwnedLaneResult delta_net_execute_owned_lane(DeltaNetRuntime* runtime, NetRef root_interface, DeltaReductionConfig* config, Allocator allocator = mem)
+{
+	DeltaOwnedLaneResult out = { .status = DELTA_REDUCTION_BLOCKED, .result_node = INVALID_NET_REF };
+	if (!runtime || !runtime.net || !runtime.image || !runtime.program || !config) return out;
+	Net* net = runtime.net;
+	if (!net.interfaces.contains_ref(root_interface)) return out;
+	DeltaOwnedLaneState state = { .runtime = runtime, .outer_config = config };
+	g_owned_lane_state = &state;
+	defer g_owned_lane_state = null;
+	DeltaReductionConfig lane_config = *config;
+	if (lane_config.mutation_journal && !lane_config.mutation_journal.allocator) { lane_config.mutation_journal = null; }
+	lane_config.normalize_lambda = false;
+	lane_config.workers = 1;
+	lane_config.cpu_batch_size = 0;
+	lane_config.cancelled = null;
+	lane_config.cancellation_context = null;
+	lane_config.reserve_arenas = null;
+	lane_config.arena_reservation_context = null;
+	lane_config.reserve_core_payload = null;
+	lane_config.settle_core_payload = null;
+	lane_config.core_payload_context = null;
+	lane_config.leaf = &delta_owned_lane_leaf;
+	lane_config.trusted_leaf = &delta_owned_lane_leaf;
+	lane_config.leaf_context = runtime;
+	DeltaReductionResult reduction = delta_reduce_net(net, root_interface, lane_config, allocator);
+	defer reduction.deinit();
+	out.status = reduction.status;
+	out.total_steps = (usz)reduction.steps;
+	out.owned_plan_steps = state.owned_plan_steps;
+	out.core_steps = out.total_steps >= out.owned_plan_steps ? out.total_steps - out.owned_plan_steps : 0;
+	if (state.has_error && state.error_diagnostic.len)
+	{
+		out.diagnostic = state.error_diagnostic;
+		out.span = state.error_span;
+	}
+	else if (reduction.diagnostic.len)
+	{
+		out.diagnostic = reduction.diagnostic;
+		out.span = 0;
+		if (runtime.program)
+		{
+			foreach (i, span : runtime.program.spans)
+			{
+				if (span.start.offset == runtime.diagnostic.span.start.offset
+					&& span.start.row == runtime.diagnostic.span.start.row
+					&& span.start.column == runtime.diagnostic.span.start.column
+					&& span.end.offset == runtime.diagnostic.span.end.offset
+					&& span.end.row == runtime.diagnostic.span.end.row
+					&& span.end.column == runtime.diagnostic.span.end.column
+					&& span.source_id == runtime.diagnostic.span.source_id)
+				{
+					out.span = (uint)(i + 1);
+					break;
+				}
+			}
+		}
+	}
+	if (reduction.status == DELTA_REDUCTION_DONE)
+	{
+		NetRef root_port = net.interfaces.get_ref(root_interface).port;
+		NetRef root_value = delta_net_unwrap(net, delta_net_value_at(net, root_port));
+		if (root_value != INVALID_NET_REF && net.nodes.contains_ref(root_value)) { out.result_node = root_value; }
+	}
+	return out;
 }

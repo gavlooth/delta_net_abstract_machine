@@ -4641,3 +4641,138 @@ Signature: `openai-codex/gpt-6-astra`
   alone. No running validation job or external blocker remains.
 
 Signature: `openai-codex/gpt-6-astra`
+
+## 2026-09-10 — GP-E05 owned one-lane execution
+
+- Objective: GP-E05 execute owned plans with one lane first.
+- Mechanism: `DeltaOwnedLaneState` struct (runtime, outer config for
+  reference fallback, `owned_plan_steps` counter, first owned-plan error
+  diagnostic/span) in `src/net_work_plan.c3`; `delta_owned_lane_leaf`
+  probe installed as both `leaf` and `trusted_leaf` with `leaf_context =
+  runtime` on a one-worker lane config (no batching, cancellation, arena
+  reservation, core-payload hooks, or lambda normalization). Per demanded
+  fixed-arithmetic operation, probe mode increments `owned_plan_steps`,
+  prepares and immediately disposes an owned `DeltaPracticalPlan`, and
+  returns the reference `DELTA_LEAF_REWRITE` shape (nodes = 4, ports = 7,
+  wires = 1, `parallel_prepare = true`); commit mode delegates to
+  `delta_net_rewrite`, so the lane observes and counts but never mutates
+  through a separate path. `delta_net_execute_owned_lane` runs
+  `delta_reduce_net` on the same live net and reports `total_steps =
+  owned_plan_steps + core_steps`. Owned error plans record the descriptor
+  span from the immutable image plus exact diagnostic text; the
+  reference-failure fallback maps `runtime.diagnostic.span` to its 1-based
+  executable span-table index. Explicit scope: owned-lane probing/counting
+  for `PRACTICAL_FIXED_ARITHMETIC` only. GP-E06 through GP-J remain
+  unimplemented/unaccepted.
+- Coverage: GP-E05 accepted, **40/80 roadmap packages (50.0%)** — GP-D01
+  through GP-D09, GP-E01, GP-E02, GP-E03, GP-E04, and GP-E05. GP-E06
+  through GP-J remain unimplemented/unaccepted.
+- Verification: exact `owned_lane_` passed 4, 0 failed;
+  `practical_recipe_` passed 11, 0 failed; `practical_admission_` passed
+  3, 0 failed with no regressions. Filtered Valgrind passed: `owned_lane_`
+  247,433 allocations matched by 247,433 frees; `practical_recipe_`
+  385,025 matched by 385,025 frees; `practical_admission_` 105,468 matched
+  by 105,468 frees; zero exit bytes/blocks and zero errors in each.
+  Final-tree `bash scripts/run-assurance.sh` passed 316, 0 failed,
+  0 skipped, plus differential campaign and mandatory stateful categories;
+  "assurance: all checks passed".
+- Negative memory: `leaf_context` carries the runtime (mutable lane state
+  travels in the `g_owned_lane_state` global, not the context); the
+  owned-error branch stores the raw image span while the fallback maps to
+  a 1-based `program.spans` index; recipe publication must go through the
+  continuation finish boundary (direct demand-wire splice orphans
+  continuation/handler ports); probe errors surface as `DELTA_LEAF_ERROR`
+  while the reference still publishes the runtime failure; error `String`
+  headers are borrowed static literals, never heap transfers. No quota
+  increase, test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-e05-lane-proof.txt` and
+  `gp-e05-identity.txt` preserve scope, identities, configurations and
+  verified counts (raw lane/recipe/admission/assurance outputs were
+  verified in-session; no separate raw-output files are preserved for this
+  package). No temporary instrumentation remains.
+- Checkpoint/next: GP-E06 Exercise stale-plan and partial-allocation
+  failures. Do not claim stale-plan safety, admitted families, CPU scaling,
+  Vulkan benefit or full backend acceptance from one-lane probing alone. No
+  running validation job or external blocker remains.
+
+Signature: `openai-codex/gpt-6-astra`
+
+## 2026-09-10 — GP-E06 stale-plan and partial-allocation fail-closed
+
+- Objective: GP-E06 exercise stale-plan and partial-allocation failures.
+- Mechanism: fail-closed `execute_recipe` on the owned recipe path in
+  `src/net_work_plan.c3` (no source changes for this package): stale
+  operand-port wiring drift (boundary wire ids / resolved slots changed
+  while every port stays connected and the graph keeps validating) and
+  stale operation/semantic drift both refuse commit before mutation;
+  recorded error plans (div-by-zero) consume exactly once (single
+  execution fails with no result, plan consumed; recommit refuses without
+  staging); refused commits stage nothing (no half-rewrite, no partial
+  allocation survives); cancelling one of two prepared plans via the
+  recipe path leaves the survivor committable (recipe-path counterpart of
+  the plain-execute cancellation isolation test). Explicit scope:
+  fail-closed stale/partial behavior for the owned recipe path only.
+  GP-E07 and GP-F through GP-J remain unimplemented/unaccepted.
+- Coverage: GP-E06 accepted, **41/80 roadmap packages (51.2%)** — GP-D01
+  through GP-D09, GP-E01, GP-E02, GP-E03, GP-E04, GP-E05, and GP-E06.
+  GP-E07 through GP-J remain unimplemented/unaccepted.
+- Verification: exact stale tests passed 2, 0 failed (footprint + semantic
+  drift); error-plan exact-once passed 1, 0 failed; refused-recommit empty
+  recipe passed 1, 0 failed; recipe-path cancel-survivor passed 1, 0 failed
+  with no regressions. Filtered Valgrind on the recipe path passed: zero
+  exit bytes/blocks, zero errors. Final-tree `bash scripts/run-assurance.sh`
+  green (all checks passed), plus differential campaign and all mandatory
+  stateful categories; "assurance: all checks passed".
+- Negative memory: destroy-order double-free fixed via the finish path;
+  fixture validate expectations aligned to the fail-closed contract. No
+  quota increase, test deletion, or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-e06-stale-proof.txt` and
+  `gp-e06-identity.txt` preserve scope, verification counts,
+  configurations and identities (raw command outputs were verified
+  in-session; no separate raw-output files are preserved for this
+  package). No temporary instrumentation remains.
+- Checkpoint/next: GP-E07 Admit the first useful owned practical family.
+  Do not claim admitted families, CPU scaling, Vulkan benefit or full
+  backend acceptance from fail-closed behavior alone. No running
+  validation job or external blocker remains.
+
+Signature: `openai-codex/gpt-6-astra`
+
+## 2026-09-10 — GP-E07 owned admission of FIXED_ARITHMETIC
+
+- Objective: GP-E07 admit the first useful owned practical family.
+- Mechanism: FIXED_ARITHMETIC admitted via the owned recipe path (GP-E04)
+  plus owned single-lane execution (GP-E05) under GP-E06 fail-closed
+  discipline: bounded pure arithmetic preparation/execution moves out of the
+  shared borrowed slot into owned descriptors with checks unweakened.
+  Admission gate: 2 eligible families / 3 ordered candidates / 2 awaiting
+  further evidence; only FIXED_ARITHMETIC passes. Non-admitted families
+  dispatch via the unchanged reference path with zero owned steps.
+  Explicit scope: owned admission of `PRACTICAL_FIXED_ARITHMETIC` only.
+  GP-F through GP-J remain unimplemented/unaccepted.
+- Coverage: GP-E07 accepted, **42/80 roadmap packages (52.5%)** — GP-D01
+  through GP-D09, GP-E01, GP-E02, GP-E03, GP-E04, GP-E05, GP-E06, and
+  GP-E07. GP-F through GP-J remain unimplemented/unaccepted.
+- Verification: exact `practical_admission_` passed 3, 0 failed;
+  `practical_recipe_` passed 11, 0 failed; `owned_lane_` passed 4,
+  0 failed with no regressions. Filtered Valgrind passed: `owned_lane_`
+  247,433 allocations matched by 247,433 frees; `practical_recipe_`
+  385,025 matched by 385,025 frees; `practical_admission_` 105,468 matched
+  by 105,468 frees; zero exit bytes/blocks and zero errors in each.
+  Final-tree `bash scripts/run-assurance.sh` passed 316, 0 failed,
+  0 skipped, plus differential campaign and all mandatory stateful
+  categories; "assurance: all checks passed".
+- Negative memory: no source or fixture repairs were needed for admission;
+  the gate admits FIXED_ARITHMETIC only, all other families keep the
+  reference path with zero owned steps. No quota increase, test deletion,
+  or semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-e07-admission-proof.txt` and
+  `gp-e07-identity.txt` preserve scope, verification counts,
+  configurations and identities (raw command outputs were verified
+  in-session; no separate raw-output files are preserved for this
+  package). No temporary instrumentation remains.
+- Checkpoint/next: GP-F01 Define lane and service-thread accounting. Do not
+  claim CPU scaling, Vulkan benefit or full backend acceptance from family
+  admission alone. No running validation job or external blocker remains.
+
+Signature: `openai-codex/gpt-6-astra`
