@@ -48,6 +48,19 @@ enum DeltaWorkDisposition
 	WORK_ENDGAME,
 }
 
+enum DeltaWorkPriority
+{
+	PRIORITY_CANONICAL_MERGE,
+	PRIORITY_CANONICAL_DECAY,
+	PRIORITY_CORE_PAIR,
+	PRIORITY_CORE_COMMUTATION,
+	PRIORITY_PRACTICAL_READY,
+	PRIORITY_ORDERED_DEFERRED,
+	PRIORITY_BLOCKED,
+	PRIORITY_ENDGAME,
+}
+
+
 struct DeltaWorkDescriptor
 {
 	NetRef outgoing;
@@ -64,6 +77,11 @@ struct DeltaWorkDescriptor
 	ulong order;
 	bool speculative;
 	DeltaWorkDisposition disposition;
+	DeltaWorkPriority priority;
+	usz occurrence_order;
+	usz source_order;
+	usz demand_index;
+	bool can_commute;
 }
 
 struct DeltaWorkDependency
@@ -93,6 +111,10 @@ struct DeltaWorkWake
 	ulong mutation_version;
 	bool runnable;
 	bool coordinator_update;
+	DeltaWorkPriority priority;
+	usz occurrence_order;
+	usz source_order;
+	usz demand_index;
 }
 
 // GP-D04 owned dependency waiter. One record per WORK_BLOCKED
@@ -320,6 +342,28 @@ fn bool seed_grow_stack(DeltaWorkSeedScratch* s, usz capacity) @private
 }
 
 
+// GP-D06 canonical priority order: merge, decay, pair, commutation,
+// practical-ready, ordered-deferred, blocked, endgame. Zero occurrence/source
+// orders sort after nonzero (absent certificate never outranks a present one).
+fn bool seed_work_priority_less(DeltaWorkDescriptor* a, DeltaWorkDescriptor* b)
+{
+	if (a.priority != b.priority) return a.priority < b.priority;
+	if (a.occurrence_order != b.occurrence_order)
+	{
+		if (!a.occurrence_order) return false;
+		if (!b.occurrence_order) return true;
+		return a.occurrence_order < b.occurrence_order;
+	}
+	if (a.source_order != b.source_order)
+	{
+		if (!a.source_order) return false;
+		if (!b.source_order) return true;
+		return a.source_order < b.source_order;
+	}
+	if (a.demand_index != b.demand_index) return a.demand_index < b.demand_index;
+	return a.order < b.order;
+}
+
 fn bool seed_push(DeltaWorkSeedScratch* s, NetRef outgoing) @private
 {
 	if (s.stacked == (usz)s.stack.len)
@@ -351,14 +395,75 @@ fn bool seed_emit(DeltaWorkSeedScratch* s, DeltaWorkDescriptor descriptor) @priv
 
 // Node-deduped obligations: one core or coordinator rule per node, mirroring
 // the frontier cut where a selected redex stops its branch.
+
+// GP-D06 priority helpers. Stamp occurrence/source orders from the practical
+// node when present (0 when absent); demand_index names the sibling position
+// (0 before 1). can_commute defaults true and is cleared by the commutation
+// gate below.
+fn void seed_stamp_orders(Net* net, NetRef reference, DeltaWorkDescriptor* descriptor) @private
+{
+	descriptor.occurrence_order = 0;
+	descriptor.source_order = 0;
+	if (!net.nodes.contains_ref(reference)) return;
+	Node* node = net.nodes.get_ref(reference);
+	if (!is_practical_agent_type(node.type)) return;
+	descriptor.occurrence_order = node.agent.practical.occurrence_order;
+	descriptor.source_order = node.agent.practical.source_order;
+}
+
+fn bool seed_pair_is_commutation(Node* node, Node* other) @private
+{
+	AgentType a = node.type;
+	AgentType b = other.type;
+	if ((a == FAN && b == REPLICATOR) || (a == REPLICATOR && b == FAN)) return true;
+	if (a == REPLICATOR && b == REPLICATOR) return true;
+	return false;
+}
+
+// Forbidden early commutation: a commutation candidate is not authorized when
+// an outer merge or decay is pending on either endpoint, or when eager
+// argument dependencies are unresolved. Local readiness alone never suffices.
+fn bool seed_commute_authorized(Net* net, NetRef reference, NetRef other_ref)
+{
+	DeltaSerialMergeMatch merge_guard;
+	if (delta_serial_merge_match(net, reference, &merge_guard)) return false;
+	if (net.nodes.contains_ref(other_ref))
+	{
+		if (delta_serial_merge_match(net, other_ref, &merge_guard)) return false;
+	}
+	usz erased = 0;
+	if (delta_serial_decay_ready(net, reference, &erased)) return false;
+	if (net.nodes.contains_ref(other_ref))
+	{
+		if (delta_serial_decay_ready(net, other_ref, &erased)) return false;
+	}
+	if (!net.nodes.contains_ref(reference) || !net.nodes.contains_ref(other_ref)) return false;
+	Node* node = net.nodes.get_ref(reference);
+	Node* other = net.nodes.get_ref(other_ref);
+	if (is_practical_agent_type(node.type) || is_practical_agent_type(other.type)) return false;
+	NetRef principal = delta_serial_principal(node);
+	if (!net.ports.contains_ref(principal)) return false;
+	NetRef peer = delta_serial_peer(net, principal);
+	if (!net.ports.contains_ref(peer)) return false;
+	Port* endpoint = net.ports.get_ref(peer);
+	if (endpoint.slot.type != PRINCIPAL) return false;
+	return true;
+}
+
 fn bool seed_emit_node_once(DeltaWorkSeedScratch* s, NetRef outgoing, NetRef incoming,
 	NetRef reference, DeltaWorkDisposition disposition, bool speculative) @private
+{
+	return seed_emit_node_priority(s, null, outgoing, incoming, reference, disposition, speculative, PRIORITY_CORE_PAIR, 0, true);
+}
+
+fn bool seed_emit_node_priority(DeltaWorkSeedScratch* s, Net* net, NetRef outgoing, NetRef incoming,
+	NetRef reference, DeltaWorkDisposition disposition, bool speculative, DeltaWorkPriority priority, usz demand_index, bool can_commute) @private
 {
 	usz slot = (usz)reference.id;
 	if (slot >= (usz)s.nodes_seen.len) { s.failure = DELTA_REDUCTION_INVALID_NET; return false; }
 	if (s.nodes_seen[(sz)slot]) return true;
 	s.nodes_seen[(sz)slot] = 1;
-	return seed_emit(s, {
+	DeltaWorkDescriptor descriptor = {
 		.outgoing = outgoing,
 		.incoming = incoming,
 		.node = reference,
@@ -368,15 +473,26 @@ fn bool seed_emit_node_once(DeltaWorkSeedScratch* s, NetRef outgoing, NetRef inc
 		.dependencies_count = 0,
 		.speculative = speculative,
 		.disposition = disposition,
-	});
+		.priority = priority,
+		.demand_index = demand_index,
+		.can_commute = can_commute,
+	};
+	if (net) seed_stamp_orders(net, reference, &descriptor);
+	return seed_emit(s, descriptor);
 }
 
 // Per-occurrence obligations: a practical node may owe distinct demands at
 // distinct demanded ports, so these never consult the node emission marks.
-fn bool seed_emit_practical(DeltaWorkSeedScratch* s, NetRef outgoing, NetRef incoming,
+fn bool seed_emit_practical(DeltaWorkSeedScratch* s, Net* net, NetRef outgoing, NetRef incoming,
 	NetRef reference, usz start, usz taken, DeltaWorkDisposition disposition, bool speculative) @private
 {
-	return seed_emit(s, {
+	return seed_emit_practical_priority(s, net, outgoing, incoming, reference, start, taken, disposition, speculative, PRIORITY_BLOCKED, 0);
+}
+
+fn bool seed_emit_practical_priority(DeltaWorkSeedScratch* s, Net* net, NetRef outgoing, NetRef incoming,
+	NetRef reference, usz start, usz taken, DeltaWorkDisposition disposition, bool speculative, DeltaWorkPriority priority, usz demand_index) @private
+{
+	DeltaWorkDescriptor descriptor = {
 		.outgoing = outgoing,
 		.incoming = incoming,
 		.node = reference,
@@ -386,7 +502,12 @@ fn bool seed_emit_practical(DeltaWorkSeedScratch* s, NetRef outgoing, NetRef inc
 		.dependencies_count = taken,
 		.speculative = speculative,
 		.disposition = disposition,
-	});
+		.priority = priority,
+		.demand_index = demand_index,
+		.can_commute = true,
+	};
+	seed_stamp_orders(net, reference, &descriptor);
+	return seed_emit(s, descriptor);
 }
 
 // Every demand edge is validated before admission: an owned CHILD port of the
@@ -414,11 +535,13 @@ fn bool seed_emit_blocked(Net* net, DeltaWorkSeedScratch* s, NetRef outgoing,
 		if (!seed_grow_dependencies(s, capacity)) return false;
 	}
 	usz start = s.dependency_count;
+	usz demand_count = (usz)demands.len;
 	foreach (demand : demands)
 	{
 		s.dependencies[(sz)s.dependency_count++] = { .port = demand, .version = demand.generation };
 	}
-	return seed_emit_practical(s, outgoing, incoming, reference, start, (usz)demands.len, WORK_BLOCKED, speculative);
+	if (!seed_emit_practical_priority(s, net, outgoing, incoming, reference, start, demand_count, WORK_BLOCKED, speculative, PRIORITY_BLOCKED, 0)) return false;
+	return true;
 }
 
 // Watcher index hash over a generation-bearing ref, so a retired-and-reused
@@ -741,7 +864,11 @@ fn bool seed_wake_current(DeltaWorkSeed* self, DeltaWorkWake* wake) @private
 		|| descriptor.incoming != wake.incoming
 		|| descriptor.node_version != wake.node_version
 		|| descriptor.port_version != wake.port_version
-		|| dependency.port != wake.dependency)
+		|| dependency.port != wake.dependency
+		|| descriptor.priority != wake.priority
+		|| descriptor.occurrence_order != wake.occurrence_order
+		|| descriptor.source_order != wake.source_order
+		|| descriptor.demand_index != wake.demand_index)
 	{ return false; }
 	if (!self.authority.net.nodes.contains_ref(wake.node)
 		|| !self.authority.net.ports.contains_ref(wake.incoming)
@@ -850,6 +977,10 @@ fn bool seed_note_dependency_waiter(DeltaWorkSeed* self, DeltaWorkWaiter* waiter
 		.mutation_version = change.version,
 		.runnable = false,
 		.coordinator_update = true,
+		.priority = self.descriptors[(sz)waiter.descriptor_index].priority,
+		.occurrence_order = self.descriptors[(sz)waiter.descriptor_index].occurrence_order,
+		.source_order = self.descriptors[(sz)waiter.descriptor_index].source_order,
+		.demand_index = self.descriptors[(sz)waiter.descriptor_index].demand_index,
 	};
 	return true;
 }
@@ -1068,14 +1199,14 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 			DeltaSerialMergeMatch merge_guard;
 			if (delta_serial_merge_match(net, reference, &merge_guard))
 			{
-				if (!seed_emit_node_once(s, outgoing, incoming, reference, WORK_COORDINATOR_READY, off_order)) return false;
+				if (!seed_emit_node_priority(s, net, outgoing, incoming, reference, WORK_COORDINATOR_READY, off_order, PRIORITY_CANONICAL_MERGE, 0, true)) return false;
 				off_order = true;
 				continue;
 			}
 			usz erased = 0;
 			if (delta_serial_decay_ready(net, reference, &erased))
 			{
-				if (!seed_emit_node_once(s, outgoing, incoming, reference, WORK_COORDINATOR_READY, off_order)) return false;
+				if (!seed_emit_node_priority(s, net, outgoing, incoming, reference, WORK_COORDINATOR_READY, off_order, PRIORITY_CANONICAL_DECAY, 0, true)) return false;
 				off_order = true;
 				continue;
 			}
@@ -1088,7 +1219,21 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 			}
 			if (endpoints > 0)
 			{
-				if (!seed_emit_node_once(s, outgoing, incoming, reference, WORK_COORDINATOR_READY, off_order)) return false;
+				Node* other = net.nodes.get_ref(pair_guard.other);
+				DeltaWorkPriority pair_priority = seed_pair_is_commutation(node, other)
+					? PRIORITY_CORE_COMMUTATION : PRIORITY_CORE_PAIR;
+				bool authorized = true;
+				if (pair_priority == PRIORITY_CORE_COMMUTATION)
+				{
+					authorized = seed_commute_authorized(net, reference, pair_guard.other);
+				}
+				if (!authorized)
+				{
+					if (!seed_emit_node_priority(s, net, outgoing, incoming, reference, WORK_BLOCKED, off_order, PRIORITY_BLOCKED, 0, false)) return false;
+					off_order = true;
+					continue;
+				}
+				if (!seed_emit_node_priority(s, net, outgoing, incoming, reference, WORK_COORDINATOR_READY, off_order, pair_priority, 0, pair_priority != PRIORITY_CORE_COMMUTATION ? true : seed_commute_authorized(net, reference, pair_guard.other))) return false;
 				off_order = true;
 				continue;
 			}
@@ -1097,8 +1242,8 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 		{
 			if (!config.leaf)
 			{
-				if (!seed_emit_practical(s, outgoing, incoming, reference,
-					s.dependency_count, 0, WORK_BLOCKED, off_order)) return false;
+				if (!seed_emit_practical_priority(s, net, outgoing, incoming, reference,
+					s.dependency_count, 0, WORK_BLOCKED, off_order, PRIORITY_BLOCKED, 0)) return false;
 				continue;
 			}
 			if (off_order)
@@ -1107,8 +1252,8 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 				// false defers to ordered execution without any probe.
 				if (!config.prepare_leaf(net, incoming, config.leaf_context))
 				{
-					if (!seed_emit_practical(s, outgoing, incoming, reference,
-						s.dependency_count, 0, WORK_ORDERED, true)) return false;
+					if (!seed_emit_practical_priority(s, net, outgoing, incoming, reference,
+						s.dependency_count, 0, WORK_ORDERED, true, PRIORITY_ORDERED_DEFERRED, 0)) return false;
 					continue;
 				}
 			}
@@ -1122,15 +1267,15 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 			{
 				// Unadmitted READY candidate only: the commit call is never
 				// issued and no borrowed preparation is retained.
-				if (!seed_emit_practical(s, outgoing, incoming, reference,
+				if (!seed_emit_practical_priority(s, net, outgoing, incoming, reference,
 					s.dependency_count, 0, WORK_COORDINATOR_READY,
-					off_order)) return false;
+					off_order, PRIORITY_PRACTICAL_READY, 0)) return false;
 				off_order = true;
 				continue;
 			}
 			if (leaf.status == DELTA_LEAF_DONE)
 			{
-				if (!seed_emit_practical(s, outgoing, incoming, reference,
+				if (!seed_emit_practical(s, net, outgoing, incoming, reference,
 					s.dependency_count, 0, WORK_VALUE, off_order)) return false;
 				continue;
 			}
@@ -1145,9 +1290,8 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 			// when it cannot name another graph dependency.
 			if (!demands.len)
 			{
-				if (!seed_emit_practical(s, outgoing, incoming, reference,
-					s.dependency_count, 0, WORK_BLOCKED, off_order)) return false;
-				off_order = true;
+				if (!seed_emit_practical_priority(s, net, outgoing, incoming, reference,
+					s.dependency_count, 0, WORK_BLOCKED, off_order, PRIORITY_BLOCKED, 0)) return false;
 				continue;
 			}
 			if (!seed_emit_blocked(net, s, outgoing, incoming, reference, demands, off_order)) return false;
@@ -1221,6 +1365,8 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 		.dependencies_start = s.dependency_count,
 		.dependencies_count = 0,
 		.disposition = WORK_ENDGAME,
+		.priority = PRIORITY_ENDGAME,
+		.can_commute = true,
 	});
 }
 

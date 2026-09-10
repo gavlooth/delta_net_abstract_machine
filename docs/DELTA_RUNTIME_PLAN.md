@@ -878,7 +878,8 @@ Status: **implementation in progress**. GP-A and GP-B specification deliverables
 are accepted; GP-C01 through GP-C08 have implementation and executable evidence.
 GP-D01's source-owner inventory, GP-D02's host stable-publication mechanism,
 GP-D03's executable initial work seeding, GP-D04's live versioned dependency
-waiters, and GP-D05's affected-work wake propagation are accepted; GP-D06
+waiters, GP-D05's affected-work wake propagation, and GP-D06's canonicalization
+and error priorities are accepted; GP-D07
 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
@@ -1139,10 +1140,18 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   final-tree assurance with differential and mandatory stateful campaigns.
   Bounded (node, incoming, dependency) watcher index avoids O(W) scans; every
   wake carries token/refs/stamps with runnable=false, coordinator_update=true.
-- [ ] **GP-D06 — Enforce canonicalization and error priorities.** Integrate
+- [x] **GP-D06 — Enforce canonicalization and error priorities.** Integrate
   merge/decay/eraser enablement, eager argument dependencies and occurrence order.
   Check: local readiness does not authorize a forbidden early commutation or
   allow a later diagnostic/effect to overtake the earlier required boundary.
+  Execution evidence: `gp-d06-priority-proof.txt` under the GP evidence directory;
+  6-case focused `work_priority_` suite, 7-case `work_wake_`, 8-case `work_waiter_`
+  and 34-case `work_seed_` suites with no regressions, Memcheck priority pass
+  (35,956 allocs==frees, zero errors/live bytes), and 267-test final-tree
+  assurance with differential and mandatory stateful campaigns. Canonical merge
+  precedes decay, pair, commutation; eager demand_index orders left-to-right with
+  deterministic first-error precedence; refused commutations seed WORK_BLOCKED
+  with can_commute=false.
 - [ ] **GP-D07 — Invalidate exact affected preparations.** Check captured
   versions and complete footprints before reuse. Check: unchanged active nodes
   with rewired boundary ports invalidate the old plan; type/image/handler

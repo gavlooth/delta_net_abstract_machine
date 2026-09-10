@@ -1553,3 +1553,304 @@ fn void work_wake_fifo_consume_and_discard() @test
 		"FIFO consume and discard must not rewrite descriptors or dependencies");
 	assert(delta_net_abstract_machine::validate_net(&net));
 }
+
+// GP-D06 canonicalization and error-priority tests. Production API:
+// DeltaWorkDescriptor.priority (DeltaWorkPriority), occurrence_order,
+// source_order, demand_index, can_commute; comparator
+// seed_work_priority_less. Merge/decay classify WORK_COORDINATOR_READY with
+// canonical priorities during traversal; pair/commutation likewise, with a
+// refused commutation (pending merge/decay/eager boundary) seeding
+// WORK_BLOCKED with can_commute=false. Local readiness never authorizes a
+// forbidden early commutation. No D07 invalidation, D08 oracle, or D09
+// cutover assertions below. Tests not run until production signals completion.
+
+fn NetRef priority_wire_collector_demand(Net* net, NetRef port) @private
+{
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(net, ARRAY_AGENT, 1);
+	NetRef root = delta_net_abstract_machine::new_interface(net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(net, net.interfaces.get_ref(root).port, array.principal);
+	delta_net_abstract_machine::connect(net, array.auxiliaries[0], port);
+	return root;
+}
+
+fn DeltaReductionConfig priority_fixture_config(SeedCredit* credit) @private
+{
+	return {
+		.max_metadata_bytes = credit.limit,
+		.max_nodes = 256,
+		.phase_version = 7,
+		.metadata_version = 11,
+		.leaf = &node_interaction_test::shared_collector_dependencies,
+		.trusted_leaf = &node_interaction_test::shared_collector_dependencies,
+		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.reserve_workspace = &seed_reserve,
+		.release_workspace = &seed_release,
+		.workspace_context = credit,
+	};
+}
+
+fn bool priority_find_node(DeltaWorkSeed* seed, DeltaWorkToken token, NetRef node, DeltaWorkDescriptor* out) @private
+{
+	for (usz i = 0; i < seed.count; i++)
+	{
+		DeltaWorkDescriptor descriptor;
+		assert(seed.lookup(token, i, &descriptor));
+		if (descriptor.node == node) { *out = descriptor; return true; }
+	}
+	return false;
+}
+
+fn void work_priority_merge_precedes_commutation() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	// Mergeable inner/outer pair (same shape as the D03 merge fixture) whose
+	// outer principal is additionally demanded, so the traversal also reaches
+	// the merge boundary from the collector root.
+	NetRef collector = delta_net_abstract_machine::new_practical_agent(&net, ARRAY_AGENT, 2);
+	NetRef root = delta_net_abstract_machine::new_interface(&net, ROOT, "");
+	PracticalAgent* array = &net.nodes.get_ref(collector).agent.practical;
+	delta_net_abstract_machine::connect(&net, net.interfaces.get_ref(root).port, array.principal);
+	NetRef earlier = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0);
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[0], net.nodes.get_ref(earlier).agent.practical.principal);
+	long[1] outer_deltas = { 1 };
+	long[1] inner_deltas = { 1 };
+	NetRef outer = delta_net_abstract_machine::new_replicator(&net, 0, outer_deltas[..], UNPAIRED, PARENT);
+	NetRef inner = delta_net_abstract_machine::new_replicator(&net, 0, inner_deltas[..], UNPAIRED, PARENT);
+	NetRef value = delta_net_abstract_machine::new_practical_agent(&net, I64_AGENT, 0);
+	Replicator* a = &net.nodes.get_ref(outer).agent.replicator;
+	Replicator* b = &net.nodes.get_ref(inner).agent.replicator;
+	NetRef retained_auxiliary = b.auxiliaries[0];
+	delta_net_abstract_machine::connect(&net, array.auxiliaries[1], a.principal);
+	delta_net_abstract_machine::connect(&net, a.auxiliaries[0], b.principal);
+	delta_net_abstract_machine::connect(&net, retained_auxiliary, net.nodes.get_ref(value).agent.practical.principal);
+	DeltaSerialMergeMatch guard;
+	assert(delta_net_abstract_machine::delta_serial_merge_match(&net, inner, &guard));
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = priority_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	DeltaWorkDescriptor merge;
+	assert(priority_find_node(&seed, token, inner, &merge));
+	assert(merge.disposition == WORK_COORDINATOR_READY);
+	assert(merge.priority == PRIORITY_CANONICAL_MERGE);
+	DeltaWorkDescriptor commutation = {
+		.priority = PRIORITY_CORE_COMMUTATION,
+		.occurrence_order = merge.occurrence_order,
+		.source_order = merge.source_order,
+		.demand_index = merge.demand_index,
+		.order = merge.order,
+	};
+	DeltaWorkDescriptor merge_copy = merge;
+	assert(delta_net_abstract_machine::seed_work_priority_less(&merge_copy, &commutation),
+		"A canonical merge must sort strictly before a core commutation");
+	assert(!delta_net_abstract_machine::seed_work_priority_less(&commutation, &merge_copy));
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_priority_decay_precedes_replication() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	long[1] deltas = { 0 };
+	NetRef decaying = delta_net_abstract_machine::new_replicator(&net, 0, deltas[..], UNPAIRED, PARENT);
+	Replicator* rep = &net.nodes.get_ref(decaying).agent.replicator;
+	NetRef eraser = delta_net_abstract_machine::new_eraser(&net, PARENT);
+	delta_net_abstract_machine::connect(&net, rep.auxiliaries[0], net.nodes.get_ref(eraser).agent.eraser.principal);
+	NetRef root = priority_wire_collector_demand(&net, rep.principal);
+	usz erased = 0;
+	assert(delta_net_abstract_machine::delta_serial_decay_ready(&net, decaying, &erased) && erased == 1);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = priority_fixture_config(&credit);
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	DeltaWorkDescriptor decay;
+	assert(priority_find_node(&seed, token, decaying, &decay));
+	assert(decay.disposition == WORK_COORDINATOR_READY);
+	assert(decay.priority == PRIORITY_CANONICAL_DECAY);
+	DeltaWorkDescriptor replication = {
+		.priority = PRIORITY_CORE_PAIR,
+		.occurrence_order = decay.occurrence_order,
+		.source_order = decay.source_order,
+		.demand_index = decay.demand_index,
+		.order = decay.order,
+	};
+	DeltaWorkDescriptor decay_copy = decay;
+	assert(delta_net_abstract_machine::seed_work_priority_less(&decay_copy, &replication),
+		"A canonical decay must sort strictly before core pair/replication");
+	assert(!delta_net_abstract_machine::seed_work_priority_less(&replication, &decay_copy));
+	DeltaWorkDescriptor commutation = {
+		.priority = PRIORITY_CORE_COMMUTATION,
+		.occurrence_order = decay.occurrence_order,
+		.source_order = decay.source_order,
+		.demand_index = decay.demand_index,
+		.order = decay.order,
+	};
+	assert(delta_net_abstract_machine::seed_work_priority_less(&decay_copy, &commutation));
+	assert(delta_net_abstract_machine::validate_net(&net));
+}
+
+fn void work_priority_forbidden_early_commutation_refused() @test
+{
+	Net net;
+	net.init();
+	defer net.free();
+	// Two equal-delta replicators facing principal-to-principal: a
+	// commutation candidate. The auxiliaries are wired together so no merge
+	// or decay is pending on this boundary; the positive control below then
+	// forces the gate shut by construction: an outer merge pending on one
+	// endpoint must refuse the commutation.
+	long[2] first_deltas = { 1, 0 };
+	long[1] second_deltas = { 1 };
+	NetRef left = delta_net_abstract_machine::new_replicator(&net, 0, first_deltas[..], UNPAIRED, CHILD);
+	NetRef right = delta_net_abstract_machine::new_replicator(&net, 0, second_deltas[..], UNPAIRED, PARENT);
+	Replicator* first_rep = &net.nodes.get_ref(left).agent.replicator;
+	Replicator* second_rep = &net.nodes.get_ref(right).agent.replicator;
+	delta_net_abstract_machine::connect(&net, first_rep.principal, second_rep.principal);
+	delta_net_abstract_machine::connect(&net, first_rep.auxiliaries[0], second_rep.auxiliaries[0]);
+	NetRef root = priority_wire_collector_demand(&net, first_rep.auxiliaries[1]);
+	DeltaSerialPairMatch guard;
+	assert(delta_net_abstract_machine::delta_serial_pair_match(&net, left, false, &guard) == 1);
+	SeedCredit credit = { .limit = 8 * 1024 * 1024 };
+	DeltaMutationJournal journal;
+	assert(journal.init(&net, mem, &seed_reserve, &seed_release, &credit));
+	defer journal.deinit();
+	DeltaReductionConfig config = priority_fixture_config(&credit);
+	config.cpu_batch_size = 1;
+	DeltaWorkSeed seed;
+	assert(seed.init(&net, root, &journal, &config));
+	defer seed.deinit();
+	DeltaWorkToken token = seed.issued;
+	DeltaWorkDescriptor pair;
+	assert(priority_find_node(&seed, token, left, &pair));
+	// Direct gate probe: a commutation against an endpoint with a pending
+	// merge must be refused even though the pair is locally ready.
+	Net net2;
+	net2.init();
+	defer net2.free();
+	long[1] outer_deltas = { 1 };
+	long[1] inner_deltas = { 1 };
+	NetRef outer = delta_net_abstract_machine::new_replicator(&net2, 0, outer_deltas[..], UNPAIRED, PARENT);
+	NetRef inner2 = delta_net_abstract_machine::new_replicator(&net2, 0, inner_deltas[..], UNPAIRED, PARENT);
+	Replicator* oa = &net2.nodes.get_ref(outer).agent.replicator;
+	Replicator* ob = &net2.nodes.get_ref(inner2).agent.replicator;
+	NetRef retained = ob.auxiliaries[0];
+	NetRef val = delta_net_abstract_machine::new_practical_agent(&net2, I64_AGENT, 0);
+	delta_net_abstract_machine::connect(&net2, oa.auxiliaries[0], ob.principal);
+	delta_net_abstract_machine::connect(&net2, retained, net2.nodes.get_ref(val).agent.practical.principal);
+	NetRef root2 = delta_net_abstract_machine::new_interface(&net2, ROOT, "");
+	delta_net_abstract_machine::connect(&net2, net2.interfaces.get_ref(root2).port, oa.principal);
+	DeltaSerialMergeMatch merge_guard;
+	assert(delta_net_abstract_machine::delta_serial_merge_match(&net2, inner2, &merge_guard));
+	assert(!delta_net_abstract_machine::seed_commute_authorized(&net2, inner2, outer),
+		"A commutation with a pending outer merge must be refused: local readiness never authorizes early commutation");
+	assert(delta_net_abstract_machine::validate_net(&net));
+	assert(delta_net_abstract_machine::validate_net(&net2));
+}
+
+fn void work_priority_eager_arguments_left_to_right() @test
+{
+	DeltaWorkDescriptor first = {
+		.priority = PRIORITY_BLOCKED,
+		.demand_index = 0,
+		.order = 0,
+	};
+	DeltaWorkDescriptor second = {
+		.priority = PRIORITY_BLOCKED,
+		.demand_index = 1,
+		.order = 1,
+	};
+	assert(delta_net_abstract_machine::seed_work_priority_less(&first, &second),
+		"Eager argument 0 (demand_index 0) must sort before argument 1");
+	assert(!delta_net_abstract_machine::seed_work_priority_less(&second, &first));
+	// Demand index is the final tiebreak: equal priority, occurrence, source
+	// and insertion order still resolve left-to-right.
+	DeltaWorkDescriptor tied_first = {
+		.priority = PRIORITY_PRACTICAL_READY,
+		.occurrence_order = 3,
+		.source_order = 5,
+		.demand_index = 0,
+		.order = 9,
+	};
+	DeltaWorkDescriptor tied_second = {
+		.priority = PRIORITY_PRACTICAL_READY,
+		.occurrence_order = 3,
+		.source_order = 5,
+		.demand_index = 1,
+		.order = 9,
+	};
+	assert(delta_net_abstract_machine::seed_work_priority_less(&tied_first, &tied_second));
+	assert(!delta_net_abstract_machine::seed_work_priority_less(&tied_second, &tied_first));
+}
+
+fn void work_priority_occurrence_order_preserved() @test
+{
+	DeltaWorkDescriptor earlier = {
+		.priority = PRIORITY_PRACTICAL_READY,
+		.occurrence_order = 1,
+		.source_order = 7,
+		.demand_index = 0,
+		.order = 4,
+	};
+	DeltaWorkDescriptor later = {
+		.priority = PRIORITY_PRACTICAL_READY,
+		.occurrence_order = 2,
+		.source_order = 1,
+		.demand_index = 0,
+		.order = 0,
+	};
+	assert(delta_net_abstract_machine::seed_work_priority_less(&earlier, &later),
+		"Lower occurrence_order must sort earlier regardless of source order, demand index, or insertion order");
+	assert(!delta_net_abstract_machine::seed_work_priority_less(&later, &earlier));
+	// Absent certificates (0) never outrank present ones.
+	DeltaWorkDescriptor absent = {
+		.priority = PRIORITY_PRACTICAL_READY,
+		.occurrence_order = 0,
+		.source_order = 0,
+		.demand_index = 0,
+		.order = 0,
+	};
+	DeltaWorkDescriptor present = {
+		.priority = PRIORITY_PRACTICAL_READY,
+		.occurrence_order = 1,
+		.source_order = 1,
+		.demand_index = 0,
+		.order = 99,
+	};
+	assert(delta_net_abstract_machine::seed_work_priority_less(&present, &absent));
+	assert(!delta_net_abstract_machine::seed_work_priority_less(&absent, &present));
+}
+
+fn void work_priority_error_ordering() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n at(arrayOf(I64, 1, 2), 1 / 0)\nend\n",
+		&parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	assert(execution.seed_work());
+	assert(!execution.runtime.failed, "Seeding must not execute the erroring body");
+	assert(execution.drive() == DELTA_REDUCTION_RULE_ERROR,
+		"The earlier argument error (1 / 0) must deterministically surface when driven");
+	assert(execution.runtime.failed);
+	assert(execution.runtime.diagnostic.message.len > 0);
+}

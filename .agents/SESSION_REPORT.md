@@ -4266,3 +4266,48 @@ Signature: openai-codex/gpt-6-astra
   job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-10 — GP-D06 canonicalization and error priorities
+
+- Objective: enforce canonicalization and error priorities; integrate
+  merge/decay/eraser enablement, eager argument dependencies, and occurrence
+  order. Priority lattice and authorization gates only.
+- Mechanism: `DeltaWorkPriority` enum (canonical merge 0, canonical decay 1,
+  core pair 2, core commutation 3, practical ready 4, ordered deferred 5,
+  blocked 6, endgame 7); `seed_work_priority_less` multi-key comparator
+  (priority, occurrence_order, source_order, demand_index, insertion order);
+  `seed_commute_authorized` gate refusing commutation with pending outer merge
+  or decay on either endpoint. `DeltaWorkDescriptor`/`DeltaWorkWake` extended
+  with priority, occurrence_order, source_order, demand_index, can_commute.
+  Eager demand_index orders left-to-right with deterministic first-error
+  precedence.
+- Coverage: D06 accepted, **32/80 roadmap packages (40.0%)**. D07 prep
+  invalidation, D08 differential completeness, D09 oracle removal, and GP-E
+  through GP-J remain unimplemented/unaccepted.
+- Verification: exact `/home/heefoo/.c3/c3c test --test-filter work_priority_`
+  passed 6, 0 failed, 261 skipped; `work_wake_` passed 7, 0 failed,
+  260 skipped; `work_waiter_` passed 8, 0 failed, 259 skipped; `work_seed_`
+  passed 34, 0 failed, 233 skipped with no regressions. Filtered Valgrind on
+  `work_priority_` passed: exit code 0, 35,956 allocations matched by
+  35,956 frees, zero exit bytes/blocks, zero errors. Final-tree
+  `bash scripts/run-assurance.sh` passed 267, 0 failed, 0 skipped, plus
+  differential campaign and all six mandatory stateful categories
+  (arithmetic, effect_abort, effect_multi, effect_parallel, storage_string,
+  storage_record); "assurance: all checks passed".
+- Negative memory: the accidentally replaced `DeltaWorkDisposition` enum, the
+  `@private` gating on `seed_work_priority_less`/`seed_commute_authorized`,
+  the production wake-gate missing paren, and the unconnected `oa.principal`
+  in the `work_priority_forbidden_early_commutation_refused` fixture were each
+  repaired as recorded in the proof. No quota increase, test deletion, or
+  semantic exception was used.
+- Evidence: `.agents/evidence/gp/gp-d06-priority-proof.txt`,
+  `gp-d06-work-priority-raw.txt`, `gp-d06-memcheck-priority-raw.txt`,
+  `gp-d06-assurance-raw.txt` and `gp-d06-identity.txt` preserve scope,
+  commands, identities, configurations and raw results. No temporary
+  instrumentation remains.
+- Checkpoint/next: continue GP-D07 Invalidate exact affected preparations.
+  Do not claim preparation invalidation, oracle removal, CPU scaling, Vulkan
+  benefit or full backend acceptance from priority ordering alone. No running
+  validation job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

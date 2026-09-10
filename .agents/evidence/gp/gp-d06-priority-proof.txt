@@ -1,0 +1,67 @@
+GP-D06 — Enforce canonicalization and error priorities: proof
+
+Scope
+Enforce canonicalization and error priorities; integrate merge/decay/eraser
+enablement, eager argument dependencies, and occurrence order. Priority
+lattice and authorization gates only. D07 prep invalidation, D08 differential
+completeness, D09 oracle removal, and GP-E through GP-J remain
+unimplemented/unaccepted.
+
+Mechanism
+- DeltaWorkPriority enum: canonical merge (0), canonical decay (1), core
+  pair (2), core commutation (3), practical ready (4), ordered deferred (5),
+  blocked (6), endgame (7).
+- seed_work_priority_less: multi-key comparator ordering by priority class,
+  then occurrence_order, then source_order, then demand_index, then insertion
+  order. Absent (zero) occurrence/source certificates never outrank present
+  ones.
+- seed_commute_authorized: gate refusing a commutation candidate when a
+  pending outer merge or decay exists on either endpoint. Local readiness
+  alone never authorizes early commutation; refused commutations seed
+  WORK_BLOCKED with can_commute=false.
+- DeltaWorkDescriptor and DeltaWorkWake extended with priority,
+  occurrence_order, source_order, demand_index, and can_commute. Merge/decay
+  classify WORK_COORDINATOR_READY with canonical priorities during traversal;
+  pair/commutation likewise.
+- Eager arguments carry demand_index so argument 0 sorts before argument 1;
+  demand_index is the final tiebreak, giving deterministic left-to-right
+  evaluation and first-error precedence before the function body runs.
+
+Verification results
+- /home/heefoo/.c3/c3c test --test-filter work_priority_: 6 passed, 0 failed,
+  261 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_wake_: 7 passed, 0 failed,
+  260 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_waiter_: 8 passed, 0 failed,
+  259 skipped.
+- /home/heefoo/.c3/c3c test --test-filter work_seed_: 34 passed, 0 failed,
+  233 skipped (prefix filter covers work_seed_* plus work_priority_*,
+  work_waiter_*, work_wake_* suites).
+- valgrind --error-exitcode=99 --leak-check=full
+  --errors-for-leak-kinds=definite,indirect build/testrun --test-filter
+  work_priority_: 0 bytes in use at exit, 35,956 allocs matched by
+  35,956 frees, 0 errors, exit code 0.
+- bash scripts/run-assurance.sh: 267 passed, 0 failed, 0 skipped;
+  differential campaign passed; stateful campaign passed with all 6 mandatory
+  categories (arithmetic, effect_abort, effect_multi, effect_parallel,
+  storage_string, storage_record); "assurance: all checks passed",
+  exit code 0.
+
+Evidence raw files (under .agents/evidence/gp/)
+- gp-d06-work-priority-raw.txt
+- gp-d06-memcheck-priority-raw.txt
+- gp-d06-assurance-raw.txt
+- gp-d06-identity.txt (sha256 of c3c binary, src/net_work_seed.c3,
+  test/work_seed_test.c3, project.json, scripts/run-assurance.sh)
+
+Negative memory & repairs
+- Restored DeltaWorkDisposition when it was accidentally replaced by
+  DeltaWorkPriority during the enum insertion.
+- Removed @private from seed_work_priority_less and seed_commute_authorized
+  so the work_seed_test submodule can call them directly.
+- Repaired the production build error (missing closing paren in the wake
+  validation gate) before the priority suite could run.
+- Fixed unconnected oa.principal (outer replicator principal) in the
+  work_priority_forbidden_early_commutation_refused net2 fixture by wiring it
+  to a new ROOT interface, so validate_net(&net2) passes.
+- No quota increase, test deletion, or semantic exception was used.
