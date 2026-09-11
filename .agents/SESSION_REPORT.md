@@ -4982,3 +4982,64 @@ Signature: openai-codex/gpt-6-astra
   running validation job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-11 — GP-H02 device slot reservation and explicit free lists (specification deliverable)
+
+- Objective: GP-H02 specify the device lifecycle for the indexed reference's
+  fixed-stride record storage (nodes, ports, wires) — reserve, initialize,
+  publish/spend, claim, retire, erase and reuse — preserving the host lifecycle
+  semantics with device-appropriate storage/atomics, without a tracing collector,
+  host pointers, or any atomic width the indexed device path does not already use.
+- Workspace: docs/evidence-only change on top of the accepted `260f5d05` working
+  copy (GP-D01..D09, GP-E01..E07, GP-F01/F02, GP-H01 accepted). No source, test,
+  build, assurance or VCS change during research.
+- Artifact: `.agents/evidence/gp/gp-h02-device-slot-spec.md`, 515 lines /
+  45,520 bytes: sections 0–6 (what exists today; the ordering contract; storage and
+  atomic-width choices S1–S8; the phase-barrier post-conditions B0–B6; the minimum
+  rule set H2-R1..H2-R10; what stays append-only and why; what is NOT decided here)
+  plus a confirmed-vs-inference split.
+- Headline design: lifecycle parity needs zero new atomic primitives because all
+  device allocation already runs on lane zero — the parallel phases call
+  `mv_parallel_apply`, which allocates nothing. Reserve is a preflight over spare
+  capacity plus the class free list, spend is an infallible write plus a generation
+  bump, and erase is a single-owner LIFO push after the claim-clearing retirement
+  barrier. The ordering contract is O1 reserve → O2 initialize(FREE, gen 0) →
+  O3 publish/spend(generation bump, LIVE) → O4 claim → O5 retire → O6 erase →
+  O7 reuse, carried by a single-owner ledger (H2.0) where reservation is a
+  preflight, not a stash (H2.1), with no tracing collector (H2.2) and no host
+  pointers (H2.3).
+- Rules: H2-R1..H2-R10 close each ranked H01 risk. H2-R1 (rank 1) binds an import
+  only on equal exported/host generation — a newer exported generation erases the
+  old life and pushes+remaps, an older one fails. R2 recyclable-only-when-cleared,
+  R3 eraser-list purge on recycle, R4 suspended-scan abandon/generation-check,
+  R5 claims/marks cleared at publish, R6 reused record never inherits an extent,
+  R7 arithmetic relocation never served from the free list, R8 authority words
+  reset and owner records not reusable yet, R9 already-validated references must
+  not regress, R10 capacity/identifier bounds unchanged.
+- Storage/atomics: S1–S8 each state the assumption and the query that replaces it —
+  ABI/endianness/canonical offsets/layout overflow checked at
+  `mitos_vulkan_net.c:31/60/64-65/32-43`; `shaderInt64` required but 64-bit atomics
+  probed-and-unused; only 32-bit atomicAdd/Max/Exchange; intrusive free links in
+  already-reserved words node +15 / port +14,+15 / wire +7; heads/counts in the
+  private scheduler descriptor, never in the ABI.
+- Append-only carve-outs (with reasons): link words, String payload, immutable
+  metadata, the template table/bodies, H_TYPE_EXT interning, root slots. Explicit
+  deferrals: GP-H03 (implementation), GP-H04 (aux links/payload extents), GP-H05
+  (authority reconciliation), GP-H06 (versioning), GP-H07 (verification).
+- Corrected citations: the spec author found H01's `net.c`/`mitos_net_image.c3`/
+  `delta_serial.c3`/`delta_vulkan_effects.c3` line numbers shifted and cited the
+  re-verified locations instead.
+- Negative memory: the first spec attempt died on a provider usage limit and
+  produced no artifact, so it was retried with a corrected model id
+  (openrouter/deepseek/deepseek-v4.1-flash:high); the earlier
+  openrouter/deepseek/deepseek-v4.1:high id was not routable and fell back to a
+  provider that hit its usage limit. The retry produced the artifact above.
+- Coverage: GP-H02 accepted, **46/80 roadmap packages (57.5%)** — GP-D01 through
+  GP-D09, GP-E01 through GP-E07, GP-F01/GP-F02, GP-H01 and GP-H02. GP-F03 remains
+  blocked; GP-F04 through GP-J remain unimplemented/unaccepted. GP-H02 is a
+  specification deliverable only: nothing is implemented, and no GP-H03..GP-H07
+  decision is claimed. No CPU-scaling or Vulkan-benefit claim is made.
+- Checkpoint/next: GP-H03 implement bounded node, port and wire reuse in the
+  indexed reference. No running validation job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra

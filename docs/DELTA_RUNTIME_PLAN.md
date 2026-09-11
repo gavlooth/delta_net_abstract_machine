@@ -886,9 +886,10 @@ callee-template preparation mechanism, GP-E04's local rewrite and reuse recipes,
 GP-E05's owned one-lane execution path, GP-E06's stale-plan and
 partial-allocation fail-closed behavior, GP-E07's admitted FIXED_ARITHMETIC
 family, GP-F01's lane and service-thread accounting, GP-F02's bounded
-worker-local work bags, and GP-H01's retained indexed-reference inventory are
+worker-local work bags, GP-H01's retained indexed-reference inventory, and GP-H02's
+device slot reservation and explicit free-list specification are
 accepted
-(GP-D01 through GP-D09, GP-E01 through GP-E07, GP-F01/GP-F02 and GP-H01: 45/80 packages, 56.3%);
+(GP-D01 through GP-D09, GP-E01 through GP-E07, GP-F01/GP-F02, GP-H01 and GP-H02: 46/80 packages, 57.5%);
 GP-F03 remains blocked and GP-F04 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
@@ -1413,10 +1414,34 @@ design. Exit: indexed-reference lifecycle parity before concurrent device alloca
   (`mitos_net_image.c3:8-11,40-60,168-187`) and is the safe pattern. The device
   ABI is append-only by contract, so bare indices are safe only because nothing
   is recycled.
-- [ ] **GP-H02 — Specify device slot reservation and explicit free lists.**
+- [x] **GP-H02 — Specify device slot reservation and explicit free lists.**
   Preserve the host lifecycle semantics with device-appropriate storage/atomics.
   Check: reserve/initialize/publish/claim/retire/reuse ordering is defined without
   a tracing collector, host pointers, or unsupported atomic-width assumptions.
+  Execution evidence: `.agents/evidence/gp/gp-h02-device-slot-spec.md`
+  (515 lines / 45,520 bytes; sections 0–6 plus a confirmed-vs-inference split).
+  This is a specification deliverable only: it defines the device ordering contract
+  O1 reserve → O2 initialize(FREE, gen 0) → O3 publish/spend(generation bump, LIVE)
+  → O4 claim → O5 retire → O6 erase → O7 reuse under a single-owner ledger
+  (reservation is a preflight, not a stash), without a tracing collector or host
+  pointers, and the storage/atomic choices S1–S8 each state their assumption and the
+  query that replaces it (ABI/endianness/canonical offsets/layout overflow at
+  `mitos_vulkan_net.c:31/60/64-65/32-43`; `shaderInt64` required but 64-bit atomics
+  probed-and-unused; only 32-bit atomicAdd/Max/Exchange; intrusive free links in
+  already-reserved words node +15 / port +14,+15 / wire +7; heads/counts in the
+  private scheduler descriptor, never in the ABI). It keys the phase barriers B0–B6
+  to `delta_net.comp:107/111/113/115/116/126/143/150` and the lane-zero serial
+  segment, and closes each ranked H01 risk as a rule (H2-R1..H2-R10), with H2-R1
+  binding only on equal exported/host generation (a newer generation erases the old
+  life and pushes+remaps; an older one fails), and records append-only carve-outs
+  (link words, String payload, immutable metadata, template table/bodies,
+  H_TYPE_EXT interning, root slots) with explicit deferrals to GP-H03..GP-H07.
+  The headline design is that lifecycle parity needs zero new atomic primitives
+  because all device allocation already runs on lane zero (the parallel phases call
+  `mv_parallel_apply`, which allocates nothing): reserve is a preflight over spare
+  capacity plus the free list, spend is an infallible write plus a generation bump,
+  and erase is a single-owner LIFO push after the claim-clearing retirement barrier.
+  Nothing is implemented and no GP-H03..GP-H07 decision is claimed.
 - [ ] **GP-H03 — Implement bounded node, port and wire reuse in the indexed reference.**
   Replace append-only exhaustion where explicit retirement permits reuse.
   Check: stale queued generations fail, live adjacency is preserved, and partial
