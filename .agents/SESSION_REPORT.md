@@ -4886,3 +4886,38 @@ Signature: openai-codex/gpt-6-astra
   remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-11 — GP-F03 local-drain draft reverted (unverified, no acceptance)
+
+- Objective: GP-F03 allow dependent local discovery and practical steps
+  without a global join after each tiny group, bounded by the admitted
+  quantum (slots, steps, metadata growth).
+- Attempted: split `delta_cpu_frontier` into a private `delta_cpu_frontier_pass`
+  plus a wrapper that re-ran the pass (up to `DELTA_CPU_LOCAL_DRAIN_QUANTUM = 8`)
+  when a pass actually published a wave, resetting the traversal between groups
+  and exiting on service-turn, growth, walk-full, step-budget or ordered
+  boundaries; added a `local_drains` counter plus a proposed
+  `cpu_frontier_drains_groups_within_quantum` witness.
+- Observed failure mode: the wrapper did not behave as modelled. With a
+  six-branch collector at batch 2 the witness reported `local_drains >= 1` and
+  `batches >= 3` while the intended invariant `local_drains < batches` failed,
+  and a probe asserting `local_drains == 1` also failed. The counter
+  relationship could not be explained by the wrapper's own guard, so the drain
+  boundary model (which yield reasons the outer loop must own, and whether one
+  pass can publish more than one group) is not yet correct.
+- Decision: reverted both files to the accepted parent revision rather than
+  commit an unproven scheduler change. Working copy is clean at `a1472f73`
+  (GP-F01/GP-F02, `cpu_` 7/7, `node_interaction_` 59/59, `runtime_contract_`
+  94/94, Memcheck clean, assurance 319/319 plus differential and stateful
+  campaigns). No acceptance is claimed for GP-F03.
+- Negative memory: a coordinator-side "drain more groups per entry" loop is not
+  a safe substitute for worker-local dependent discovery, and the observable
+  wave/step counters need a precise publication model before any drain quantum
+  can be asserted. Bounded local queueing (GP-F02) does not authorize local
+  dependent discovery, and GP-F03 remains open.
+- Checkpoint/next: redesign GP-F03 around an explicit per-pass publication
+  result plus quantum accounting for slots/bytes/steps, with the drain bound
+  derived from admitted reservation rather than a fixed group count, then
+  re-derive the witness invariants before committing.
+
+Signature: openai-codex/gpt-6-astra
