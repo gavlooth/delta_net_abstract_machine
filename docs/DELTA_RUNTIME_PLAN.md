@@ -885,10 +885,11 @@ classification, GP-E02's owned practical preparation contract, GP-E03's
 callee-template preparation mechanism, GP-E04's local rewrite and reuse recipes,
 GP-E05's owned one-lane execution path, GP-E06's stale-plan and
 partial-allocation fail-closed behavior, GP-E07's admitted FIXED_ARITHMETIC
-family, GP-F01's lane and service-thread accounting, and GP-F02's bounded
-worker-local work bags are accepted
-(GP-D01 through GP-D09, GP-E01 through GP-E07, and GP-F01/GP-F02: 44/80 packages, 55.0%);
-GP-F03 through GP-J remain unimplemented/unaccepted.
+family, GP-F01's lane and service-thread accounting, GP-F02's bounded
+worker-local work bags, and GP-H01's retained indexed-reference inventory are
+accepted
+(GP-D01 through GP-D09, GP-E01 through GP-E07, GP-F01/GP-F02 and GP-H01: 45/80 packages, 56.3%);
+GP-F03 remains blocked and GP-F04 through GP-J remain unimplemented/unaccepted.
 Checked packages do not imply whole-process heap
 accounting, CPU scaling or Vulkan performance acceptance.
 
@@ -1388,10 +1389,30 @@ Depends: GP-B contracts and GP-C/GP-D/GP-E single-lane proofs; full GPU adoption
 also depends on GP-G. CPU speedup is not a prerequisite for independent device
 design. Exit: indexed-reference lifecycle parity before concurrent device allocation.
 
-- [ ] **GP-H01 — Inventory retained indexed references.** Cover live edges,
+- [x] **GP-H01 — Inventory retained indexed references.** Cover live edges,
   queues, eraser indexes, suspended cursors, template links, host aliases and
   exported/imported boundaries. Check: every reference that can survive retirement
   has a generation/ownership validation rule; a bare recycled index is insufficient.
+  Execution evidence: `.agents/evidence/gp/gp-h01-indexed-reference-inventory.md`
+  (14-row R1–R14 inventory, sections 0–5). This is an inventory deliverable only:
+  it records which retained references currently lack generation validation and
+  the smallest rule each would need, and claims no GP-H02..GP-H07 design or fix.
+  Already generation/authority-validated: frontier queue
+  (`frontier.inc:108-110,213-217`, `net.c:224-227`), host boundary manifest
+  (`schedule.inc:141-153`, `net.c:229-241`, `delta_vulkan_image.c3:405-429`),
+  suspended cursor wire (`schedule.inc:221-229`), native request/resource tokens
+  (`mitos_net_effects.c3:1208-1220`, `mitos_net_host.c3:331-332,799-834`).
+  Liveness-only, no generation: device eraser index list, suspended scan
+  node/port state, device live-edge dereferencers, claim/epoch marks.
+  Highest-risk latent asymmetry: `delta_vk_import` binds existing host slots via
+  `generation_ref` without comparing the exported 64-bit generation
+  (`delta_vulkan.c3:530,554,556,569`) while that generation is used only for
+  erase (`:617-624`) and presence (`:568`); latent, not reproducible today
+  because the device lease is synchronous and quiescent. AOT deliberately
+  renumbers to dense ordinals and drops generations
+  (`mitos_net_image.c3:8-11,40-60,168-187`) and is the safe pattern. The device
+  ABI is append-only by contract, so bare indices are safe only because nothing
+  is recycled.
 - [ ] **GP-H02 — Specify device slot reservation and explicit free lists.**
   Preserve the host lifecycle semantics with device-appropriate storage/atomics.
   Check: reserve/initialize/publish/claim/retire/reuse ordering is defined without

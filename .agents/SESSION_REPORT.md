@@ -4921,3 +4921,64 @@ Signature: openai-codex/gpt-6-astra
   re-derive the witness invariants before committing.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-11 — GP-H01 retained indexed-reference inventory (inventory deliverable)
+
+- Objective: GP-H01 inventory every retained indexed reference in the device
+  indexed storage and its boundaries — live edges, queues, eraser indexes,
+  suspended cursors, template links, host aliases and exported/imported
+  boundaries — and state, per reference kind, whether it can survive retirement
+  with a generation/ownership validation rule, since a bare recycled index is
+  insufficient.
+- Workspace: docs/evidence-only change on top of the accepted `a1472f73`
+  working copy (GP-D01..D09, GP-E01..E07, GP-F01/F02 accepted). No source,
+  test, build or assurance run; no VCS mutation during research.
+- Artifact: `.agents/evidence/gp/gp-h01-indexed-reference-inventory.md`,
+  31,661 bytes: a 14-row inventory (R1–R14) in sections 0–5 (the invariant the
+  design leans on; the inventory table; ranked highest-risk bare-index sites;
+  host parity summary; confirmed-vs-inference).
+- Method: read-only inspection of `delta_vulkan.c3`, `delta_vulkan_image.c3`,
+  `delta_vulkan_effects.c3`, `csource/mitos_vulkan_layout.h`, the shared
+  indexed C/GLSL includes (`mitos_vulkan_net.c`,
+  `mitos_vulkan_template_validation.inc`, `mitos_vulkan_rules.inc`,
+  `mitos_vulkan_frontier.inc`, `mitos_vulkan_schedule.inc`,
+  `mitos_vulkan_dispatch_rules.inc`, `mitos_vulkan_authority.inc`,
+  `mitos_vulkan_effects.inc`, `mitos_vulkan_practical.inc`,
+  `mitos_vulkan_iteration.inc`), `shaders/delta_net.comp`,
+  `shaders/delta_net_kernels.h`, and host parity in `src/stable_slot_arena.c3`,
+  `src/net_model.c3`, `src/net_operations.c3`, `src/delta_serial.c3`,
+  `src/net_allocation.c3`, plus the import/export boundaries.
+- Findings (recorded as-is, not upgraded into fixes):
+  - The device ABI is append-only by contract, so bare indices are safe only
+    because nothing is recycled; the existing generation checks are
+    carry-over/consistency checks, not reuse checks.
+  - Already generation/authority-validated: frontier queue
+    (`frontier.inc:108-110,213-217`, `net.c:224-227`); host boundary manifest
+    (`schedule.inc:141-153`, `net.c:229-241`, `delta_vulkan_image.c3:405-429`);
+    suspended cursor wire (`schedule.inc:221-229`); native request/resource
+    tokens (`mitos_net_effects.c3:1208-1220`, `mitos_net_host.c3:331-332,799-834`).
+  - Liveness-only, no generation: device eraser index list; suspended scan
+    node/port state; device live-edge dereferencers; claim/epoch marks.
+  - Highest-risk latent asymmetry: `delta_vk_import` binds existing host slots
+    via `generation_ref` without comparing the exported 64-bit generation
+    (`delta_vulkan.c3:530,554,556,569`) while that generation is used only for
+    erase (`:617-624`) and presence (`:568`). Latent, not reproducible today
+    because the device lease is synchronous and quiescent.
+  - AOT deliberately renumbers to dense ordinals and drops generations
+    (`mitos_net_image.c3:8-11,40-60,168-187`) and is the safe pattern.
+- Negative memory: the scout role had no write tool, so the findings were not
+  written by the scout that produced them — Main persisted the artifact
+  byte-exact and verified it with `cmp`. The scout's own summary understated
+  the inventory as 13 rows; the verified artifact contains 14 rows (R1–R14).
+  Row and section counts in the plan come from the verified file, not the
+  summary.
+- Coverage: GP-H01 accepted, **45/80 roadmap packages (56.3%)** — GP-D01
+  through GP-D09, GP-E01 through GP-E07, GP-F01/GP-F02 and GP-H01. GP-F03
+  remains blocked; GP-F04 through GP-J remain unimplemented/unaccepted. GP-H01
+  is an inventory deliverable: it records which retained references currently
+  lack generation validation, and no GP-H02..GP-H07 design or fix is claimed.
+- Checkpoint/next: GP-H02 Specify device slot reservation and explicit free
+  lists. Do not claim CPU scaling or Vulkan benefit from an inventory. No
+  running validation job or external blocker remains.
+
+Signature: openai-codex/gpt-6-astra
