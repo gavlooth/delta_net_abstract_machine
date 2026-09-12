@@ -5048,12 +5048,15 @@ Signature: openai-codex/gpt-6-astra
 
 - Objective: answer the user's request for the current codebase/language state.
   Target: current Mitos workspace, parent `dc71c14f` (GP-H02 specification).
-- Changes: this evidence entry only; no language, runtime, test or configuration
-  changes. Rebuilt the development executable from current source.
+- Changes: status evidence and, after the user's correction, canonical roadmap
+  qualifications only; no language, runtime, test or configuration changes.
+  Rebuilt the development executable from current source.
 - Coverage: status review complete for the language reference, canonical roadmap,
   latest session evidence and representative host CLI routes. The roadmap records
-  46/80 accepted GP packages (57.5%); this includes specifications and inventories,
-  not a percentage of finished runtime implementation or language maturity.
+  a historical tally of 46/80 accepted GP packages (57.5%); this includes
+  specifications and inventories. The subsequent source audit below disputes
+  integration evidence behind some checkmarks; this is not a verified runtime
+  implementation or language-maturity percentage.
 - Commands: `/home/heefoo/.c3/c3c build mitos`; `build/mitos run
   examples/{typed_dispatch,spread,effects,state,cells}.mitos --threads {1,4}`
   and `build/mitos jit` for each of those five files (15 executions);
@@ -5076,12 +5079,13 @@ Signature: openai-codex/gpt-6-astra
   and mandatory stateful campaigns. This AOT smoke did not delete original
   sources and is not a new source-removal proof. Temporary AOT directory was
   automatically removed; no probe source or test was added.
-- Current assessment: a functioning net-native language with nominal runtime
-  contracts/multiple dispatch, closures, deterministic spreads, effects, State,
-  affine Cells, local modules, immutable arrays/iteration, JIT and portable AOT.
-  It is not a general static type checker or a mature package/library ecosystem.
-  CPU concurrency and actual Vulkan reduction exist; demonstrated substantial
-  CPU scaling and Vulkan end-to-end benefit remain unaccepted.
+- Corrected assessment: the Delta runtime is incomplete, not merely awaiting
+  performance acceptance. Functional net-native language paths exist, but the
+  source audit below finds missing incremental/owned execution integration and
+  hardcoded traversal behavior that restricts otherwise valid source. CPU
+  concurrency and actual Vulkan reduction do not establish target completeness.
+  The initial response gave passing examples and roadmap checkmarks too much
+  weight; this correction supersedes that assessment.
 - Checkpoint/next: GP-F03's worker-local dependent progress remains blocked after
   the reverted attempt; GP-F04 onward needs its ownership/fairness prerequisites.
   GP-H02 is specification only; GP-H03 indexed node/port/wire reuse is the next
@@ -5089,7 +5093,93 @@ Signature: openai-codex/gpt-6-astra
   functional tests with performance acceptance.
 - Dependencies/blockers: memory recall service was unreachable; current repository
   documents and executable observations supplied the review evidence instead.
-  No external blocker for this status deliverable; no running jobs or restart
-  requirement. Preserve existing history and describe this report-only change.
+  No external blocker for this status deliverable. Preserve existing history.
+
+### 17:05 +03:00 update — hardcoded bounds and incomplete integration
+
+- User correction: the Delta runtime is incomplete and contains inappropriate
+  hardcoding/poor structure. Reviewed source rather than treating the roadmap's
+  accepted labels or the earlier smoke matrix as implementation proof.
+- Read-only slices: Main traced practical-value/type limits; HostSchedulerAudit
+  traced host scheduling/plan integration; DeviceRuntimeAudit traced indexed
+  storage/scratch/geometry. No agent edited source or ran validation.
+- Observed failure: `delta_net_ready` (`src/mitos_net_values.c3:1722-1745`)
+  recursively traverses values and returns the same false result for exhausted
+  work/depth, an unready child, and non-value state. The shared constants are
+  depth 512 and visited nodes 1,000,000 (`:9-13`); callers such as
+  `delta_net_lift_rule` (`:1774-1778`) translate false into BLOCKED.
+- Reproduction: use `enum Nat: Z S(previous of Nat) end`,
+  `p0(x of Nat) of Nat: S(x) end`, then for i=1..9 declare
+  `pi(x of Nat) of Nat: p(i-1)(p(i-1)(x)) end` with the numeric names
+  substituted (for example `p1(x of Nat) of Nat: p0(p0(x)) end`).
+  Starting at `Z()`, wrap with `p0` through `p9` in ascending bit order for
+  each set bit of the desired depth. Define `main() of Bool: EXPR = Z() end`.
+  All declarations were newline-separated, with enum variants on separate
+  lines; source nesting stays shallow and no source recursion is required.
+  A temporary in-memory Python driver ran `build/mitos check TEMP/nat-N.mitos`
+  and `build/mitos run TEMP/nat-N.mitos --threads 1` for N=255,511,512.
+  Every check exited 0; serial 255/511 exited 0 with `False`; serial 512
+  exited 1 at `:1:1` with `Demanded practical result has no available local
+  rewrite`. No timeout occurred (40-second per-command bound). Temporary
+  sources were deleted automatically. No Vulkan/CPU4/JIT parity claim follows.
+- Misplaced coupling: `MITOS_MAX_TYPE_FORMAT_DEPTH=256` also bounds semantic
+  `match_type_pattern` and `type_is_subtype_inner`
+  (`src/mitos_types.c3:1584,1756`), returning false rather than a distinct
+  exhaustion outcome. This is source-confirmed coupling, not a reproduced
+  wrong-subtype example. Function application similarly embeds 1024-entry
+  scratch and its admission guard (`mitos_net_runtime.c3:715-755`).
+  Parser parameter limit 256 already agrees with generic dispatch/AOT's 256;
+  differing type-metadata capacity 1024 alone is not proof of a source arity bug.
+- Missing integration: source search finds no production callers of
+  `DeltaNetExecution.seed_work`, `DeltaWorkSeed.consume_wake`,
+  `delta_net_execute_owned_lane`, or the standalone practical-plan executors;
+  tests exercise these mechanisms separately. `drive` still calls
+  `delta_reduce_net`/`delta_reduce_net_cpu` (`mitos_net_runtime.c3:2683-2685`).
+  `net_work_seed` maintains descriptors/wakes but that is not scheduler adoption.
+- Misleading owned-execution evidence: `delta_owned_lane_leaf` delegates
+  commit=true directly to `delta_net_rewrite` (`net_work_plan.c3:728`), increments
+  `owned_plan_steps` during probing (`:729`), then disposes the prepared plan
+  (`:765`). The lane therefore does not commit its prepared owned plan.
+  A fallback REWRITE also loses its returned footprint/payload contract in favor
+  of literal nodes=4, ports=7, wires=1 (`:735-739`). This is a source-confirmed
+  declaration substitution; no allocation-overrun reproduction was performed.
+  `g_owned_lane_state` (`:717,789-790`) is shared global callback state, not
+  per-execution context; concurrent/reentrant safety is not established.
+- CPU boundary: workers only drain coordinator-filled bags and commit the
+  admitted core jobs (`delta_cpu.c3:408-443`); publication/retirement wait for
+  the whole wave (`:540-576`). Local dependent discovery is absent.
+  `service_turn` is declared and incremented modulo 3 but never consulted;
+  its fairness comment describes no implemented selection behavior.
+  `lanes[257]` duplicates max workers 256 plus coordinator; derive that
+  relationship rather than maintaining unrelated literals. The fixed
+  nodes[2]/ports[10]/wires[5] job vectors are justified by the currently
+  admitted core rewrite shapes and should not be made arbitrarily dynamic.
+- Device boundary: `local_size_x=32` (`shaders/delta_net.comp:14`) and
+  `vkCmdDispatch(command,1,1,1)` (`mitos_vulkan_dispatch.inc:312`) encode the
+  single-workgroup architecture. Changing the numbers cannot supply missing
+  cross-workgroup ownership/publication. Indexed scratch has independent
+  limits (for example equality's 512 pending pairs and 65,536 visits,
+  `mitos_vulkan_data.inc:1-31`); equality returns 2 on exhaustion and its
+  caller returns no progress (`:62`). This device consequence was source
+  traced, not freshly executed. Append-only reuse and GP-H/GP-I remain open.
+- Legitimate fixed values: versioned ABI magic/record widths/field offsets,
+  supported rewrite arities and machine-integer boundaries. The repair is not
+  to expose every literal as configuration or remove safety bounds.
+- Recommendation: distinguish READY/BLOCKED/INVALID/RESOURCE_EXHAUSTED first;
+  replace arbitrary recursive/scratch ceilings with explicit budget-admitted
+  continuation/worklist state; separate semantic bounds from formatting and
+  scheduling policy. Re-review GP-D09/E05/E07 integration acceptance, preserve
+  each plan's real resource declaration, and integrate actual descriptor/plan
+  execution before proceeding as though those prerequisites are complete.
+  Existing roadmap now flags these disputed claims; historical checkmarks
+  and old assurance evidence were not erased or relabeled fresh acceptance.
+- Coverage: scoped audit completed, zero runtime fixes implemented. One exact
+  serial boundary failure was reproduced; remaining findings are source-backed
+  architectural/accounting risks with the limitations above. No full suite,
+  benchmark, sanitizer or device run. The probe left no files.
+- Unresolved: readiness boundary failure, owned-path handoff and misleading
+  counters, fallback resource declaration, semantic/format coupling, inert
+  fairness state, and device lifetime/geometry work. These are correction work,
+  not reasons to raise quotas, replace the Delta machine or weaken semantics.
 
 Signature: openai-codex/gpt-6-astra

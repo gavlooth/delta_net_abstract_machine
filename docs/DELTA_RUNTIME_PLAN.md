@@ -1,8 +1,9 @@
 # Mitos executable Delta runtime roadmap
 
-Status: functional executable-net cutover exists. The serial, CPU, native, and Vulkan
-implementations below replace the former evaluators. Broader evidence and performance
-acceptance remain in progress; implementation is not acceptance.
+Status: **Delta runtime incomplete.** A functional executable-net cutover exists,
+but backend presence and bounded output parity do not establish the target runtime.
+The 2026-09-12 source audit below also disputes owned-plan/incremental-scheduler
+integration evidence; the remaining gaps are not only performance acceptance.
 
 ## Authority and scope
 
@@ -888,11 +889,37 @@ partial-allocation fail-closed behavior, GP-E07's admitted FIXED_ARITHMETIC
 family, GP-F01's lane and service-thread accounting, GP-F02's bounded
 worker-local work bags, GP-H01's retained indexed-reference inventory, and GP-H02's
 device slot reservation and explicit free-list specification are
-accepted
-(GP-D01 through GP-D09, GP-E01 through GP-E07, GP-F01/GP-F02, GP-H01 and GP-H02: 46/80 packages, 57.5%);
+recorded as accepted
+(GP-D01 through GP-D09, GP-E01 through GP-E07, GP-F01/GP-F02, GP-H01 and GP-H02: historical tally 46/80 packages, 57.5%).
 GP-F03 remains blocked and GP-F04 through GP-J remain unimplemented/unaccepted.
-Checked packages do not imply whole-process heap
-accounting, CPU scaling or Vulkan performance acceptance.
+That tally is not a verified implementation-completion percentage; the source
+audit below disputes integration evidence behind some checked packages.
+Checked packages do not imply whole-process heap accounting, CPU scaling or
+Vulkan performance acceptance.
+
+**2026-09-12 source-audit qualification:** GP-D09, GP-E05 and GP-E07 require
+acceptance re-review before their checkmarks are used as integration evidence.
+`DeltaNetExecution.drive` still enters the ordinary serial/CPU reducers;
+`seed_work`, `consume_wake`, and `delta_net_execute_owned_lane` have no production
+callers in `src/`. Mutation/waiter mechanisms and standalone recipe execution
+exist, but they are not an integrated incremental work executor.
+In `net_work_plan.c3`, `delta_owned_lane_leaf` increments `owned_plan_steps`
+during probing, disposes the prepared plan, and delegates `commit=true` to
+`delta_net_rewrite`. Its counter is not an owned-plan commit counter. The fixed
+4-node/7-port/1-wire probe result also replaces a fallback's resource declaration.
+The historical tests and checkmarks above remain evidence of their exercised
+component paths, not proof that the requested owned execution path is complete.
+
+Hardcoded traversal policy has an observed ordinary-source consequence:
+the serial route checks a shallow program constructing `Nat` values successfully,
+then returns `False` for comparisons against `Z()` at depths 255/511 but fails
+at depth 512 with `Demanded practical result has no available local rewrite`.
+`delta_net_ready` conflates its fixed 512-depth exhaustion with a genuinely
+unready value. Repair requires an explicit traversal/resource outcome and
+budget-admitted traversal state, not a larger literal or a suppressed error.
+See the 2026-09-12 status-review update in `.agents/SESSION_REPORT.md` for
+reproduction and source evidence. Preserve the basic Delta machine, stable
+arenas, no-GC constraint and existing semantic goals while repairing these gaps.
 
 Evidence: `.agents/evidence/gp/baseline/`, `contracts/GP-B-corrected.md`,
 the C01/C02/C03/C04 proof files and `gp-c05-c06-final-handoff.txt`.
