@@ -200,6 +200,13 @@ struct DeltaWorkOracleResult
 	bool complete;
 }
 
+// One pending demanded source port. The target is always re-derived from the
+// live wire at pop time, so a cached endpoint can never name a retired peer.
+struct DeltaWorkSeedVisit @private
+{
+	NetRef outgoing;
+}
+
 struct DeltaWorkSeed
 {
 	DeltaWorkAuthority authority;
@@ -208,9 +215,14 @@ struct DeltaWorkSeed
 	// authority is revoked and reopened (even on the same Net/epoch), neither
 	// the old token nor the new token may expose these prior records.
 	DeltaWorkToken issued;
-	// Borrowed journal: the seed must deinit before journal teardown, and no
-	// inspection is valid afterward.
 	DeltaMutationJournal* journal;
+	// The interface endpoint is a durable demanded-boundary anchor. Individual
+	// descriptor sources may be retired by a successful rewrite; this anchor
+	// is re-traversed only when its own published interface/port stamp moves.
+	NetRef root_interface;
+	NetRef root_outgoing;
+	ulong root_interface_version;
+	ulong root_port_version;
 	ulong epoch;
 	usz count;
 	usz dependency_count;
@@ -247,9 +259,9 @@ struct DeltaWorkSeed
 	// Bound execution for future D05 use. Borrowed like journal: never owned/freed
 	// here. Sweep receives live publisher state at the stable boundary.
 	DeltaNetExecution* execution;
-	// GP-D09 steady-state counters. scan_count counts full traversals
-	// (init only, never steady state); update_count counts affected-wake
-	// enqueues; invalidation_count counts stale waiter/preparation drops.
+	// scan_count counts complete rooted demanded-frontier traversals, including
+	// root-anchor restarts. update_count counts affected-wake enqueues;
+	// invalidation_count counts stale waiter/preparation drops.
 	usz scan_count;
 	usz update_count;
 	usz invalidation_count;
@@ -257,15 +269,15 @@ struct DeltaWorkSeed
 	usz retained_bytes;
 	DeltaWorkspaceRelease release_workspace;
 	void* workspace_context;
+	// GP-D03 steady-state scratch. `refresh_affected` reuses these admitted
+	// arrays instead of allocating a whole-graph workspace on every update:
+	// init retains them, deinit frees them once, and a grow replaces the
+	// backing only when the live graph outgrows the admitted capacity.
+	DeltaWorkSeedVisit[] visit_stack;
+	uint[] ports_seen;
+	uint[] nodes_seen;
 }
 
-
-// One pending demanded source port. The target is always re-derived from the
-// live wire at pop time, so a cached endpoint can never name a retired peer.
-struct DeltaWorkSeedVisit @private
-{
-	NetRef outgoing;
-}
 
 // Traversal scratch. Retained arrays (descriptors/dependencies) survive into
 // the seed; everything else is freed before init returns successfully.
@@ -651,6 +663,58 @@ fn void seed_rebuild_watcher_index(DeltaWorkSeed* self) @private
 }
 
 
+// Fill the waiter records for one descriptor set into an already admitted
+// backing. Dedup identity is (descriptor index, dependency NetRef, dependency
+// version); same-descriptor duplicate edges admit once. Pure write over
+// admitted memory; a caller capacity-contract violation is reported.
+fn bool seed_fill_waiters(DeltaWorkWaiter[] waiters, usz* waiter_count, DeltaWorkDescriptor[] descriptors,
+	usz count, DeltaWorkDependency[] dependencies, DeltaMutationJournal* journal,
+	DeltaReductionConfig* config) @private
+{
+	usz filled = 0;
+	for (usz i = 0; i < count; i++)
+	{
+		DeltaWorkDescriptor* descriptor = &descriptors[(sz)i];
+		if (descriptor.disposition != WORK_BLOCKED) continue;
+		usz run_start = filled;
+		for (usz k = 0; k < descriptor.dependencies_count; k++)
+		{
+			DeltaWorkDependency* edge = &dependencies[(sz)(descriptor.dependencies_start + k)];
+			bool duplicate = false;
+			for (usz w = run_start; w < filled; w++)
+			{
+				if (waiters[(sz)w].dependency == edge.port
+					&& waiters[(sz)w].dependency_version == edge.version)
+				{
+					duplicate = true;
+					break;
+				}
+			}
+			if (duplicate) continue;
+			// Backing is admitted to the exact edge bound, so this can only
+			// trip on a caller contract violation; report it instead of
+			// silently dropping a dependency obligation.
+			if (filled >= (usz)waiters.len) return false;
+			waiters[(sz)filled++] = {
+				.descriptor_index = i,
+				.dependency_index = descriptor.dependencies_start + k,
+				.node = descriptor.node,
+				.incoming = descriptor.incoming,
+				.node_version = descriptor.node_version,
+				.port_version = descriptor.port_version,
+				.dependency = edge.port,
+				.dependency_version = edge.version,
+				.epoch = journal.epoch,
+				.phase_version = config.phase_version,
+				.metadata_version = config.metadata_version,
+				.phase_two = false,
+			};
+		}
+	}
+	*waiter_count = filled;
+	return true;
+}
+
 // GP-D04: admit one waiter per WORK_BLOCKED (descriptor, dependency) edge.
 // Reads only the stamped scratch descriptors/dependencies and writes only the
 // waiter array, so a waiter failure cannot corrupt descriptor state. Dedup
@@ -696,41 +760,11 @@ fn bool seed_register_waiters(DeltaWorkSeedScratch* s, DeltaMutationJournal* jou
 	s.waiters = pending;
 	s.waiter_count = 0;
 	s.bytes += add;
-	for (usz i = 0; i < s.count; i++)
-	{
-		DeltaWorkDescriptor* descriptor = &s.descriptors[(sz)i];
-		if (descriptor.disposition != WORK_BLOCKED) continue;
-		usz run_start = s.waiter_count;
-		for (usz k = 0; k < descriptor.dependencies_count; k++)
-		{
-			DeltaWorkDependency* edge = &s.dependencies[(sz)(descriptor.dependencies_start + k)];
-			bool duplicate = false;
-			for (usz w = run_start; w < s.waiter_count; w++)
-			{
-				if (s.waiters[(sz)w].dependency == edge.port
-					&& s.waiters[(sz)w].dependency_version == edge.version)
-				{
-					duplicate = true;
-					break;
-				}
-			}
-			if (duplicate) continue;
-			s.waiters[(sz)s.waiter_count++] = {
-				.descriptor_index = i,
-				.dependency_index = descriptor.dependencies_start + k,
-				.node = descriptor.node,
-				.incoming = descriptor.incoming,
-				.node_version = descriptor.node_version,
-				.port_version = descriptor.port_version,
-				.dependency = edge.port,
-				.dependency_version = edge.version,
-				.epoch = journal.epoch,
-				.phase_version = config.phase_version,
-				.metadata_version = config.metadata_version,
-				.phase_two = false,
-			};
-		}
-	}
+	usz filled = 0;
+	seed_fill_waiters(pending, &filled, s.descriptors, s.count, s.dependencies, journal, config);
+	s.waiter_count = filled;
+	// The backing was sized to the exact edge count above, so the fill cannot
+	// have truncated; the bool exists for the steady-state refresh contract.
 	// Watcher indexes sized from the waiter backing capacity: three bucket
 	// families (node, incoming, dependency) plus three intrusive next chains.
 	// The combined six-array total is admitted once before any allocation; any
@@ -1207,7 +1241,7 @@ fn bool seed_oracle_discover(Net* net, NetRef root, DeltaReductionConfig* config
 		s.nodes_seen = pending;
 		foreach (&seen : s.nodes_seen) *seen = 0;
 	}
-	if (!delta_work_seed_traverse(net, root, config, s)) return false;
+	if (!delta_work_seed_traverse(net, root, config, s, INVALID_NET_REF)) return false;
 	admitted = true;
 	return true;
 }
@@ -1615,15 +1649,32 @@ fn bool DeltaWorkSeed.discard_wakes(&self, DeltaWorkToken token)
 	return true;
 }
 
-// Bounded initial traversal following delta_cpu_frontier demand semantics
-// without commits. Returns false with s.failure set on the first error,
-// after which the caller must run no further probe.
-fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* config, DeltaWorkSeedScratch* s) @private
+// Bounded traversal following delta_cpu_frontier demand semantics without
+// commits. Returns false with s.failure set on the first error, after which
+// the caller must run no further probe.
+//
+// `start_outgoing` selects the traversal origin. INVALID_NET_REF is the
+// whole-graph seed: the root interface's demanded boundary is the origin, the
+// root cut is honored, and the explicit endgame obligation is appended. Any
+// other value traverses from exactly that demanded boundary (used by
+// refresh_affected to re-derive one affected occurrence without rescanning
+// the whole graph); the root cut never applies and no second endgame entry is
+// appended, because the origin obligation already exists in the snapshot.
+fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* config, DeltaWorkSeedScratch* s,
+	NetRef start_outgoing) @private
 {
-	NetRef root_port = net.interfaces.get_ref(root).port;
-	if (!net.ports.contains_ref(root_port)) { s.failure = DELTA_REDUCTION_INVALID_NET; return false; }
-	NetRef target = delta_serial_peer(net, root_port);
-	if (!seed_push(s, root_port)) return false;
+	NetRef target = INVALID_NET_REF;
+	if (start_outgoing != INVALID_NET_REF)
+	{
+		if (!seed_push(s, start_outgoing)) return false;
+	}
+	else
+	{
+		NetRef root_port = net.interfaces.get_ref(root).port;
+		if (!net.ports.contains_ref(root_port)) { s.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+		target = delta_serial_peer(net, root_port);
+		if (!seed_push(s, root_port)) return false;
+	}
 	bool off_order = false;
 	while (s.stacked)
 	{
@@ -1718,16 +1769,17 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 					s.dependency_count, 0, WORK_BLOCKED, off_order, PRIORITY_BLOCKED, 0)) return false;
 				continue;
 			}
-			if (off_order)
+			// Discovery is not the ordered execution point, even when this
+			// occurrence is first in the local refreshed cone. Only the trusted
+			// classifier may authorize a probe; otherwise retain ordered work
+			// without issuing an effect or exposing a language error early.
+			if (config.prepare_leaf
+				&& !config.prepare_leaf(net, incoming, config.leaf_context))
 			{
-				// Off-order occurrences must pass the trusted classifier;
-				// false defers to ordered execution without any probe.
-				if (!config.prepare_leaf(net, incoming, config.leaf_context))
-				{
-					if (!seed_emit_practical_priority(s, net, outgoing, incoming, reference,
-						s.dependency_count, 0, WORK_ORDERED, true, PRIORITY_ORDERED_DEFERRED, 0)) return false;
-					continue;
-				}
+				if (!seed_emit_practical_priority(s, net, outgoing, incoming, reference,
+					s.dependency_count, 0, WORK_ORDERED, off_order,
+					PRIORITY_ORDERED_DEFERRED, 0)) return false;
+				continue;
 			}
 			DeltaLeafResult leaf = config.leaf(net, incoming, false, config.leaf_context);
 			if (leaf.status == DELTA_LEAF_ERROR)
@@ -1828,6 +1880,9 @@ fn bool delta_work_seed_traverse(Net* net, NetRef root, DeltaReductionConfig* co
 			}
 		}
 	}
+	// A boundary traversal refreshes one existing occurrence; the snapshot
+	// already carries the explicit endgame obligation and the root cut.
+	if (start_outgoing != INVALID_NET_REF) return true;
 	// Explicit endgame obligation so global collect/decay/certify work is
 	// never lost, even when the demanded frontier itself is empty.
 	return seed_emit(s, {
@@ -1870,6 +1925,14 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 		self.failure = DELTA_REDUCTION_INVALID_NET;
 		return false;
 	}
+	NetRef root_outgoing = net.interfaces.get_ref(root).port;
+	if (!net.ports.contains_ref(root_outgoing))
+	{
+		self.failure = DELTA_REDUCTION_INVALID_NET;
+		return false;
+	}
+	ulong root_interface_version = 0;
+	ulong root_port_version = 0;
 	if (!config.reserve_workspace || !config.release_workspace)
 	{
 		self.failure = DELTA_REDUCTION_RULE_ERROR;
@@ -1997,7 +2060,7 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 		return false;
 	}
 	defer if (!admitted) self.authority.revoke();
-	if (!delta_work_seed_traverse(net, root, config, &s))
+	if (!delta_work_seed_traverse(net, root, config, &s, INVALID_NET_REF))
 	{
 		self.failure = s.failure;
 		return false;
@@ -2022,38 +2085,28 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 			return false;
 		}
 	}
+	if (!journal.stamp(MUTATION_INTERFACE, root, &root_interface_version)
+		|| !journal.stamp(MUTATION_PORT, root_outgoing, &root_port_version))
+	{
+		self.failure = DELTA_REDUCTION_INVALID_NET;
+		return false;
+	}
 	if (!seed_register_waiters(&s, journal, config))
 	{
 		self.failure = s.failure;
 		return false;
 	}
-	// Traversal scratch is freed and its credit released; only the exact
-	// retained obligations stay charged.
-	usz scratch = 0;
-	usz part;
-	if (!replicator_footprint_multiply((usz)s.stack.len, (usz)DeltaWorkSeedVisit::size, &part)
-		|| !replicator_footprint_add(scratch, part, &scratch)
-		|| !replicator_footprint_multiply((usz)s.ports_seen.len, (usz)uint::size, &part)
-		|| !replicator_footprint_add(scratch, part, &scratch)
-		|| !replicator_footprint_multiply((usz)s.nodes_seen.len, (usz)uint::size, &part)
-		|| !replicator_footprint_add(scratch, part, &scratch)
-		|| scratch > s.bytes)
-	{
-		self.failure = DELTA_REDUCTION_METADATA_LIMIT;
-		return false;
-	}
-	if (s.stack.len) alloc::free(allocator, s.stack);
-	if (s.ports_seen.len) alloc::free(allocator, s.ports_seen);
-	if (s.nodes_seen.len) alloc::free(allocator, s.nodes_seen);
-	s.stack = {};
-	s.ports_seen = {};
-	s.nodes_seen = {};
-	if (scratch) config.release_workspace(scratch, config.workspace_context);
-	s.bytes -= scratch;
+	// Traversal scratch is retained, not returned: refresh_affected reuses
+	// this admitted frontier/mark backing instead of rebuilding a whole-graph
+	// workspace on every update. Its bytes stay charged in retained_bytes.
 	admitted = true;
 	DeltaWorkToken issued = self.authority.token;
 	self.issued = issued;
 	self.journal = journal;
+	self.root_interface = root;
+	self.root_outgoing = root_outgoing;
+	self.root_interface_version = root_interface_version;
+	self.root_port_version = root_port_version;
 	self.epoch = journal.epoch;
 	self.count = s.count;
 	self.dependency_count = s.dependency_count;
@@ -2069,6 +2122,9 @@ fn bool DeltaWorkSeed.init(&self, Net* net, NetRef root, DeltaMutationJournal* j
 	self.dependencies = s.dependencies;
 	self.waiters = s.waiters;
 	self.waiter_count = s.waiter_count;
+	self.visit_stack = s.stack;
+	self.ports_seen = s.ports_seen;
+	self.nodes_seen = s.nodes_seen;
 	self.phase_version = config.phase_version;
 	self.metadata_version = config.metadata_version;
 	for (usz i = 0; i < self.count; i++) self.descriptors[(sz)i].execution_token = issued;
@@ -2204,6 +2260,511 @@ fn bool DeltaWorkSeed.sweep_waiters(&self, ulong live_phase, ulong live_metadata
 	return true;
 }
 
+// Admit a replacement backing for one retained array. The peak check folds
+// the live graph measurement in before any allocation, so an incremental
+// update can never exceed the configured metadata ceiling. Failure leaves the
+// seed's content and admission untouched.
+fn bool seed_refresh_admit(DeltaWorkSeed* self, usz bytes, usz graph_bytes, usz limit) @private
+{
+	usz peak;
+	if (!replicator_footprint_add(self.retained_bytes, bytes, &peak)
+		|| !replicator_footprint_add(peak, graph_bytes, &peak)
+		|| peak > limit || !self.reserve_workspace(bytes, self.workspace_context))
+	{
+		self.failure = DELTA_REDUCTION_METADATA_LIMIT;
+		return false;
+	}
+	return true;
+}
+
+fn bool seed_refresh_grow_descriptors(DeltaWorkSeed* self, usz capacity, usz graph_bytes, usz limit) @private
+{
+	usz have = (usz)self.descriptors.len;
+	if (capacity <= have) return true;
+	if (capacity > (usz)sz::max / (usz)DeltaWorkDescriptor::size)
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz add;
+	usz old_bytes;
+	if (!replicator_footprint_multiply(capacity, (usz)DeltaWorkDescriptor::size, &add)
+		|| !replicator_footprint_multiply(have, (usz)DeltaWorkDescriptor::size, &old_bytes))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	if (!seed_refresh_admit(self, add, graph_bytes, limit)) return false;
+	DeltaWorkDescriptor[]? pending = alloc::new_array_try(self.allocator, DeltaWorkDescriptor, (sz)capacity);
+	if (catch pending)
+	{
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	DeltaWorkDescriptor[] grown = pending;
+	for (usz i = 0; i < have; i++) grown[(sz)i] = self.descriptors[(sz)i];
+	if (have) alloc::free(self.allocator, self.descriptors);
+	if (old_bytes) self.release_workspace(old_bytes, self.workspace_context);
+	self.retained_bytes = self.retained_bytes - old_bytes + add;
+	self.descriptors = grown;
+	return true;
+}
+
+fn bool seed_refresh_grow_dependencies(DeltaWorkSeed* self, usz capacity, usz graph_bytes, usz limit) @private
+{
+	usz have = (usz)self.dependencies.len;
+	if (capacity <= have) return true;
+	if (capacity > (usz)sz::max / (usz)DeltaWorkDependency::size)
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz add;
+	usz old_bytes;
+	if (!replicator_footprint_multiply(capacity, (usz)DeltaWorkDependency::size, &add)
+		|| !replicator_footprint_multiply(have, (usz)DeltaWorkDependency::size, &old_bytes))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	if (!seed_refresh_admit(self, add, graph_bytes, limit)) return false;
+	DeltaWorkDependency[]? pending = alloc::new_array_try(self.allocator, DeltaWorkDependency, (sz)capacity);
+	if (catch pending)
+	{
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	DeltaWorkDependency[] grown = pending;
+	for (usz i = 0; i < have; i++) grown[(sz)i] = self.dependencies[(sz)i];
+	if (have) alloc::free(self.allocator, self.dependencies);
+	if (old_bytes) self.release_workspace(old_bytes, self.workspace_context);
+	self.retained_bytes = self.retained_bytes - old_bytes + add;
+	self.dependencies = grown;
+	return true;
+}
+
+fn bool seed_refresh_grow_stack(DeltaWorkSeed* self, usz capacity, usz graph_bytes, usz limit) @private
+{
+	usz have = (usz)self.visit_stack.len;
+	if (capacity <= have) return true;
+	if (capacity > (usz)sz::max / (usz)DeltaWorkSeedVisit::size)
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz add;
+	usz old_bytes;
+	if (!replicator_footprint_multiply(capacity, (usz)DeltaWorkSeedVisit::size, &add)
+		|| !replicator_footprint_multiply(have, (usz)DeltaWorkSeedVisit::size, &old_bytes))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	if (!seed_refresh_admit(self, add, graph_bytes, limit)) return false;
+	DeltaWorkSeedVisit[]? pending = alloc::new_array_try(self.allocator, DeltaWorkSeedVisit, (sz)capacity);
+	if (catch pending)
+	{
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	DeltaWorkSeedVisit[] grown = pending;
+	for (usz i = 0; i < have; i++) grown[(sz)i] = self.visit_stack[(sz)i];
+	if (have) alloc::free(self.allocator, self.visit_stack);
+	if (old_bytes) self.release_workspace(old_bytes, self.workspace_context);
+	self.retained_bytes = self.retained_bytes - old_bytes + add;
+	self.visit_stack = grown;
+	return true;
+}
+
+// Seen-mark backings are element-size uniform, so one helper serves both the
+// port and node mark arrays.
+fn bool seed_refresh_grow_uints(DeltaWorkSeed* self, uint[]* target, usz capacity, usz graph_bytes, usz limit) @private
+{
+	usz have = (usz)(*target).len;
+	if (capacity <= have) return true;
+	if (capacity > (usz)sz::max / (usz)uint::size)
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz add;
+	usz old_bytes;
+	if (!replicator_footprint_multiply(capacity, (usz)uint::size, &add)
+		|| !replicator_footprint_multiply(have, (usz)uint::size, &old_bytes))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	if (!seed_refresh_admit(self, add, graph_bytes, limit)) return false;
+	uint[]? pending = alloc::new_array_try(self.allocator, uint, (sz)capacity);
+	if (catch pending)
+	{
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	uint[] grown = pending;
+	for (usz i = 0; i < have; i++) grown[(sz)i] = (*target)[(sz)i];
+	if (have) alloc::free(self.allocator, *target);
+	if (old_bytes) self.release_workspace(old_bytes, self.workspace_context);
+	self.retained_bytes = self.retained_bytes - old_bytes + add;
+	*target = grown;
+	return true;
+}
+
+fn bool seed_refresh_grow_waiters(DeltaWorkSeed* self, usz capacity, usz graph_bytes, usz limit) @private
+{
+	usz have = (usz)self.waiters.len;
+	if (capacity <= have) return true;
+	if (capacity > (usz)sz::max / (usz)DeltaWorkWaiter::size)
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz add;
+	usz old_bytes;
+	if (!replicator_footprint_multiply(capacity, (usz)DeltaWorkWaiter::size, &add)
+		|| !replicator_footprint_multiply(have, (usz)DeltaWorkWaiter::size, &old_bytes))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	if (!seed_refresh_admit(self, add, graph_bytes, limit)) return false;
+	DeltaWorkWaiter[]? pending = alloc::new_array_try(self.allocator, DeltaWorkWaiter, (sz)capacity);
+	if (catch pending)
+	{
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	DeltaWorkWaiter[] grown = pending;
+	for (usz i = 0; i < have; i++) grown[(sz)i] = self.waiters[(sz)i];
+	if (have) alloc::free(self.allocator, self.waiters);
+	if (old_bytes) self.release_workspace(old_bytes, self.workspace_context);
+	self.retained_bytes = self.retained_bytes - old_bytes + add;
+	self.waiters = grown;
+	return true;
+}
+
+// All six watcher-index arrays share one capacity and one admission, mirroring
+// the initial registration: any allocation failure rolls back the whole set.
+fn bool seed_refresh_grow_index(DeltaWorkSeed* self, usz capacity, usz graph_bytes, usz limit) @private
+{
+	usz have = (usz)self.node_buckets.len;
+	if (capacity <= have) return true;
+	if (!capacity || capacity > (usz)sz::max / (usz)usz::size)
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz per_array;
+	usz old_per;
+	usz add;
+	usz old_bytes;
+	if (!replicator_footprint_multiply(capacity, (usz)usz::size, &per_array)
+		|| !replicator_footprint_multiply(per_array, 6, &add)
+		|| !replicator_footprint_multiply(have, (usz)usz::size, &old_per)
+		|| !replicator_footprint_multiply(old_per, 6, &old_bytes))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	if (!seed_refresh_admit(self, add, graph_bytes, limit)) return false;
+	usz[]? node_heads = alloc::new_array_try(self.allocator, usz, (sz)capacity);
+	if (catch node_heads) { self.release_workspace(add, self.workspace_context); self.failure = DELTA_REDUCTION_ALLOCATION_FAILED; return false; }
+	usz[] node_buckets = node_heads;
+	usz[]? node_links = alloc::new_array_try(self.allocator, usz, (sz)capacity);
+	if (catch node_links) { alloc::free(self.allocator, node_buckets); self.release_workspace(add, self.workspace_context); self.failure = DELTA_REDUCTION_ALLOCATION_FAILED; return false; }
+	usz[] node_next = node_links;
+	usz[]? incoming_heads = alloc::new_array_try(self.allocator, usz, (sz)capacity);
+	if (catch incoming_heads)
+	{
+		alloc::free(self.allocator, node_buckets);
+		alloc::free(self.allocator, node_next);
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	usz[] incoming_buckets = incoming_heads;
+	usz[]? incoming_links = alloc::new_array_try(self.allocator, usz, (sz)capacity);
+	if (catch incoming_links)
+	{
+		alloc::free(self.allocator, node_buckets);
+		alloc::free(self.allocator, node_next);
+		alloc::free(self.allocator, incoming_buckets);
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	usz[] incoming_next = incoming_links;
+	usz[]? dependency_heads = alloc::new_array_try(self.allocator, usz, (sz)capacity);
+	if (catch dependency_heads)
+	{
+		alloc::free(self.allocator, node_buckets);
+		alloc::free(self.allocator, node_next);
+		alloc::free(self.allocator, incoming_buckets);
+		alloc::free(self.allocator, incoming_next);
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	usz[] dependency_buckets = dependency_heads;
+	usz[]? dependency_links = alloc::new_array_try(self.allocator, usz, (sz)capacity);
+	if (catch dependency_links)
+	{
+		alloc::free(self.allocator, node_buckets);
+		alloc::free(self.allocator, node_next);
+		alloc::free(self.allocator, incoming_buckets);
+		alloc::free(self.allocator, incoming_next);
+		alloc::free(self.allocator, dependency_buckets);
+		self.release_workspace(add, self.workspace_context);
+		self.failure = DELTA_REDUCTION_ALLOCATION_FAILED;
+		return false;
+	}
+	usz[] dependency_next = dependency_links;
+	if (have)
+	{
+		alloc::free(self.allocator, self.node_buckets);
+		alloc::free(self.allocator, self.node_next);
+		alloc::free(self.allocator, self.incoming_buckets);
+		alloc::free(self.allocator, self.incoming_next);
+		alloc::free(self.allocator, self.dependency_buckets);
+		alloc::free(self.allocator, self.dependency_next);
+	}
+	if (old_bytes) self.release_workspace(old_bytes, self.workspace_context);
+	self.retained_bytes = self.retained_bytes - old_bytes + add;
+	self.node_buckets = node_buckets;
+	self.node_next = node_next;
+	self.incoming_buckets = incoming_buckets;
+	self.incoming_next = incoming_next;
+	self.dependency_buckets = dependency_buckets;
+	self.dependency_next = dependency_next;
+	return true;
+}
+
+// GP-D07 steady-state affected-only refresh. Called at a quiescent boundary
+// after the journal has drained, so newly published dependencies are visible
+// and no batch is in flight. The snapshot's epoch is rebased only on success,
+// which is what re-admits inspection of the retained records; ordinary
+// inspection keeps rejecting on epoch drift.
+//
+// Unaffected descriptors keep their exact stamps, order, and dependency
+// slices. A descriptor whose node or demanded port generation moved is
+// retargeted through the live wire: its demanded boundary is re-traversed
+// with the same predicates the initial seed uses, so newly exposed
+// descendants are appended and a moved peer cannot leave a stale record. No
+// whole-graph rescan, no deinit/init, and no capacity-driven silent drop:
+// growth failure reports METADATA_LIMIT/ALLOCATION_FAILED and leaves the
+// previous snapshot's content intact.
+fn bool DeltaWorkSeed.refresh_affected(&self, NetRef root, DeltaReductionConfig* config)
+{
+	// Every refusal is a typed failure: the runtime callback returns
+	// `failure` directly, so a false result must never leave DELTA_REDUCTION_DONE.
+	if (!self) return false;
+	if (!self.allocator || !self.journal || !config)
+	{ self.failure = DELTA_REDUCTION_RULE_ERROR; return false; }
+	if (self.authority.owner && self.authority.owner != &self.authority)
+	{ self.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+	Net* net = self.authority.net;
+	if (!net || self.journal.net != net || !self.journal.allocator)
+	{ self.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+	// A wiped or rewound journal epoch cannot be rebased onto: the retained
+	// stamps would name a boundary the live journal never issued.
+	if (self.journal.epoch < self.epoch)
+	{ self.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+	// Quiescence: refresh observes one drained boundary and stages no batch.
+	if (self.journal.active || self.journal.draining || self.journal.pending_count
+		|| self.journal.cancelled)
+	{ self.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+	if (!net.interfaces.contains_ref(root) || root != self.root_interface)
+	{ self.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+	NetRef root_outgoing = net.interfaces.get_ref(root).port;
+	if (!net.ports.contains_ref(root_outgoing))
+	{ self.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+	ulong root_interface_version = 0;
+	ulong root_port_version = 0;
+	if (!self.journal.stamp(MUTATION_INTERFACE, root, &root_interface_version)
+		|| !self.journal.stamp(MUTATION_PORT, root_outgoing, &root_port_version))
+	{ self.failure = DELTA_REDUCTION_INVALID_NET; return false; }
+	bool root_anchor_changed = root_outgoing != self.root_outgoing
+		|| root_interface_version != self.root_interface_version
+		|| root_port_version != self.root_port_version;
+	// The probe contract is identical to init: refresh re-runs the leaf
+	// classifier/predicates, so the stock trusted callbacks are required and
+	// workspace admission must be available.
+	if (!config.leaf || !config.prepare_leaf || !config.reserve_workspace || !config.release_workspace
+		|| config.leaf != config.trusted_leaf || config.prepare_leaf != config.trusted_prepare
+		|| !config.phase_version || !config.metadata_version)
+	{ self.failure = DELTA_REDUCTION_RULE_ERROR; return false; }
+	if (!self.reserve_workspace || !self.release_workspace)
+	{ self.failure = DELTA_REDUCTION_RULE_ERROR; return false; }
+	usz ports_hw = (usz)net.ports.next_id;
+	usz nodes_hw = (usz)net.nodes.next_id;
+	if (ports_hw > (usz)sz::max || nodes_hw > (usz)sz::max)
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz desc_cap;
+	usz stack_cap;
+	if (!replicator_footprint_add(ports_hw, 1, &desc_cap)
+		|| !replicator_footprint_multiply(ports_hw, 2, &stack_cap)
+		|| !replicator_footprint_add(stack_cap, 8, &stack_cap))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz owned = 0;
+	if (!replicator_net_owned_bytes(net, &owned))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	usz limit = config.max_metadata_bytes;
+	// All growth precedes any content mutation, so a refused admission leaves
+	// the previous snapshot byte-for-byte intact.
+	if (!seed_refresh_grow_descriptors(self, desc_cap, owned, limit)
+		|| !seed_refresh_grow_dependencies(self, ports_hw, owned, limit)
+		|| !seed_refresh_grow_stack(self, stack_cap, owned, limit)
+		|| !seed_refresh_grow_uints(self, &self.ports_seen, ports_hw, owned, limit)
+		|| !seed_refresh_grow_uints(self, &self.nodes_seen, nodes_hw, owned, limit))
+	{ return false; }
+	// Marks are rebuilt from scratch: they dedupe this pass only.
+	foreach (&seen : self.ports_seen) *seen = 0;
+	foreach (&seen : self.nodes_seen) *seen = 0;
+	DeltaWorkSeedScratch s = {
+		.allocator = self.allocator,
+		.reserve = self.reserve_workspace,
+		.release = self.release_workspace,
+		.context = self.workspace_context,
+		.bytes = self.retained_bytes,
+		.graph_bytes = owned,
+		.metadata_limit = limit,
+		.descriptors = self.descriptors,
+		.count = 0,
+		.order = 1,
+		.dependencies = self.dependencies,
+		.dependency_count = 0,
+		.stack = self.visit_stack,
+		.stacked = 0,
+		.ports_seen = self.ports_seen,
+		.nodes_seen = self.nodes_seen,
+		.failure = DELTA_REDUCTION_DONE,
+	};
+	// Growth installs each replacement backing into self (and charges its
+	// admission there), so the scratch slice headers agree unless a later
+	// step reallocated one; keep them synchronized on every exit path.
+	defer
+	{
+		self.descriptors = s.descriptors;
+		self.dependencies = s.dependencies;
+		self.visit_stack = s.stack;
+		self.ports_seen = s.ports_seen;
+		self.nodes_seen = s.nodes_seen;
+	}
+	// Compaction and retarget share one pass over the previous snapshot. The
+	// dependency slices compact forward (start order is monotonic), so an
+	// in-place rebuild cannot clobber a record it still has to read.
+	// Live publisher versions are independent invalidation triggers: a phase
+	// advance or a metadata-epoch publication can change leaf classification
+	// even when no retained journal stamp moved, so every descriptor is
+	// re-derived from its boundary rather than trusted.
+	bool versions_changed = config.phase_version != self.phase_version
+		|| config.metadata_version != self.metadata_version;
+	// A retired descriptor source cannot name its replacement peer. Escalate
+	// only that case (or an actual root-anchor publication) to the durable
+	// interface boundary; ordinary node/incoming drift remains local.
+	bool root_refresh = root_anchor_changed;
+	if (!root_refresh)
+	{
+		for (usz i = 0; i < self.count; i++)
+		{
+			DeltaWorkDescriptor descriptor = self.descriptors[(sz)i];
+			if (descriptor.disposition == WORK_ENDGAME) continue;
+			if (!net.ports.contains_ref(descriptor.outgoing)
+				|| !net.ports.contains_ref(delta_serial_peer(net, descriptor.outgoing)))
+			{
+				root_refresh = true;
+				break;
+			}
+		}
+	}
+	usz kept = 0;
+	usz kept_dependencies = 0;
+	usz affected = 0;
+	usz dropped = 0;
+	for (usz i = 0; i < self.count; i++)
+	{
+		DeltaWorkDescriptor descriptor = self.descriptors[(sz)i];
+		if (descriptor.order >= (ulong)s.order) s.order = (usz)(descriptor.order + 1);
+		if (descriptor.disposition == WORK_ENDGAME)
+		{
+			s.descriptors[(sz)kept++] = descriptor;
+			continue;
+		}
+		if (root_refresh)
+		{
+			// Rebuild the rooted demanded cone from its live anchor. Retained
+			// descendants could otherwise be live but unreachable after an
+			// ancestor source retired, so they must not seed this pass's marks.
+			affected++;
+			if (!net.ports.contains_ref(descriptor.outgoing)
+				|| !net.ports.contains_ref(delta_serial_peer(net, descriptor.outgoing))) dropped++;
+			continue;
+		}
+		bool live = net.nodes.contains_ref(descriptor.node)
+			&& net.ports.contains_ref(descriptor.incoming)
+			&& net.ports.contains_ref(descriptor.outgoing);
+		ulong node_version = 0;
+		ulong port_version = 0;
+		if (live)
+		{
+			live = self.journal.stamp(MUTATION_NODE, descriptor.node, &node_version)
+				&& self.journal.stamp(MUTATION_PORT, descriptor.incoming, &port_version);
+		}
+		if (!versions_changed && live && node_version == descriptor.node_version
+			&& port_version == descriptor.port_version)
+		{
+			// Unaffected: the obligation and its stamped demand edge still
+			// describe the live graph. Its marks make the re-traversal below
+			// skip both the node and this demanded occurrence.
+			usz start = descriptor.dependencies_start;
+			usz take = descriptor.dependencies_count;
+			for (usz k = 0; k < take; k++)
+			{
+				s.dependencies[(sz)(kept_dependencies + k)] = self.dependencies[(sz)(start + k)];
+			}
+			descriptor.dependencies_start = kept_dependencies;
+			s.descriptors[(sz)kept] = descriptor;
+			if ((usz)descriptor.node.id < (usz)s.nodes_seen.len) s.nodes_seen[(sz)descriptor.node.id] = 1;
+			if ((usz)descriptor.incoming.id < (usz)s.ports_seen.len) s.ports_seen[(sz)descriptor.incoming.id] = 1;
+			kept++;
+			kept_dependencies += take;
+			continue;
+		}
+		// Affected: the stamped obligation no longer describes the live
+		// graph. Re-derive it (and anything newly exposed behind it) from its
+		// demanded boundary; a boundary that itself died drops explicitly.
+		affected++;
+		if (!net.ports.contains_ref(descriptor.outgoing))
+		{
+			dropped++;
+			continue;
+		}
+		NetRef incoming = delta_serial_peer(net, descriptor.outgoing);
+		if (!net.ports.contains_ref(incoming))
+		{
+			dropped++;
+			continue;
+		}
+		if (!seed_push(&s, descriptor.outgoing)) { self.failure = s.failure; return false; }
+	}
+	s.count = kept;
+	s.dependency_count = kept_dependencies;
+	// A published anchor change or a retired source rebuilds only this root's
+	// demanded cone. Otherwise, pending local boundaries share one traversal;
+	// retained marks preserve the untouched descriptors' stamps and order.
+	if (root_refresh)
+	{
+		self.scan_count++;
+		if (!delta_work_seed_traverse(net, root, config, &s, root_outgoing))
+		{ self.failure = s.failure; return false; }
+	}
+	else if (s.stacked)
+	{
+		NetRef boundary = s.stack[(sz)(s.stacked - 1)].outgoing;
+		if (!delta_work_seed_traverse(net, root, config, &s, boundary))
+		{ self.failure = s.failure; return false; }
+	}
+	// The descriptor set is coherent at this point, so publish its counts
+	// before the waiter backing grows: a later refusal then leaves a
+	// structurally consistent snapshot rather than a stale count over
+	// compacted content.
+	self.count = s.count;
+	self.dependency_count = s.dependency_count;
+	// Waiter capacity tracks the refreshed blocked-edge bound, not the port
+	// high-water mark, so the retained backing stays proportional to real
+	// obligations. Growth precedes the waiters' content mutation.
+	if (!seed_refresh_grow_waiters(self, s.dependency_count, owned, limit)
+		|| !seed_refresh_grow_index(self, (usz)self.waiters.len, owned, limit))
+	{ return false; }
+	if (!seed_fill_waiters(self.waiters, &self.waiter_count, self.descriptors, self.count,
+		self.dependencies, self.journal, config))
+	{ self.failure = DELTA_REDUCTION_METADATA_LIMIT; return false; }
+	seed_rebuild_watcher_index(self);
+	// The origin obligation is preserved, not re-emitted: only a whole-graph
+	// traversal appends the endgame entry.
+	self.root_outgoing = root_outgoing;
+	self.root_interface_version = root_interface_version;
+	self.root_port_version = root_port_version;
+	self.epoch = self.journal.epoch;
+	self.phase_version = config.phase_version;
+	self.metadata_version = config.metadata_version;
+	self.update_count += affected;
+	self.invalidation_count += dropped;
+	self.failure = DELTA_REDUCTION_DONE;
+	for (usz i = 0; i < self.count; i++) self.descriptors[(sz)i].execution_token = self.issued;
+	return true;
+}
+
 // Idempotent on zero state and safe when never initialized. A copied live
 // state is rejected before freeing anything. The original deinits even when
 // its epoch is stale; revocation keeps its tokens dead afterwards.
@@ -2224,6 +2785,9 @@ fn bool DeltaWorkSeed.deinit(&self)
 	if (self.dependency_next.len) alloc::free(allocator, self.dependency_next);
 	if (self.waiters.len) alloc::free(allocator, self.waiters);
 	if (self.wakes.len) alloc::free(allocator, self.wakes);
+	if (self.visit_stack.len) alloc::free(allocator, self.visit_stack);
+	if (self.ports_seen.len) alloc::free(allocator, self.ports_seen);
+	if (self.nodes_seen.len) alloc::free(allocator, self.nodes_seen);
 	if (self.release_workspace && self.retained_bytes) self.release_workspace(self.retained_bytes, self.workspace_context);
 	*self = {};
 	return true;

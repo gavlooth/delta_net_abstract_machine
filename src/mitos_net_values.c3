@@ -8,9 +8,93 @@ import libc;
 
 const usz DELTA_NET_MAX_ALTERNATIVES = 65_536;
 const usz DELTA_NET_MAX_ASSIGNMENTS = 1_024;
-const usz DELTA_NET_MAX_READ_DEPTH = 512;
-const usz DELTA_NET_MAX_READ_NODES = 1_000_000;
 const usz DELTA_NET_MAX_FORMAT_BYTES = 1024 * 1024;
+
+enum DeltaNetReadiness
+{
+	DELTA_NET_READY,
+	DELTA_NET_BLOCKED,
+	DELTA_NET_INVALID,
+	DELTA_NET_RESOURCE_EXHAUSTED,
+}
+
+struct DeltaNetTraversalFrame
+{
+	NetRef value;
+	usz child;
+}
+
+struct DeltaNetTraversal
+{
+	Allocator allocator;
+	DeltaNetTraversalFrame[] frames;
+	usz used;
+	usz bytes;
+	DeltaWorkspaceReserve reserve;
+	DeltaWorkspaceRelease release;
+	void* context;
+}
+
+fn bool DeltaNetTraversal.init(
+	&self, DeltaNetRuntime* runtime, usz capacity
+)
+{
+	*self = {};
+	if (!runtime || !runtime.net || !runtime.allocator) return false;
+	if (!capacity) capacity = 1;
+	if (capacity > (usz)sz::max / (usz)DeltaNetTraversalFrame::size) return false;
+	self.allocator = runtime.allocator;
+	self.reserve = runtime.execution ? &delta_net_reserve_execution_workspace : null;
+	self.release = runtime.execution ? &delta_net_release_execution_workspace : null;
+	self.context = runtime.execution;
+	self.bytes = capacity * (usz)DeltaNetTraversalFrame::size;
+	if (self.reserve && !self.reserve(self.bytes, self.context))
+	{
+		*self = {};
+		return false;
+	}
+	DeltaNetTraversalFrame[]? frames = alloc::new_array_try(
+		self.allocator, DeltaNetTraversalFrame, (sz)capacity);
+	if (catch frames)
+	{
+		if (self.release) self.release(self.bytes, self.context);
+		*self = {};
+		return false;
+	}
+	self.frames = frames;
+	return true;
+}
+
+fn void DeltaNetTraversal.deinit(&self)
+{
+	if (self.frames.ptr) alloc::free(self.allocator, self.frames);
+	if (self.release && self.bytes) self.release(self.bytes, self.context);
+	*self = {};
+}
+
+fn usz delta_net_value_children(Net* net, NetRef value, NetRef[]* children) @private
+{
+	Node* node = net.nodes.get_ref(value);
+	if (node.type == REPLICATOR)
+	{
+		*children = node.agent.replicator.auxiliaries;
+		return (*children).len;
+	}
+	switch (node.type)
+	{
+	case CONSTRUCTOR_AGENT:
+	case ARRAY_AGENT:
+	case NET_HANDLER_SCOPE_AGENT:
+	case NET_RESUMPTION_AGENT:
+	case NET_BRANCH_AGENT:
+		*children = node.agent.practical.auxiliaries;
+	case NET_FUNCTION_AGENT:
+		*children = node.agent.practical.auxiliaries[1..];
+	default:
+		*children = {};
+	}
+	return (*children).len;
+}
 
 fn NetRef delta_net_peer(Net* net, NetRef port)
 {
@@ -328,8 +412,7 @@ fn bool delta_net_stage_precharge_growth(
 	stage.graph_bytes_precharged += growth;
 	return true;
 }
-fn bool DeltaNetStage.precharge_leaf(&self, DeltaLeafResult result)
-{
+fn bool DeltaNetStage.precharge_leaf(&self, DeltaLeafResult result){
 	if (self.runtime && self.runtime.execution)
 	{
 		if (result.payload_bytes
@@ -345,8 +428,7 @@ fn bool DeltaNetStage.precharge_leaf(&self, DeltaLeafResult result)
 fn bool DeltaNetStage.init(
 	&self, DeltaNetRuntime* runtime, usz capacity,
 	DeltaNetStageReservation* reservation = null
-)
-{
+){
 	*self = { .runtime = runtime, .reservation = reservation,
 		.owns_reservation = reservation != null, .cleanup_ok = true };
 	bool initialized = false;
@@ -445,15 +527,13 @@ fn bool DeltaNetStage.init(
  return true;
 }
 
-fn NetRef DeltaNetStage.keep(&self, NetRef reference)
-{
+fn NetRef DeltaNetStage.keep(&self, NetRef reference){
 	if (reference != INVALID_NET_REF) { assert(self.used < self.nodes.len); self.nodes[self.used++] = reference; }
 	return reference;
 }
 fn bool DeltaNetStage.record_failed_retirement(
 	&self, NetRef reference, DeltaNetRetirementStatus status, bool claimed = false
-)
-{
+){
 	if (self.retirement_records && self.retirement_used < self.retirement_records.len)
 	{
 		self.retirement_records[self.retirement_used++] = {
@@ -470,8 +550,7 @@ fn bool DeltaNetStage.record_failed_retirement(
 	self.cleanup_ok = false;
 	return true;
 }
-fn void DeltaNetStage.deinit(&self)
-{
+fn void DeltaNetStage.deinit(&self){
 	if (!self.committed)
 	{
 		for (usz i = self.used; i > 0; i--)
@@ -1044,15 +1123,33 @@ fn NetRef delta_net_unwrap(Net* net, NetRef value)
 
 fn bool delta_net_assert_type(DeltaNetRuntime* runtime, mitos::TypeId actual, mitos::TypeId expected, uint span = 0)
 {
- if (mitos::type_is_subtype(&runtime.program.types, actual, expected)) { return true; }
+ mitos::TypeCompatibilityBudget budget = delta_net_type_budget(runtime);
+ mitos::TypeCompatibilityResult relation = mitos::type_is_subtype(
+  &runtime.program.types, actual, expected, &budget);
+ if (relation == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) { return true; }
+ // Exhaustion and malformed metadata are runtime failures, never a mismatch.
+ if (relation != mitos::TypeCompatibilityResult.TYPE_MISMATCH)
+ {
+  delta_net_fail(runtime, relation == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+   ? "Type compatibility budget exhausted" : "Invalid type metadata", span);
+  return false;
+ }
  if (runtime.failed) { return false; }
  mitos::MitosSpan location;
  if (span && span <= runtime.program.spans.len) { location = runtime.program.spans[span - 1]; }
  if (!runtime.execution)
  {
   mitos::MitosDiagnostic diagnostic;
-  (void)mitos::validate_runtime_annotation(&runtime.program.types, actual, expected, &diagnostic, location);
-  delta_net_fail(runtime, diagnostic.message, span);
+  mitos::TypeCompatibilityResult annotation = mitos::validate_runtime_annotation(
+   &runtime.program.types, actual, expected, &diagnostic, location, &budget);
+  if (annotation == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+  {
+   delta_net_fail(runtime, "Type compatibility budget exhausted", span);
+   return false;
+  }
+  // MISMATCH and INVALID_METADATA both keep the specific recorded reason; the
+  // explicit text is only a fallback when no diagnostic was initialised.
+  delta_net_fail(runtime, diagnostic.message.len ? diagnostic.message : "Invalid type metadata", span);
   diagnostic.deinit();
   return false;
  }
@@ -1270,58 +1367,111 @@ fn void delta_net_free_string_bytes(DeltaNetRuntime* runtime, char[] bytes)
  if (runtime.execution && bytes.len) { runtime.execution.release_reservation_budget(bytes.len); }
 }
 
-fn bool delta_net_equal(DeltaNetRuntime* runtime, NetRef left, NetRef right, usz* remaining, usz depth = 0)
+
+struct DeltaNetEqualityFrame
 {
- Net* net = runtime.net;
- if (!*remaining || depth >= DELTA_NET_MAX_READ_DEPTH) { delta_net_fail(runtime, "Value equality exceeds its graph traversal bound"); return false; }
- (*remaining)--;
- left = delta_net_unwrap(net, left);
- right = delta_net_unwrap(net, right);
- if (left == INVALID_NET_REF || right == INVALID_NET_REF) { delta_net_fail(runtime, "Value equality reached an unreduced value"); return false; }
- if (left == right) { return true; }
- Node* a = net.nodes.get_ref(left);
- Node* b = net.nodes.get_ref(right);
- if (a.type != b.type || a.type == REPLICATOR) { return false; }
- PracticalAgent* x = &a.agent.practical;
- PracticalAgent* y = &b.agent.practical;
- if (x.type_id != y.type_id) { return false; }
- switch (a.type)
- {
- case I64_AGENT:
- case TYPE_VALUE_AGENT: return x.payload == y.payload;
- case NET_FUNCTION_AGENT: return delta_net_closure_identity_equal(runtime, x, y);
- case STRING_AGENT:
-  if (x.storage == mitos_storage::INVALID_STORAGE_HANDLE && y.storage == mitos_storage::INVALID_STORAGE_HANDLE)
-  {
-   if (x.text.len != y.text.len) { return false; }
-   // Use bounded bulk comparison, preserving embedded NULs and empty slices.
-   return !x.text.len || libc::memcmp(x.text.ptr, y.text.ptr, x.text.len) == 0;
-  }
-  if (x.storage != mitos_storage::INVALID_STORAGE_HANDLE && y.storage != mitos_storage::INVALID_STORAGE_HANDLE)
-  {
-   bool equal;
-   if (mitos_storage::bytes_equal(&net.storage, x.storage, y.storage, &equal) != mitos_storage::StorageError.STORAGE_OK)
-   { delta_net_fail(runtime, "String equality encountered stale storage"); return false; }
-   return equal;
-  }
-  char[] lhs;
-  char[] rhs;
-  if (!delta_net_string_bytes(runtime, left, &lhs)) { return false; }
-  defer delta_net_free_string_bytes(runtime, lhs);
-  if (!delta_net_string_bytes(runtime, right, &rhs)) { return false; }
-  defer delta_net_free_string_bytes(runtime, rhs);
-  return lhs.len == rhs.len && (!lhs.len || libc::memcmp(lhs.ptr, rhs.ptr, lhs.len) == 0);
- case CONSTRUCTOR_AGENT:
- case ARRAY_AGENT:
-  if (a.type == CONSTRUCTOR_AGENT && x.descriptor != y.descriptor) { return false; }
-  if (x.auxiliaries.len != y.auxiliaries.len) { return false; }
-  foreach (i, child : x.auxiliaries)
-  {
-   if (!delta_net_equal(runtime, delta_net_value_at(net, child), delta_net_value_at(net, y.auxiliaries[i]), remaining, depth + 1)) { return false; }
-  }
-  return true;
- default: return false;
- }
+	NetRef left;
+	NetRef right;
+	usz child;
+}
+
+fn bool delta_net_equal(DeltaNetRuntime* runtime, NetRef left, NetRef right)
+{
+	if (!runtime || !runtime.net) return false;
+	Net* net = runtime.net;
+	usz capacity = net.nodes.live_count;
+	if (!capacity) capacity = 1;
+	if (capacity > (usz)sz::max / (usz)DeltaNetEqualityFrame::size)
+	{ delta_net_fail(runtime, "Value equality traversal metadata exhausted"); return false; }
+	usz bytes = capacity * (usz)DeltaNetEqualityFrame::size;
+	bool charged = runtime.execution && runtime.execution.reserve_reservation_budget(bytes);
+	if (runtime.execution && !charged)
+	{ delta_net_fail(runtime, "Value equality traversal metadata exhausted"); return false; }
+	defer if (charged) runtime.execution.release_reservation_budget(bytes);
+	DeltaNetEqualityFrame[]? allocation = alloc::new_array_try(
+		runtime.allocator, DeltaNetEqualityFrame, (sz)capacity);
+	if (catch allocation)
+	{ if (charged) runtime.execution.release_reservation_budget(bytes); charged = false; delta_net_fail(runtime, "Value equality traversal metadata exhausted"); return false; }
+	DeltaNetEqualityFrame[] stack = allocation;
+	defer alloc::free(runtime.allocator, stack);
+	usz used = 1;
+	stack[0] = { .left = left, .right = right };
+	while (used)
+	{
+		DeltaNetEqualityFrame* frame = &stack[used - 1];
+		NetRef l = delta_net_unwrap(net, frame.left);
+		NetRef r = delta_net_unwrap(net, frame.right);
+		if (l == INVALID_NET_REF || r == INVALID_NET_REF)
+		{ delta_net_fail(runtime, "Value equality reached an unreduced value"); return false; }
+		if (!net.nodes.contains_ref(l) || !net.nodes.contains_ref(r))
+		{ delta_net_fail(runtime, "Value equality reached an invalid value reference"); return false; }
+		if (l == r) { used--; continue; }
+		Node* a = net.nodes.get_ref(l);
+		Node* b = net.nodes.get_ref(r);
+		if (a.type != b.type || a.type == REPLICATOR) return false;
+		PracticalAgent* x = &a.agent.practical;
+		PracticalAgent* y = &b.agent.practical;
+		if (x.type_id != y.type_id) return false;
+		if (!frame.child)
+		{
+			switch (a.type)
+			{
+			case I64_AGENT:
+			case TYPE_VALUE_AGENT:
+				if (x.payload != y.payload) return false;
+				used--;
+				continue;
+			case NET_FUNCTION_AGENT:
+				if (!delta_net_closure_identity_equal(runtime, x, y)) return false;
+				used--;
+				continue;
+			case STRING_AGENT:
+				if (x.storage == mitos_storage::INVALID_STORAGE_HANDLE && y.storage == mitos_storage::INVALID_STORAGE_HANDLE)
+				{
+					if (x.text.len != y.text.len || (x.text.len && libc::memcmp(x.text.ptr, y.text.ptr, x.text.len) != 0)) return false;
+				}
+				else if (x.storage != mitos_storage::INVALID_STORAGE_HANDLE && y.storage != mitos_storage::INVALID_STORAGE_HANDLE)
+				{
+					bool equal;
+					if (mitos_storage::bytes_equal(&net.storage, x.storage, y.storage, &equal) != mitos_storage::StorageError.STORAGE_OK)
+					{ delta_net_fail(runtime, "String equality encountered stale storage"); return false; }
+					if (!equal) return false;
+				}
+				else
+				{
+					char[] lhs;
+					char[] rhs;
+					if (!delta_net_string_bytes(runtime, l, &lhs)) return false;
+					defer delta_net_free_string_bytes(runtime, lhs);
+					if (!delta_net_string_bytes(runtime, r, &rhs)) return false;
+					defer delta_net_free_string_bytes(runtime, rhs);
+					if (lhs.len != rhs.len || (lhs.len && libc::memcmp(lhs.ptr, rhs.ptr, lhs.len) != 0)) return false;
+				}
+				used--;
+				continue;
+			case CONSTRUCTOR_AGENT:
+			case ARRAY_AGENT:
+				if (a.type == CONSTRUCTOR_AGENT && x.descriptor != y.descriptor) return false;
+				if (x.auxiliaries.len != y.auxiliaries.len) return false;
+				frame.child = 1;
+			default:
+				return false;
+			}
+		}
+		NetRef[] left_children;
+		NetRef[] right_children;
+		usz left_count = delta_net_value_children(net, l, &left_children);
+		usz right_count = delta_net_value_children(net, r, &right_children);
+		if (left_count != right_count) return false;
+		if (frame.child > left_count) { used--; continue; }
+		usz index = frame.child - 1;
+		frame.child++;
+		if (used >= capacity)
+		{ delta_net_fail(runtime, "Value equality traversal metadata exhausted"); return false; }
+		stack[used++] = { .left = delta_net_value_at(net, left_children[index]),
+			.right = delta_net_value_at(net, right_children[index]) };
+	}
+	return true;
 }
 
 // Practical sharing distributes one box, never its recursively owned value graph.
@@ -1379,25 +1529,25 @@ fn DeltaLeafResult delta_net_share_rule(DeltaNetRuntime* runtime, NetRef value,
   if (copy == INVALID_NET_REF) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
   PracticalAgent* target = &net.nodes.get_ref(copy).agent.practical;
   NetRef principal = target.principal;
- NetRef[] auxiliaries = target.auxiliaries;
- // Staged birth field fill after push: touch before overwriting the birth.
- net_mutation_touch_node(net, copy);
+  NetRef[] auxiliaries = target.auxiliaries;
+  // Staged birth field fill after push: touch before overwriting the birth.
+  net_mutation_touch_node(net, copy);
   *target = *p;
   target.principal = principal;
- target.auxiliaries = auxiliaries;
- target.storage = mitos_storage::INVALID_STORAGE_HANDLE;
- target.owns_text = false;
- target.text = "";
- if (p.owns_text && !(move_text && copy_slot == &copies[0]))
- {
-  char[]? text_allocation = alloc::alloc_array_try(mem, char, p.text.len);
-  if (catch text_allocation) { return delta_net_rule_error(runtime, "Could not copy immutable String"); }
-  char[] text = text_allocation;
-  text[..] = ((char[])p.text)[..];
-  target.text = (String)text;
-  target.owns_text = true;
-  net_account_node_payload_allocate(net, net.nodes.get_ref(copy), text.len);
- }
+  target.auxiliaries = auxiliaries;
+  target.storage = mitos_storage::INVALID_STORAGE_HANDLE;
+  target.owns_text = false;
+  target.text = "";
+  if (p.owns_text && !(move_text && copy_slot == &copies[0]))
+  {
+   char[]? text_allocation = alloc::alloc_array_try(mem, char, p.text.len);
+   if (catch text_allocation) { return delta_net_rule_error(runtime, "Could not copy immutable String"); }
+   char[] text = text_allocation;
+   text[..] = ((char[])p.text)[..];
+   target.text = (String)text;
+   target.owns_text = true;
+   net_account_node_payload_allocate(net, net.nodes.get_ref(copy), text.len);
+  }
   if (p.storage != mitos_storage::INVALID_STORAGE_HANDLE)
   {
    mitos_storage::StorageHandleResult cloned = mitos_storage::replicate(&net.storage, p.storage);
@@ -1520,17 +1670,43 @@ fn DeltaLeafResult delta_net_erase_rule(DeltaNetRuntime* runtime, NetRef value, 
  return result;
 }
 
+enum DeltaNetReadbackKind : char
+{
+	DELTA_READBACK_AGGREGATE,
+	DELTA_READBACK_SPREAD,
+}
+
+// One explicit frame per pending aggregate or spread expansion. Both modes run
+// in a single non-recursive loop, so alternating constructor/spread nesting
+// never consumes host stack frames.
+struct DeltaNetReadbackFrame
+{
+	NetRef value;
+	usz child;
+	char close;
+	DeltaNetReadbackKind kind;
+	bool collected;
+	bool first;
+	usz first_frame;
+	usz inherited_frame;
+	DeltaNetAssignment[] assignments;
+	usz assignment_count;
+	usz assignment_bytes;
+}
+
 struct DeltaNetReadback
 {
 	DeltaNetRuntime* runtime;
 	char[] bytes;
+	DeltaNetReadbackFrame[] frames;
+	usz frame_used;
+	usz frame_capacity;
 	usz used;
 	usz remaining;
 	bool measuring;
 }
 
-fn bool DeltaNetReadback.append(&self, String text)
-{
+fn bool DeltaNetReadback.append(&self, String text){
  if (self.runtime.failed) { return false; }
  if (text.len > DELTA_NET_MAX_FORMAT_BYTES - self.used)
  { delta_net_fail(self.runtime, "formatted result exceeds the byte limit"); return false; }
@@ -1539,21 +1715,18 @@ fn bool DeltaNetReadback.append(&self, String text)
  return true;
 }
 
-fn bool DeltaNetReadback.byte(&self, char value)
-{
+fn bool DeltaNetReadback.byte(&self, char value){
  char[1] byte = { value };
  return self.append((String)byte[..]);
 }
 
-fn bool DeltaNetReadback.escape(&self, char value)
-{
+fn bool DeltaNetReadback.escape(&self, char value){
  String hex = "0123456789abcdef";
  usz byte = (usz)value & 255;
  return self.append("\\x") && self.byte(hex[byte >> 4]) && self.byte(hex[byte & 15]);
 }
 
-fn bool DeltaNetReadback.identifier(&self, String name)
-{
+fn bool DeltaNetReadback.identifier(&self, String name){
  foreach (i, c : name)
  {
   bool plain = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_' || i && c >= '0' && c <= '9';
@@ -1563,8 +1736,7 @@ fn bool DeltaNetReadback.identifier(&self, String name)
  return true;
 }
 
-fn bool DeltaNetReadback.type_name(&self, mitos::TypeId type_id, usz depth = 0)
-{
+fn bool DeltaNetReadback.type_name(&self, mitos::TypeId type_id, usz depth = 0){
  if (depth >= mitos::MITOS_MAX_TYPE_FORMAT_DEPTH)
  { delta_net_fail(self.runtime, "type metadata exceeds its formatting depth"); return false; }
  mitos::TypeDescriptor* type = mitos::type_descriptor(&self.runtime.program.types, type_id);
@@ -1591,40 +1763,70 @@ fn bool DeltaNetReadback.type_name(&self, mitos::TypeId type_id, usz depth = 0)
  return type.arguments.len <= 1 || self.byte(')');
 }
 
-fn bool DeltaNetReadback.spread_elements(&self, NetRef value, usz depth, bool* first,
- DeltaNetAssignment[] inherited, usz inherited_count)
+
+fn bool DeltaNetReadback.grow_frames(&self)
 {
- if (!self.remaining || depth >= DELTA_NET_MAX_READ_DEPTH)
- { delta_net_fail(self.runtime, "Delta value exceeds formatting limits"); return false; }
- self.remaining--;
- Net* net = self.runtime.net;
- DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] assignments;
- assignments[:inherited_count] = inherited[:inherited_count];
- usz used = inherited_count;
- int compatible = delta_net_collect_assignments(net, value, assignments[..], &used);
- if (compatible < 0) { delta_net_fail(self.runtime, "Spread readback exceeds its assignment bound"); return false; }
- if (!compatible) { return true; }
- value = delta_net_unwrap(net, value);
- if (value == INVALID_NET_REF) { delta_net_fail(self.runtime, "Readback requires a reduced value graph"); return false; }
- Node* node = net.nodes.get_ref(value);
- if (node.type == REPLICATOR && node.agent.replicator.observable)
- {
-  foreach (aux : node.agent.replicator.auxiliaries)
-  {
-   if (!self.spread_elements(delta_net_value_at(net, aux), depth + 1, first, assignments[..], used)) { return false; }
-  }
-  return true;
- }
- if (!*first && !self.append(", ")) { return false; }
- *first = false;
- return self.value(value, depth + 1);
+	usz capacity = self.frame_capacity ? self.frame_capacity * 2 : 4;
+	if (capacity < self.frame_capacity
+		|| capacity > (usz)sz::max / (usz)DeltaNetReadbackFrame::size)
+	{ delta_net_fail(self.runtime, "Delta value exceeds its admitted formatting workspace"); return false; }
+	usz bytes = capacity * (usz)DeltaNetReadbackFrame::size;
+	usz old_bytes = self.frame_capacity * (usz)DeltaNetReadbackFrame::size;
+	if (self.runtime.execution && !self.runtime.execution.reserve_reservation_budget(bytes))
+	{ delta_net_fail(self.runtime, "Could not admit Delta readback traversal workspace"); return false; }
+	DeltaNetReadbackFrame[]? allocation = alloc::new_array_try(
+		self.runtime.allocator, DeltaNetReadbackFrame, (sz)capacity);
+	if (catch allocation)
+	{
+		if (self.runtime.execution) self.runtime.execution.release_reservation_budget(bytes);
+		delta_net_fail(self.runtime, "Could not allocate Delta readback traversal workspace");
+		return false;
+	}
+	DeltaNetReadbackFrame[] grown = allocation;
+	for (usz i = 0; i < self.frame_used; i++) grown[i] = self.frames[i];
+	if (self.frames.ptr) alloc::free(self.runtime.allocator, self.frames);
+	if (self.runtime.execution && old_bytes) self.runtime.execution.release_reservation_budget(old_bytes);
+	self.frames = grown;
+	self.frame_capacity = capacity;
+	return true;
 }
 
-fn bool DeltaNetReadback.value(&self, NetRef value, usz depth = 0)
+fn bool DeltaNetReadback.push_frame(&self, DeltaNetReadbackFrame frame)
 {
- if (!self.remaining || depth >= DELTA_NET_MAX_READ_DEPTH)
- { delta_net_fail(self.runtime, "Delta value exceeds formatting limits"); return false; }
- self.remaining--;
+	if (self.frame_used == self.frame_capacity && !self.grow_frames()) return false;
+	self.frames[self.frame_used++] = frame;
+	return true;
+}
+
+// Frame teardown releases the frame's admitted assignment scratch. Closing a
+// frame never touches frames below it, so ancestor state stays addressable.
+fn void DeltaNetReadback.pop_frame(&self)
+{
+	DeltaNetReadbackFrame* frame = &self.frames[--self.frame_used];
+	if (frame.assignment_bytes && self.runtime.execution)
+	{ self.runtime.execution.release_reservation_budget(frame.assignment_bytes); }
+	if (frame.assignments.ptr) alloc::free(self.runtime.allocator, frame.assignments);
+	*frame = {};
+}
+
+fn void DeltaNetReadback.discard_to(&self, usz base)
+{
+	while (self.frame_used > base) self.pop_frame();
+}
+
+fn bool DeltaNetReadback.spend(&self)
+{
+	if (!self.remaining)
+	{ delta_net_fail(self.runtime, "Delta value exceeds its admitted formatting workspace"); return false; }
+	self.remaining--;
+	return true;
+}
+
+// Opening a value either renders a leaf directly or records one frame. It never
+// recurses, so a leaf-only value allocates no traversal scratch at all.
+fn bool DeltaNetReadback.push_value(&self, NetRef value)
+{
+ if (!self.spend()) return false;
  Net* net = self.runtime.net;
  NetRef wrapped = value;
  value = delta_net_unwrap(net, value);
@@ -1633,16 +1835,18 @@ fn bool DeltaNetReadback.value(&self, NetRef value, usz depth = 0)
  Node* node = net.nodes.get_ref(value);
  if (node.type == REPLICATOR)
  {
-  bool first = true;
-  return self.append("spread(") && self.spread_elements(wrapped, depth + 1, &first, {}, 0) && self.byte(')');
+  if (!self.append("spread(")) return false;
+  return self.push_frame({ .value = wrapped, .kind = DELTA_READBACK_SPREAD,
+   .first = true, .close = ')', .first_frame = self.frame_used, .inherited_frame = usz::max });
  }
  PracticalAgent* p = &node.agent.practical;
  switch (node.type)
  {
  case I64_AGENT:
-  if (p.type_id == (uint)mitos::TYPE_ID_UNIT) { return self.append("()"); }
-  if (p.type_id == (uint)mitos::TYPE_ID_BOOL) { return self.append(p.payload ? "True" : "False"); }
-  if (p.type_id != (uint)mitos::TYPE_ID_I64) { delta_net_fail(self.runtime, "Scalar value has invalid runtime type"); return false; }
+  if (p.type_id == (uint)mitos::TYPE_ID_UNIT) return self.append("()");
+  if (p.type_id == (uint)mitos::TYPE_ID_BOOL) return self.append(p.payload ? "True" : "False");
+  if (p.type_id != (uint)mitos::TYPE_ID_I64)
+  { delta_net_fail(self.runtime, "Scalar value has invalid runtime type"); return false; }
   char[32] digits;
   return self.append((String)io::bprintf(&digits, "%d", p.payload)!!);
  case TYPE_VALUE_AGENT: return self.type_name((mitos::TypeId)p.type_id);
@@ -1652,49 +1856,159 @@ fn bool DeltaNetReadback.value(&self, NetRef value, usz depth = 0)
   String text = p.text;
   if (p.storage != mitos_storage::INVALID_STORAGE_HANDLE)
   {
-   if (!delta_net_string_bytes(self.runtime, value, &owned)) { return false; }
+   if (!delta_net_string_bytes(self.runtime, value, &owned)) return false;
    text = (String)owned;
   }
   defer delta_net_free_string_bytes(self.runtime, owned);
-  if (!self.byte('"')) { return false; }
+  if (!self.byte('\"')) return false;
   foreach (c : text)
   {
    switch (c)
    {
-   case '"': if (!self.append("\\\"")) { return false; }
-   case '\\': if (!self.append("\\\\")) { return false; }
-   case '\n': if (!self.append("\\n")) { return false; }
-   case '\r': if (!self.append("\\r")) { return false; }
-   case '\t': if (!self.append("\\t")) { return false; }
+   case '\"': if (!self.append("\\\"")) return false;
+   case '\\': if (!self.append("\\\\")) return false;
+   case '\n': if (!self.append("\\n")) return false;
+   case '\r': if (!self.append("\\r")) return false;
+   case '\t': if (!self.append("\\t")) return false;
    default:
-    if ((usz)c < 32 || (usz)c == 127) { if (!self.escape(c)) { return false; } }
-    else { if (!self.byte(c)) { return false; } }
+    if ((usz)c < 32 || (usz)c == 127) { if (!self.escape(c)) return false; }
+    else if (!self.byte(c)) return false;
    }
   }
-  return self.byte('"');
+  return self.byte('\"');
  case CONSTRUCTOR_AGENT:
  case ARRAY_AGENT:
   if (node.type == CONSTRUCTOR_AGENT)
   {
    if (p.descriptor >= self.runtime.program.constructors.len)
    { delta_net_fail(self.runtime, "constructor value has an invalid descriptor"); return false; }
-   if (!self.identifier(self.runtime.program.constructors[p.descriptor].name)) { return false; }
-   if (!p.auxiliaries.len) { return true; }
+   if (!self.identifier(self.runtime.program.constructors[p.descriptor].name)) return false;
+   if (!p.auxiliaries.len) return true;
   }
-  if (!self.byte(node.type == ARRAY_AGENT ? '[' : '(')) { return false; }
-  foreach (i, aux : p.auxiliaries)
-  {
-   if (i && !self.append(", ")) { return false; }
-   if (!self.value(delta_net_value_at(net, aux), depth + 1)) { return false; }
-  }
-  return self.byte(node.type == ARRAY_AGENT ? ']' : ')');
+  char open = node.type == ARRAY_AGENT ? '[' : '(';
+  char close = node.type == ARRAY_AGENT ? ']' : ')';
+  if (!p.auxiliaries.len) { return self.byte(open) && self.byte(close); }
+  if (!self.byte(open)) return false;
+  return self.push_frame({ .value = value, .kind = DELTA_READBACK_AGGREGATE,
+   .close = close, .first_frame = self.frame_used, .inherited_frame = usz::max });
  default: delta_net_fail(self.runtime, "Internal control value reached Delta readback"); return false;
  }
 }
 
+fn bool DeltaNetReadback.drain(&self, usz base)
+{
+ Net* net = self.runtime.net;
+ while (self.frame_used > base)
+ {
+  DeltaNetReadbackFrame* frame = &self.frames[self.frame_used - 1];
+  if (frame.kind == DELTA_READBACK_AGGREGATE)
+  {
+   NetRef current = delta_net_unwrap(net, frame.value);
+   if (current == INVALID_NET_REF || !net.nodes.contains_ref(current))
+   { delta_net_fail(self.runtime, "Readback requires a reduced value graph"); return false; }
+   PracticalAgent* p = &net.nodes.get_ref(current).agent.practical;
+   if (frame.child >= p.auxiliaries.len)
+   {
+    if (!self.byte(frame.close)) return false;
+    self.pop_frame();
+    continue;
+   }
+   usz index = frame.child++;
+   if (index && !self.append(", ")) return false;
+   if (!self.push_value(delta_net_value_at(net, p.auxiliaries[index]))) return false;
+   continue;
+  }
+  // Spread frame: collect its own branch assignments once, then either expand an
+  // observable replicator child or emit one element. Elements are separated by
+  // the expansion-root frame's flag so nested spreads flatten into one list.
+  if (!frame.collected)
+  {
+   usz bytes = (usz)DeltaNetAssignment::size * (usz)DELTA_NET_MAX_ASSIGNMENTS;
+   if (self.runtime.execution && !self.runtime.execution.reserve_reservation_budget(bytes))
+   { delta_net_fail(self.runtime, "Could not admit spread readback workspace"); return false; }
+   DeltaNetAssignment[]? allocation = alloc::new_array_try(
+    self.runtime.allocator, DeltaNetAssignment, (sz)DELTA_NET_MAX_ASSIGNMENTS);
+   if (catch allocation)
+   {
+    if (self.runtime.execution) self.runtime.execution.release_reservation_budget(bytes);
+    delta_net_fail(self.runtime, "Could not allocate spread readback workspace");
+    return false;
+   }
+   frame.assignments = allocation;
+   frame.assignment_bytes = bytes;
+   usz inherited_count = frame.assignment_count;
+   if (frame.inherited_frame != usz::max && inherited_count)
+   {
+    DeltaNetAssignment[] inherited = self.frames[frame.inherited_frame].assignments;
+    if (inherited.len >= inherited_count)
+    { frame.assignments[:inherited_count] = inherited[:inherited_count]; }
+    else { inherited_count = 0; }
+   }
+   usz used = inherited_count;
+   int compatible = delta_net_collect_assignments(net, frame.value, frame.assignments, &used);
+   if (compatible < 0)
+   { delta_net_fail(self.runtime, "Spread readback exceeds its assignment bound"); return false; }
+   frame.collected = true;
+   if (!compatible)
+   {
+    if (frame.close && !self.byte(frame.close)) return false;
+    self.pop_frame();
+    continue;
+   }
+   frame.assignment_count = used;
+  }
+  NetRef current = delta_net_unwrap(net, frame.value);
+  if (current == INVALID_NET_REF || !net.nodes.contains_ref(current))
+  { delta_net_fail(self.runtime, "Readback requires a reduced value graph"); return false; }
+  Node* node = net.nodes.get_ref(current);
+  if (node.type == REPLICATOR && node.agent.replicator.observable)
+  {
+   if (frame.child >= node.agent.replicator.auxiliaries.len)
+   {
+    if (frame.close && !self.byte(frame.close)) return false;
+    self.pop_frame();
+    continue;
+   }
+   NetRef child = delta_net_value_at(net, node.agent.replicator.auxiliaries[frame.child++]);
+   usz parent = self.frame_used - 1;
+   if (!self.spend()) return false;
+   if (!self.push_frame({ .value = child, .kind = DELTA_READBACK_SPREAD,
+    .first_frame = self.frames[parent].first_frame, .inherited_frame = parent,
+    .assignment_count = self.frames[parent].assignment_count })) { return false; }
+   continue;
+  }
+  usz root = frame.first_frame;
+  bool first = root < self.frame_used ? self.frames[root].first : true;
+  if (root < self.frame_used) self.frames[root].first = false;
+  self.pop_frame();
+  if (!first && !self.append(", ")) return false;
+  if (!self.push_value(current)) return false;
+ }
+ return true;
+}
+
+fn bool DeltaNetReadback.value(&self, NetRef value, usz depth = 0){
+ (void)depth;
+ usz base = self.frame_used;
+ bool ok = self.push_value(value) && self.drain(base);
+ if (!ok) self.discard_to(base);
+ return ok;
+}
+
 fn String delta_net_format_value(DeltaNetRuntime* runtime, NetRef value)
 {
- DeltaNetReadback output = { .runtime = runtime, .remaining = DELTA_NET_MAX_READ_NODES, .measuring = true };
+ DeltaNetReadback output = { .runtime = runtime, .measuring = true,
+  .remaining = delta_net_value_budget(runtime.net) };
+ defer
+ {
+  if (output.frames.ptr)
+  {
+   alloc::free(runtime.allocator, output.frames);
+   if (runtime.execution && output.frame_capacity)
+   { runtime.execution.release_reservation_budget(
+    (usz)output.frame_capacity * (usz)DeltaNetReadbackFrame::size); }
+  }
+ }
  if (!output.value(value)) { return {}; }
  usz length = output.used;
  if (runtime.execution && !runtime.execution.reserve_reservation_budget(length))
@@ -1712,48 +2026,119 @@ fn String delta_net_format_value(DeltaNetRuntime* runtime, NetRef value)
  if (catch allocation) { delta_net_fail(runtime, "Could not allocate formatted Delta result"); return {}; }
  output.bytes = allocation;
  output.used = 0;
- output.remaining = DELTA_NET_MAX_READ_NODES;
+ output.remaining = delta_net_value_budget(runtime.net);
  output.measuring = false;
  if (!output.value(value)) { return {}; }
  transferred = true;
  return (String)output.bytes;
 }
 
-fn bool delta_net_ready(Net* net, NetRef value, usz* remaining, usz depth = 0)
+// Traversal budget derived from the live graph, not a literal quota: every
+// arena the walk can reach is charged against the arenas that exist. Checked
+// arithmetic keeps the bound exact instead of saturating silently.
+fn usz delta_net_value_budget(Net* net)
 {
- if (!*remaining || depth >= DELTA_NET_MAX_READ_DEPTH || !delta_net_is_value(net, value)) { return false; }
- (*remaining)--;
- Node* n = net.nodes.get_ref(value);
- NetRef[] children;
- if (n.type == REPLICATOR) { children = n.agent.replicator.auxiliaries; }
- else
- {
-  switch (n.type)
-  {
-  case CONSTRUCTOR_AGENT:
-  case ARRAY_AGENT:
-  case NET_HANDLER_SCOPE_AGENT:
-  case NET_RESUMPTION_AGENT:
-  case NET_BRANCH_AGENT: children = n.agent.practical.auxiliaries;
-  case NET_FUNCTION_AGENT: children = n.agent.practical.auxiliaries[1..];
-  default: return true;
-  }
- }
- foreach (aux : children)
- {
-  if (!delta_net_ready(net, delta_net_value_at(net, aux), remaining, depth + 1)) { return false; }
- }
- if (n.type == NET_FUNCTION_AGENT)
- {
-  foreach (aux : children)
-  {
-   NetRef capture = delta_net_unwrap(net, delta_net_value_at(net, aux));
-   if (capture != INVALID_NET_REF && net.nodes.get_ref(capture).type == REPLICATOR) { return false; }
-  }
- }
- return true;
+	if (!net) return 1;
+	usz budget = net.nodes.live_count;
+	if (net.ports.live_count > usz::max - budget) return usz::max;
+	budget += net.ports.live_count;
+	return budget ? budget : 1;
 }
 
+fn bool DeltaNetTraversal.grow(
+	&self, usz capacity
+)
+{
+	usz have = (usz)self.frames.len;
+	if (capacity <= have || capacity > (usz)sz::max / (usz)DeltaNetTraversalFrame::size) return capacity <= have;
+	usz bytes = capacity * (usz)DeltaNetTraversalFrame::size;
+	usz old_bytes = have * (usz)DeltaNetTraversalFrame::size;
+	if (self.reserve && !self.reserve(bytes, self.context)) return false;
+	DeltaNetTraversalFrame[]? allocation = alloc::new_array_try(
+		self.allocator, DeltaNetTraversalFrame, (sz)capacity);
+	if (catch allocation)
+	{
+		if (self.release) self.release(bytes, self.context);
+		return false;
+	}
+	DeltaNetTraversalFrame[] grown = allocation;
+	for (usz i = 0; i < have; i++) grown[i] = self.frames[i];
+	if (have) alloc::free(self.allocator, self.frames);
+	if (self.release && old_bytes) self.release(old_bytes, self.context);
+	self.frames = grown;
+	self.bytes = bytes;
+	return true;
+}
+
+fn DeltaNetReadiness delta_net_ready(DeltaNetRuntime* runtime, NetRef value)
+{
+	if (!runtime || !runtime.net || value == INVALID_NET_REF) return DELTA_NET_BLOCKED;
+	Net* net = runtime.net;
+	if (!net.nodes.contains_ref(value)) return DELTA_NET_INVALID;
+	if (!delta_net_is_value(net, value)) return DELTA_NET_BLOCKED;
+	NetRef[] immediate_children;
+	if (!delta_net_value_children(net, value, &immediate_children)) return DELTA_NET_READY;
+	DeltaNetTraversal traversal;
+	if (!traversal.init(runtime, 1))
+	{ return DELTA_NET_RESOURCE_EXHAUSTED; }
+	defer traversal.deinit();
+	traversal.frames[0] = { .value = value, .child = 0 };
+	traversal.used = 1;
+	while (traversal.used)
+	{
+		DeltaNetTraversalFrame* frame = &traversal.frames[traversal.used - 1];
+		NetRef current = frame.value;
+		if (current == INVALID_NET_REF) return DELTA_NET_BLOCKED;
+		if (!net.nodes.contains_ref(current)) return DELTA_NET_INVALID;
+		if (!delta_net_is_value(net, current)) return DELTA_NET_BLOCKED;
+		NetRef[] children;
+		usz count = delta_net_value_children(net, current, &children);
+		if (frame.child < count)
+		{
+			NetRef child = delta_net_value_at(net, children[frame.child++]);
+			if (child == INVALID_NET_REF) return DELTA_NET_BLOCKED;
+			if (!net.nodes.contains_ref(child)) return DELTA_NET_INVALID;
+			for (usz i = 0; i < traversal.used; i++)
+			{
+				if (traversal.frames[i].value == child)
+				{ return DELTA_NET_INVALID; }
+			}
+			if (traversal.used == traversal.frames.len
+				&& !traversal.grow(
+					(traversal.frames.len ? (usz)traversal.frames.len * 2 : 1)))
+			{ return DELTA_NET_RESOURCE_EXHAUSTED; }
+			traversal.frames[traversal.used++] = { .value = child, .child = 0 };
+			continue;
+		}
+		if (net.nodes.get_ref(current).type == NET_FUNCTION_AGENT)
+		{
+			foreach (aux : children)
+			{
+				NetRef capture = delta_net_unwrap(net, delta_net_value_at(net, aux));
+				if (capture == INVALID_NET_REF) return DELTA_NET_BLOCKED;
+				if (!net.nodes.contains_ref(capture)) return DELTA_NET_INVALID;
+				if (net.nodes.get_ref(capture).type == REPLICATOR) return DELTA_NET_BLOCKED;
+			}
+		}
+		traversal.used--;
+	}
+	return DELTA_NET_READY;
+}
+
+
+fn DeltaLeafResult delta_net_readiness_leaf(
+	DeltaNetRuntime* runtime, DeltaNetReadiness status, NetRef port
+) @private
+{
+	switch (status)
+	{
+	case DELTA_NET_READY: return { .status = DELTA_LEAF_DONE };
+	case DELTA_NET_BLOCKED: return delta_net_blocked(port);
+	case DELTA_NET_RESOURCE_EXHAUSTED:
+		return delta_net_rule_error(runtime, "Delta value traversal metadata exhausted");
+	default: return delta_net_rule_error(runtime, "Invalid Delta value graph");
+	}
+}
 
 struct DeltaNetLiftIdentity
 {
@@ -1774,8 +2159,8 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  foreach (i, aux : p.auxiliaries[:op.arity])
  {
   NetRef value = delta_net_value_at(net, aux);
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, value, &remaining)) { return delta_net_blocked(aux); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, aux); }
   int collected = delta_net_collect_assignments(net, value, common[..], &common_count);
   if (collected < 0) { return delta_net_rule_error(runtime, "Spread assignment graph exceeds its bound", op.span); }
   if (!collected) { return delta_net_rule_error(runtime, "Spread operation has incompatible assignments", op.span); }
@@ -1806,10 +2191,11 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
   .nodes = nodes, .ports = ports, .wires = ports,
   .payload_bytes = (ports + nodes + count + op.arity + common_count) * (usz)NetRef::size
    + (usz)rep.auxiliaries.len * (usz)DeltaNetLiftIdentity::size };
+
  if (!commit) { return result; }
  NetRef input = delta_net_value_at(net, p.auxiliaries[position]);
  usz cleanup_count = 0;
- if (!delta_net_plan_containers(net, input, false, {}, &cleanup_count))
+ if (delta_net_plan_containers(runtime, net, input, false, {}, &cleanup_count) != DELTA_WALK_COMPLETE)
  { return delta_net_rule_error(runtime, "Lift cleanup exceeds its graph bound"); }
  cleanup_count++;
  DeltaNetStage stage;
@@ -1889,7 +2275,7 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  { return delta_net_rule_error(runtime, "Could not reserve Delta lift wires"); }
  NetRef[] cleanup = stage.nodes[nodes:cleanup_count];
  usz cleanup_used = 0;
- if (!delta_net_plan_containers(net, input, false, cleanup, &cleanup_used))
+ if (delta_net_plan_containers(runtime, net, input, false, cleanup, &cleanup_used) != DELTA_WALK_COMPLETE)
  { return delta_net_rule_error(runtime, "Invalid lift cleanup plan"); }
  cleanup[cleanup_used] = spread;
  foreach (i, share : shares)
@@ -1938,70 +2324,353 @@ fn DeltaLeafResult delta_net_lift_rule(DeltaNetRuntime* runtime, NetRef operatio
  return cleaned ? result : delta_net_rule_error(runtime, "Lift cleanup failed");
 }
 
-fn bool delta_net_flatten(Net* net, NetRef value, DeltaNetAssignment[] assignments,
- usz assignment_count, NetRef[] leaves, usz* count, usz* visited, usz depth = 0)
+// Flatten needs one assignment list per active level, which the recursive form
+// kept in a per-level VLA. Regions now live in this growable arena so depth is
+// limited only by admission, never by a fixed ceiling.
+struct DeltaNetFlattenFrame
 {
- if (!*visited || depth >= DELTA_NET_MAX_READ_DEPTH) { return false; }
- (*visited)--;
- usz used = assignment_count;
- int compatible = delta_net_collect_assignments(net, value, assignments, &used);
- if (compatible < 0) { return false; }
- if (!compatible) { return true; }
- value = delta_net_unwrap(net, value);
- if (value == INVALID_NET_REF) { return false; }
- Node* node = net.nodes.get_ref(value);
- if (node.type == REPLICATOR)
- {
-  foreach (aux : node.agent.replicator.auxiliaries)
-  {
-   // Child additions are insertion-sorted, so restore the parent's prefix.
-   DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] child @noinit;
-   child[:used] = assignments[:used];
-   if (!delta_net_flatten(net, delta_net_value_at(net, aux), child[..], used, leaves, count, visited, depth + 1)) { return false; }
-  }
-  return true;
- }
- if (*count >= DELTA_NET_MAX_ALTERNATIVES) { return false; }
- if (leaves.len) { leaves[*count] = value; }
- (*count)++;
- return true;
+	NetRef value;
+	usz child;
+	usz region;
+	usz region_capacity;
+	usz assignments;
 }
 
-fn bool delta_net_container_leaves(Net* net, NetRef value, usz* count, usz depth = 0)
+// Scratch admission shared by the shape walks: charge the execution workspace
+// when one exists, and record an explicit refusal instead of borrowing memory
+// the configured metadata budget has not admitted.
+fn bool delta_net_admit_scratch(DeltaNetRuntime* runtime, usz bytes, String refusal) @private
 {
- if (depth >= DELTA_NET_MAX_READ_DEPTH || !net.nodes.contains_ref(value)) { return false; }
- Node* node = net.nodes.get_ref(value);
- NetRef[] children;
- if (node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
- else if (node.type == NET_BRANCH_AGENT) { children = node.agent.practical.auxiliaries; }
- else { (*count)++; return *count <= DELTA_NET_MAX_ALTERNATIVES; }
- foreach (aux : children)
+	if (!runtime || !runtime.execution) return true;
+	if (runtime.execution.reserve_reservation_budget(bytes)) return true;
+	delta_net_fail(runtime, refusal);
+	return false;
+}
+
+fn void delta_net_release_scratch(DeltaNetRuntime* runtime, usz bytes) @private
+{
+	if (!runtime || !runtime.execution || !bytes) return;
+	runtime.execution.release_reservation_budget(bytes);
+}
+
+struct DeltaNetFlattenScratch
+{
+	DeltaNetRuntime* runtime;
+	DeltaNetFlattenFrame[] frames;
+	usz frame_capacity;
+	DeltaNetAssignment[] arena;
+	usz arena_capacity;
+	usz arena_used;
+}
+
+fn bool DeltaNetFlattenScratch.init(&self, DeltaNetRuntime* runtime)
+{
+	*self = { .runtime = runtime };
+	return true;
+}
+
+fn bool DeltaNetFlattenScratch.reserve(&self, usz frames)
+{
+	usz capacity = self.frame_capacity ? self.frame_capacity : 4;
+	while (capacity < frames)
+	{
+		if (capacity > (usz)sz::max / (2 * (usz)DeltaNetFlattenFrame::size)) { capacity = frames; break; }
+		capacity *= 2;
+	}
+	if (capacity <= self.frame_capacity) return true;
+	if (capacity > (usz)sz::max / (usz)DeltaNetFlattenFrame::size) return false;
+	usz bytes = capacity * (usz)DeltaNetFlattenFrame::size;
+	usz old_bytes = self.frame_capacity * (usz)DeltaNetFlattenFrame::size;
+	if (!delta_net_admit_scratch(self.runtime, bytes, "Flatten frames exceed the admitted metadata budget")) return false;
+	DeltaNetFlattenFrame[]? allocation = alloc::new_array_try(mem, DeltaNetFlattenFrame, (sz)capacity);
+	if (catch allocation)
+	{
+		delta_net_release_scratch(self.runtime, bytes);
+		delta_net_fail(self.runtime, "Could not allocate flatten frames");
+		return false;
+	}
+	DeltaNetFlattenFrame[] grown = allocation;
+	for (usz i = 0; i < self.frame_capacity; i++) grown[i] = self.frames[i];
+	if (self.frames.ptr) alloc::free(mem, self.frames);
+	delta_net_release_scratch(self.runtime, old_bytes);
+	self.frames = grown;
+	self.frame_capacity = capacity;
+	return true;
+}
+
+fn bool DeltaNetFlattenScratch.tail_region(&self, usz count, usz* offset)
+{
+	if (count > (usz)sz::max - self.arena_used) return false;
+	usz needed = self.arena_used + count;
+	if (needed > self.arena_capacity)
+	{
+		usz capacity = self.arena_capacity ? self.arena_capacity : 16;
+		while (capacity < needed)
+		{
+			if (capacity > (usz)sz::max / 2) { capacity = needed; break; }
+			capacity *= 2;
+		}
+		if (capacity > (usz)sz::max / (usz)DeltaNetAssignment::size) return false;
+		usz bytes = capacity * (usz)DeltaNetAssignment::size;
+		usz old_bytes = self.arena_capacity * (usz)DeltaNetAssignment::size;
+		if (!delta_net_admit_scratch(self.runtime, bytes, "Flatten assignment arena exceeds the admitted metadata budget")) return false;
+		DeltaNetAssignment[]? allocation = alloc::new_array_try(mem, DeltaNetAssignment, (sz)capacity);
+		if (catch allocation)
+		{
+			delta_net_release_scratch(self.runtime, bytes);
+			delta_net_fail(self.runtime, "Could not allocate flatten assignment arena");
+			return false;
+		}
+		DeltaNetAssignment[] grown = allocation;
+		for (usz i = 0; i < self.arena_used; i++) grown[i] = self.arena[i];
+		if (self.arena.ptr) alloc::free(mem, self.arena);
+		delta_net_release_scratch(self.runtime, old_bytes);
+		self.arena = grown;
+		self.arena_capacity = capacity;
+	}
+	*offset = self.arena_used;
+	self.arena_used = needed;
+	return true;
+}
+
+fn void DeltaNetFlattenScratch.deinit(&self)
+{
+	if (self.frames.ptr)
+	{
+		alloc::free(mem, self.frames);
+		delta_net_release_scratch(self.runtime, self.frame_capacity * (usz)DeltaNetFlattenFrame::size);
+	}
+	if (self.arena.ptr)
+	{
+		alloc::free(mem, self.arena);
+		delta_net_release_scratch(self.runtime, self.arena_capacity * (usz)DeltaNetAssignment::size);
+	}
+	*self = {};
+}
+
+fn DeltaNetWalkOutcome delta_net_flatten(DeltaNetRuntime* runtime, Net* net, NetRef value,
+ DeltaNetAssignment[] assignments, usz assignment_count, NetRef[] leaves, usz* count, usz* visited)
+{
+ if (assignment_count > (usz)DELTA_NET_MAX_ASSIGNMENTS)
+ { delta_net_fail(runtime, "Flatten seed assignments exceed the assignment bound"); return DELTA_WALK_INVALID; }
+ DeltaNetFlattenScratch scratch;
+ scratch.init(runtime);
+ if (!scratch.reserve(1)) { return DELTA_WALK_EXHAUSTED; }
+ defer scratch.deinit();
+ usz root_offset;
+ if (!scratch.tail_region(assignment_count, &root_offset)) { return DELTA_WALK_EXHAUSTED; }
+ for (usz i = 0; i < assignment_count; i++) scratch.arena[root_offset + i] = assignments[i];
+ // A leaf array is the exact output capacity; a count-only pass is bounded by
+ // the live metadata credit.
+ usz capacity = leaves.len ? leaves.len : delta_net_walk_capacity(runtime);
+ usz used = 0;
+ scratch.frames[used++] = { .value = value, .child = 0, .region = root_offset,
+  .region_capacity = assignment_count, .assignments = assignment_count };
+ while (used)
  {
-  if (!delta_net_container_leaves(net, delta_net_value_at(net, aux), count, depth + 1)) { return false; }
+  DeltaNetFlattenFrame* frame = &scratch.frames[used - 1];
+  if (!frame.child)
+  {
+   if (!*visited)
+   { delta_net_fail(runtime, "Flatten exceeds the admitted graph visit budget"); return DELTA_WALK_EXHAUSTED; }
+   (*visited)--;
+   usz list_used = frame.assignments;
+   int compatible = delta_net_collect_assignments(
+    net, frame.value, scratch.arena[frame.region:frame.region_capacity], &list_used);
+   // A full region is a capacity refusal, not a malformed graph: retry with a
+   // larger region before reporting a failure.
+   while (compatible < 0 && list_used >= frame.region_capacity)
+   {
+    usz region_capacity = frame.region_capacity ? frame.region_capacity * 2 : 4;
+    usz offset;
+    if (!scratch.tail_region(region_capacity, &offset)) { return DELTA_WALK_EXHAUSTED; }
+    for (usz i = 0; i < list_used; i++) scratch.arena[offset + i] = scratch.arena[frame.region + i];
+    frame.region = offset;
+    frame.region_capacity = region_capacity;
+    compatible = delta_net_collect_assignments(
+     net, frame.value, scratch.arena[frame.region:frame.region_capacity], &list_used);
+   }
+   if (compatible < 0) { return DELTA_WALK_INVALID; }
+   if (!compatible) { used--; continue; }
+   frame.assignments = list_used;
+   NetRef current = delta_net_unwrap(net, frame.value);
+   if (current == INVALID_NET_REF) { return DELTA_WALK_INVALID; }
+   if (net.nodes.get_ref(current).type != REPLICATOR)
+   {
+    if (*count >= capacity)
+    { delta_net_fail(runtime, "Flatten output exceeds the admitted alternative capacity"); return DELTA_WALK_EXHAUSTED; }
+    if (leaves.len) { leaves[*count] = current; }
+    (*count)++;
+    used--;
+    continue;
+   }
+  }
+  NetRef current = delta_net_unwrap(net, frame.value);
+  if (current == INVALID_NET_REF) { return DELTA_WALK_INVALID; }
+  NetRef[] children = net.nodes.get_ref(current).agent.replicator.auxiliaries;
+  if (frame.child >= children.len) { used--; continue; }
+  usz child_index = frame.child++;
+  usz parent_region = frame.region;
+  usz list_count = frame.assignments;
+  if (!scratch.reserve(used + 1)) { return DELTA_WALK_EXHAUSTED; }
+  usz offset;
+  if (!scratch.tail_region(list_count, &offset)) { return DELTA_WALK_EXHAUSTED; }
+  for (usz i = 0; i < list_count; i++) scratch.arena[offset + i] = scratch.arena[parent_region + i];
+  scratch.frames[used++] = { .value = delta_net_value_at(net, children[child_index]),
+   .child = 0, .region = offset, .region_capacity = list_count, .assignments = list_count };
  }
- return true;
+ return DELTA_WALK_COMPLETE;
+}
+
+// Explicit frontier for graph shape probes. Host stack use stays constant: the
+// pending set lives in this array, so nesting depth is bounded by the caller's
+// visit budget instead of a fixed depth ceiling. A null reserve/release pair
+// means the frontier is plain core scratch.
+struct DeltaNetRefStack
+{
+	Allocator allocator;
+	NetRef[] items;
+	usz used;
+	usz capacity;
+	DeltaWorkspaceReserve reserve;
+	DeltaWorkspaceRelease release;
+	void* context;
+}
+
+fn bool DeltaNetRefStack.init(
+	&self, Allocator allocator, DeltaWorkspaceReserve reserve = null,
+	DeltaWorkspaceRelease release = null, void* context = null
+)
+{
+	*self = { .allocator = allocator, .reserve = reserve, .release = release, .context = context };
+	return true;
+}
+
+fn bool DeltaNetRefStack.push(&self, NetRef value)
+{
+	if (self.used == self.capacity)
+	{
+		usz capacity = self.capacity ? self.capacity * 2 : 4;
+		if (capacity < self.capacity || capacity > (usz)sz::max / (usz)NetRef::size) return false;
+		usz bytes = capacity * (usz)NetRef::size;
+		usz old_bytes = self.capacity * (usz)NetRef::size;
+		if (self.reserve && !self.reserve(bytes, self.context)) return false;
+		NetRef[]? allocation = alloc::new_array_try(self.allocator, NetRef, (sz)capacity);
+		if (catch allocation)
+		{
+			if (self.release) self.release(bytes, self.context);
+			return false;
+		}
+		NetRef[] grown = allocation;
+		for (usz i = 0; i < self.used; i++) grown[i] = self.items[i];
+		if (self.items.ptr) alloc::free(self.allocator, self.items);
+		if (self.release && old_bytes) self.release(old_bytes, self.context);
+		self.items = grown;
+		self.capacity = capacity;
+	}
+	self.items[self.used++] = value;
+	return true;
+}
+
+fn void DeltaNetRefStack.deinit(&self)
+{
+	if (self.items.ptr)
+	{
+		alloc::free(self.allocator, self.items);
+		if (self.release && self.capacity)
+		{ self.release(self.capacity * (usz)NetRef::size, self.context); }
+	}
+	*self = {};
+}
+
+// Explicit walk outcome: a saturated count is an admitted-budget failure and
+// must never be reported as a malformed graph.
+enum DeltaNetWalkOutcome : char
+{
+	DELTA_WALK_COMPLETE,
+	DELTA_WALK_EXHAUSTED,
+	DELTA_WALK_INVALID,
+}
+
+// Count budget derived from the live metadata credit rather than a literal
+// ceiling: how many NetRef-sized owners the remaining credit can still carry.
+fn usz delta_net_walk_capacity(DeltaNetRuntime* runtime)
+{
+	if (!runtime || !runtime.execution) return usz::max;
+	ulong available = runtime.execution.metadata_available_bytes.load();
+	return (usz)(available / (ulong)NetRef::size);
+}
+
+fn DeltaNetWalkOutcome delta_net_container_leaves(DeltaNetRuntime* runtime, Net* net, NetRef value, usz* count)
+{
+ DeltaNetRefStack stack;
+ stack.init(runtime.allocator,
+  runtime.execution ? &delta_net_reserve_execution_workspace : null,
+  runtime.execution ? &delta_net_release_execution_workspace : null, runtime.execution);
+ defer stack.deinit();
+ usz capacity = delta_net_walk_capacity(runtime);
+ if (!stack.push(value))
+ { delta_net_fail(runtime, "Leaf recount could not admit its traversal frontier"); return DELTA_WALK_EXHAUSTED; }
+ while (stack.used)
+ {
+  NetRef current = stack.items[--stack.used];
+  if (!net.nodes.contains_ref(current)) return DELTA_WALK_INVALID;
+  Node* node = net.nodes.get_ref(current);
+  NetRef[] children;
+  if (node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
+  else if (node.type == NET_BRANCH_AGENT) { children = node.agent.practical.auxiliaries; }
+  else
+  {
+   (*count)++;
+   if (*count >= capacity)
+   { delta_net_fail(runtime, "Leaf recount exceeds the admitted metadata budget"); return DELTA_WALK_EXHAUSTED; }
+   continue;
+  }
+  foreach (aux : children)
+  {
+   if (!stack.push(delta_net_value_at(net, aux)))
+   { delta_net_fail(runtime, "Leaf recount could not admit its traversal frontier"); return DELTA_WALK_EXHAUSTED; }
+  }
+ }
+ return DELTA_WALK_COMPLETE;
 }
 // Count first, then fill preadmitted scratch outside stage.used: borrowed
-// consumed owners must never enter the stage's abort-owned node list.
-fn bool delta_net_plan_containers(
- Net* net, NetRef value, bool spreads, NetRef[] owners, usz* count, usz depth = 0
+// consumed owners must never enter the stage's abort-owned node list. Owners are
+// recorded in pre-order, so children are pushed in reverse before popping.
+fn DeltaNetWalkOutcome delta_net_plan_containers(
+ DeltaNetRuntime* runtime, Net* net, NetRef value, bool spreads, NetRef[] owners, usz* count
 ) @private
 {
- if (depth >= DELTA_NET_MAX_READ_DEPTH || !net.nodes.contains_ref(value)) { return false; }
- Node* node = net.nodes.get_ref(value);
- NetRef[] children;
- if (spreads && node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
- else if (node.type == NET_BRANCH_AGENT) { children = node.agent.practical.auxiliaries; }
- else { return true; }
- if (*count >= DELTA_NET_MAX_READ_NODES || (owners.len && *count >= owners.len)) { return false; }
- if (owners.len) { owners[*count] = value; }
- (*count)++;
- foreach (aux : children)
+ DeltaNetRefStack stack;
+ stack.init(runtime.allocator,
+  runtime.execution ? &delta_net_reserve_execution_workspace : null,
+  runtime.execution ? &delta_net_release_execution_workspace : null, runtime.execution);
+ defer stack.deinit();
+ if (!stack.push(value))
+ { delta_net_fail(runtime, "Container plan could not admit its traversal frontier"); return DELTA_WALK_EXHAUSTED; }
+ // The preadmitted owner array is the exact output capacity; a count-only pass
+ // is bounded by the live metadata credit instead of a literal node quota.
+ usz capacity = owners.len ? owners.len : delta_net_walk_capacity(runtime);
+ while (stack.used)
  {
-  if (!delta_net_plan_containers(net, delta_net_value_at(net, aux), spreads, owners, count, depth + 1))
-  { return false; }
+  NetRef current = stack.items[--stack.used];
+  if (!net.nodes.contains_ref(current)) return DELTA_WALK_INVALID;
+  Node* node = net.nodes.get_ref(current);
+  NetRef[] children;
+  if (spreads && node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
+  else if (node.type == NET_BRANCH_AGENT) { children = node.agent.practical.auxiliaries; }
+  else { continue; }
+  if (*count >= capacity)
+  { delta_net_fail(runtime, "Container plan exceeds the admitted metadata budget"); return DELTA_WALK_EXHAUSTED; }
+  if (owners.len) { owners[*count] = current; }
+  (*count)++;
+  for (usz i = children.len; i > 0; i--)
+  {
+   if (!stack.push(delta_net_value_at(net, children[i - 1])))
+   { delta_net_fail(runtime, "Container plan could not admit its traversal frontier"); return DELTA_WALK_EXHAUSTED; }
+  }
  }
- return true;
+ return DELTA_WALK_COMPLETE;
 }
 
 fn void delta_net_detach_containers(Net* net, NetRef[] owners) @private
@@ -2045,28 +2714,135 @@ fn usz delta_net_erase_container_leaves(Net* net, NetRef[] owners, NetRef[] eras
  return used;
 }
 
-fn mitos::TypeId delta_net_runtime_type(DeltaNetRuntime* runtime, NetRef value, uint span = 0, usz depth = 0)
+// Post-order frame: a child's inferred type is combined at its parent, so the
+// frontier carries per-frame results instead of recursing through C3 frames.
+// `container` records that this frame's own node was a replicator, letting the
+// parent unwrap an interned Spread type exactly as the recursive form did.
+struct DeltaNetTypeFrame
 {
- if (depth >= DELTA_NET_MAX_READ_DEPTH) { delta_net_fail(runtime, "Spread type exceeds its graph depth bound", span); return mitos::TYPE_ID_INVALID; }
- value = delta_net_unwrap(runtime.net, value);
- if (value == INVALID_NET_REF) { delta_net_fail(runtime, "Type inspection requires a reduced value", span); return mitos::TYPE_ID_INVALID; }
- Node* n = runtime.net.nodes.get_ref(value);
- if (n.type != REPLICATOR) { return (mitos::TypeId)n.agent.practical.type_id; }
- mitos::TypeId element = mitos::TYPE_ID_INVALID;
- foreach (aux : n.agent.replicator.auxiliaries)
+	NetRef value;
+	usz child;
+	mitos::TypeId element;
+	mitos::TypeId result;
+	bool container;
+	bool has_element;
+	bool resolved;
+}
+
+struct DeltaNetTypeStack
+{
+	Allocator allocator;
+	DeltaNetTypeFrame[] frames;
+	usz used;
+	usz capacity;
+	DeltaWorkspaceReserve reserve;
+	DeltaWorkspaceRelease release;
+	void* context;
+}
+
+fn bool DeltaNetTypeStack.init(&self, DeltaNetRuntime* runtime)
+{
+	*self = { .allocator = runtime.allocator,
+	 .reserve = runtime.execution ? &delta_net_reserve_execution_workspace : null,
+	 .release = runtime.execution ? &delta_net_release_execution_workspace : null,
+	 .context = runtime.execution };
+	return true;
+}
+
+fn bool DeltaNetTypeStack.push(&self, DeltaNetTypeFrame frame)
+{
+	if (self.used == self.capacity)
+	{
+		usz capacity = self.capacity ? self.capacity * 2 : 4;
+		if (capacity < self.capacity || capacity > (usz)sz::max / (usz)DeltaNetTypeFrame::size) return false;
+		usz bytes = capacity * (usz)DeltaNetTypeFrame::size;
+		usz old_bytes = self.capacity * (usz)DeltaNetTypeFrame::size;
+		if (self.reserve && !self.reserve(bytes, self.context)) return false;
+		DeltaNetTypeFrame[]? allocation = alloc::new_array_try(self.allocator, DeltaNetTypeFrame, (sz)capacity);
+		if (catch allocation)
+		{
+			if (self.release) self.release(bytes, self.context);
+			return false;
+		}
+		DeltaNetTypeFrame[] grown = allocation;
+		for (usz i = 0; i < self.used; i++) grown[i] = self.frames[i];
+		if (self.frames.ptr) alloc::free(self.allocator, self.frames);
+		if (self.release && old_bytes) self.release(old_bytes, self.context);
+		self.frames = grown;
+		self.capacity = capacity;
+	}
+	self.frames[self.used++] = frame;
+	return true;
+}
+
+fn void DeltaNetTypeStack.deinit(&self)
+{
+	if (self.frames.ptr)
+	{
+		alloc::free(self.allocator, self.frames);
+		if (self.release && self.capacity)
+		{ self.release(self.capacity * (usz)DeltaNetTypeFrame::size, self.context); }
+	}
+	*self = {};
+}
+
+fn mitos::TypeId delta_net_runtime_type(DeltaNetRuntime* runtime, NetRef value, uint span = 0)
+{
+ DeltaNetTypeStack stack;
+ stack.init(runtime);
+ defer stack.deinit();
+ if (!stack.push({ .value = value }))
+ { delta_net_fail(runtime, "Spread type inference could not admit its traversal frontier", span); return mitos::TYPE_ID_INVALID; }
+ while (stack.used)
  {
-  NetRef child = delta_net_unwrap(runtime.net, delta_net_value_at(runtime.net, aux));
-  mitos::TypeId current = delta_net_runtime_type(runtime, child, span, depth + 1);
-  if (!current) { return mitos::TYPE_ID_INVALID; }
-  if (runtime.net.nodes.get_ref(child).type == REPLICATOR)
+  DeltaNetTypeFrame* frame = &stack.frames[stack.used - 1];
+  if (frame.resolved)
   {
-   mitos::TypeDescriptor* descriptor = mitos::type_descriptor(&runtime.program.types, current);
-   current = descriptor.arguments[0];
+   mitos::TypeId result = frame.result;
+   bool container = frame.container;
+   stack.used--;
+   if (!stack.used) { return result; }
+   DeltaNetTypeFrame* parent = &stack.frames[stack.used - 1];
+   if (!result) { return mitos::TYPE_ID_INVALID; }
+   if (container)
+   {
+    mitos::TypeDescriptor* descriptor = mitos::type_descriptor(&runtime.program.types, result);
+    result = descriptor.arguments[0];
+   }
+   if (!parent.has_element) { parent.element = result; parent.has_element = true; }
+   else if (parent.element != result)
+   { delta_net_fail(runtime, "spread alternatives must have one concrete element type", span); return mitos::TYPE_ID_INVALID; }
+   continue;
   }
-  if (!element) { element = current; }
-  else if (element != current) { delta_net_fail(runtime, "spread alternatives must have one concrete element type", span); return mitos::TYPE_ID_INVALID; }
+  if (!frame.child)
+  {
+   NetRef current = delta_net_unwrap(runtime.net, frame.value);
+   if (current == INVALID_NET_REF)
+   { delta_net_fail(runtime, "Type inspection requires a reduced value", span); return mitos::TYPE_ID_INVALID; }
+   if (runtime.net.nodes.get_ref(current).type != REPLICATOR)
+   {
+    frame.result = (mitos::TypeId)runtime.net.nodes.get_ref(current).agent.practical.type_id;
+    frame.resolved = true;
+    continue;
+   }
+   frame.container = true;
+  }
+  NetRef current = delta_net_unwrap(runtime.net, frame.value);
+  if (current == INVALID_NET_REF)
+  { delta_net_fail(runtime, "Type inspection requires a reduced value", span); return mitos::TYPE_ID_INVALID; }
+  NetRef[] children = runtime.net.nodes.get_ref(current).agent.replicator.auxiliaries;
+  if (frame.child >= children.len)
+  {
+   frame.result = delta_net_intern_unary(runtime, mitos::TYPE_ID_SPREAD, frame.element, span);
+   frame.resolved = true;
+   continue;
+  }
+  usz index = frame.child++;
+  NetRef child = delta_net_value_at(runtime.net, children[index]);
+  if (!stack.push({ .value = child }))
+  { delta_net_fail(runtime, "Spread type inference could not admit its traversal frontier", span); return mitos::TYPE_ID_INVALID; }
  }
- return delta_net_intern_unary(runtime, mitos::TYPE_ID_SPREAD, element, span);
+ return mitos::TYPE_ID_INVALID;
 }
 
 fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef operation, bool commit)
@@ -2095,16 +2871,21 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  { return delta_net_rule_error(runtime, "Invalid Delta data operand layout", op.span); }
  foreach (aux : p.auxiliaries[:op.arity])
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, aux), &remaining)) { return delta_net_blocked(aux); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, aux));
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, aux); }
  }
  if (op.kind == NET_CONSTRUCT || op.kind == NET_ARRAY_OF || op.kind == NET_GATHER || op.kind == NET_SPREAD)
  {
   foreach (aux : p.auxiliaries[:op.arity])
   {
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (delta_net_has_live_cell(runtime, delta_net_value_at(net, aux), &remaining))
+   usz remaining = delta_net_value_budget(net);
+   DeltaNetCellContainment containment = delta_net_has_live_cell(
+    runtime, delta_net_value_at(net, aux), &remaining);
+   if (containment != DELTA_CELL_ABSENT)
    {
+    // Exhaustion and malformed metadata keep their own recorded diagnostic.
+    if (containment == DELTA_CELL_EXHAUSTED || containment == DELTA_CELL_INVALID)
+    { return delta_net_rule_error(runtime, runtime.diagnostic.message, op.span); }
     String message = op.kind == NET_CONSTRUCT ? "live Cell cannot be embedded in a constructor value"
      : op.kind == NET_ARRAY_OF ? "live Cell cannot be embedded in an Array"
      : op.kind == NET_GATHER ? "gather cannot replicate a live Cell" : "spread cannot replicate a live Cell";
@@ -2153,8 +2934,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
   mitos::DeltaPrimitiveOp primitive = runtime.program.primitives[op.target].operation;
   if (primitive == mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_EQUAL)
   {
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   payload = delta_net_equal(runtime, bare, right, &remaining) ? 1 : 0;
+   payload = delta_net_equal(runtime, bare, right) ? 1 : 0;
    result_type = mitos::TYPE_ID_BOOL;
    if (runtime.failed) { return delta_net_rule_error(runtime, runtime.diagnostic.message); }
   }
@@ -2258,9 +3038,10 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  case NET_GATHER:
   if (op.arity != 1 || net.nodes.get_ref(bare).type != REPLICATOR)
   { return delta_net_rule_error(runtime, "gather strictly requires a spread", op.span); }
-  usz remaining = DELTA_NET_MAX_READ_NODES;
+  usz remaining = delta_net_value_budget(net);
   DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] coordinates @noinit;
-  if (!delta_net_flatten(net, input, coordinates[..], 0, {}, &flat_count, &remaining) || !flat_count)
+  if (delta_net_flatten(runtime, net, input, coordinates[..], 0, {}, &flat_count, &remaining) != DELTA_WALK_COMPLETE
+   || !flat_count)
   { return delta_net_rule_error(runtime, "Gather exceeds its bounded compatible alternative count", op.span); }
   result_kind = ARRAY_AGENT;
   result_arity = flat_count;
@@ -2269,7 +3050,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  if (selected != INVALID_NET_REF) { result_type = delta_net_value_type(net, selected); }
  usz extra = result_kind == REPLICATOR ? op.arity : assignment_count;
  usz discard_count = op.kind == NET_ARRAY_AT ? first.auxiliaries.len : 0;
- if (op.kind == NET_GATHER && !delta_net_container_leaves(net, input, &discard_count))
+ if (op.kind == NET_GATHER && delta_net_container_leaves(runtime, net, input, &discard_count) != DELTA_WALK_COMPLETE)
  { return delta_net_rule_error(runtime, "Gather exceeds its bounded source alternative count", op.span); }
  usz nodes = 2 + (usz)op.arity + extra + discard_count;
  usz ports = 5 + (usz)op.arity + result_arity + 2 * extra + discard_count;
@@ -2283,7 +3064,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
   && selected == INVALID_NET_REF && result_arity != 0;
  if (cleanup_input)
  {
-  if (!delta_net_plan_containers(net, input, op.kind == NET_GATHER, {}, &cleanup_count))
+  if (delta_net_plan_containers(runtime, net, input, op.kind == NET_GATHER, {}, &cleanup_count) != DELTA_WALK_COMPLETE)
   { return delta_net_rule_error(runtime, "Data cleanup exceeds its graph bound"); }
   if (op.kind == NET_ARRAY_AT) { cleanup_count++; }
  }
@@ -2291,7 +3072,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  {
   foreach (aux : p.auxiliaries[first_field:result_arity])
   {
-   if (!delta_net_plan_containers(net, delta_net_value_at(net, aux), false, {}, &cleanup_count))
+   if (delta_net_plan_containers(runtime, net, delta_net_value_at(net, aux), false, {}, &cleanup_count) != DELTA_WALK_COMPLETE)
    { return delta_net_rule_error(runtime, "Field cleanup exceeds its graph bound"); }
   }
  }
@@ -2302,7 +3083,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  usz cleanup_used = 0;
  if (cleanup_input)
  {
-  if (!delta_net_plan_containers(net, input, op.kind == NET_GATHER, cleanup, &cleanup_used))
+  if (delta_net_plan_containers(runtime, net, input, op.kind == NET_GATHER, cleanup, &cleanup_used) != DELTA_WALK_COMPLETE)
   { return delta_net_rule_error(runtime, "Invalid data cleanup plan"); }
   if (op.kind == NET_ARRAY_AT) { cleanup[cleanup_used++] = bare; }
  }
@@ -2310,7 +3091,7 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  {
   foreach (aux : p.auxiliaries[first_field:result_arity])
   {
-   if (!delta_net_plan_containers(net, delta_net_value_at(net, aux), false, cleanup, &cleanup_used))
+   if (delta_net_plan_containers(runtime, net, delta_net_value_at(net, aux), false, cleanup, &cleanup_used) != DELTA_WALK_COMPLETE)
    { return delta_net_rule_error(runtime, "Invalid field cleanup plan"); }
   }
  }
@@ -2326,9 +3107,9 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
  if (op.kind == NET_GATHER)
  {
   usz used = 0;
-  usz remaining = DELTA_NET_MAX_READ_NODES;
+  usz remaining = delta_net_value_budget(net);
   DeltaNetAssignment[DELTA_NET_MAX_ASSIGNMENTS] coordinates @noinit;
-  if (!delta_net_flatten(net, input, coordinates[..], 0, leaves, &used, &remaining))
+  if (delta_net_flatten(runtime, net, input, coordinates[..], 0, leaves, &used, &remaining) != DELTA_WALK_COMPLETE)
   { return delta_net_rule_error(runtime, "Invalid gather graph", op.span); }
   element_type = delta_net_value_type(net, leaves[0]);
   foreach (leaf : leaves)
@@ -2345,11 +3126,26 @@ fn DeltaLeafResult delta_net_data_operation(DeltaNetRuntime* runtime, NetRef ope
   defer alloc::free(runtime.allocator, types);
   foreach (i, aux : p.auxiliaries[:op.arity]) { types[i] = delta_net_value_type(net, delta_net_value_at(net, aux)); }
   mitos::MitosDiagnostic diagnostic;
-  if (!mitos::infer_constructor_instance(&runtime.program.types, constructor.type_constructor, constructor.parameters,
-   constructor.field_patterns, types, &result_type, &diagnostic))
+  mitos::TypeCompatibilityBudget budget = delta_net_type_budget(runtime);
+  // Same span-to-location conversion the annotation path uses; an absent span
+  // stays the default location.
+  mitos::MitosSpan location;
+  if (op.span && op.span <= runtime.program.spans.len) { location = runtime.program.spans[op.span - 1]; }
+  mitos::TypeCompatibilityResult inferred = mitos::infer_constructor_instance(
+   &runtime.program.types, constructor.type_constructor, constructor.parameters,
+   constructor.field_patterns, types, &result_type, &diagnostic, location, &budget);
+  if (inferred != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE)
   {
-   delta_net_fail(runtime, diagnostic.message, op.span); diagnostic.deinit();
-   return delta_net_rule_error(runtime, runtime.diagnostic.message);
+   // Exhaustion is admitted failure with no diagnostic; every other failure
+   // keeps the specific reason the policy recorded.
+   if (inferred == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+   {
+    delta_net_fail(runtime, "Type compatibility budget exhausted", op.span);
+    return delta_net_rule_error(runtime, runtime.diagnostic.message, op.span);
+   }
+   delta_net_fail(runtime, diagnostic.message.len ? diagnostic.message : "Invalid type metadata", op.span);
+   diagnostic.deinit();
+   return delta_net_rule_error(runtime, runtime.diagnostic.message, op.span);
   }
  }
  if (op.kind == NET_TYPE_OF)
@@ -2511,8 +3307,8 @@ fn DeltaLeafResult delta_net_value_rule(Net* net, NetRef incoming, bool commit, 
  }
  foreach (aux : children)
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, aux), &remaining)) { return delta_net_blocked(aux); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, aux));
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, aux); }
  }
  if (node.type == NET_FUNCTION_AGENT)
  {
@@ -2593,74 +3389,191 @@ foreach (i, aux : source.auxiliaries)
  return result;
 }
 
-fn mitos::TypeId delta_net_spread_element_type(DeltaNetRuntime* runtime, NetRef value, usz depth = 0)
+fn mitos::TypeId delta_net_spread_element_type(DeltaNetRuntime* runtime, NetRef value)
 {
- if (depth >= DELTA_NET_MAX_READ_DEPTH)
- { delta_net_fail(runtime, "Spread type exceeds its graph depth bound"); return mitos::TYPE_ID_INVALID; }
- value = delta_net_unwrap(runtime.net, value);
- if (value == INVALID_NET_REF) { delta_net_fail(runtime, "Spread contains an unreduced value"); return mitos::TYPE_ID_INVALID; }
- Node* node = runtime.net.nodes.get_ref(value);
- if (node.type != REPLICATOR)
+ DeltaNetTypeStack stack;
+ stack.init(runtime);
+ defer stack.deinit();
+ if (!stack.push({ .value = value }))
+ { delta_net_fail(runtime, "Spread type inference could not admit its traversal frontier"); return mitos::TYPE_ID_INVALID; }
+ while (stack.used)
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (delta_net_has_live_cell(runtime, value, &remaining))
-  { delta_net_fail(runtime, "spread cannot replicate a live Cell"); return mitos::TYPE_ID_INVALID; }
-  return (mitos::TypeId)node.agent.practical.type_id;
+  DeltaNetTypeFrame* frame = &stack.frames[stack.used - 1];
+  if (frame.resolved)
+  {
+   mitos::TypeId result = frame.result;
+   stack.used--;
+   if (!stack.used) { return result; }
+   DeltaNetTypeFrame* parent = &stack.frames[stack.used - 1];
+   if (!result) { return mitos::TYPE_ID_INVALID; }
+   if (!parent.has_element) { parent.element = result; parent.has_element = true; }
+   else if (parent.element != result)
+   { delta_net_fail(runtime, "spread alternatives must have one concrete element type"); return mitos::TYPE_ID_INVALID; }
+   continue;
+  }
+  if (!frame.child)
+  {
+   NetRef current = delta_net_unwrap(runtime.net, frame.value);
+   if (current == INVALID_NET_REF)
+   { delta_net_fail(runtime, "Spread contains an unreduced value"); return mitos::TYPE_ID_INVALID; }
+   Node* node = runtime.net.nodes.get_ref(current);
+   if (node.type != REPLICATOR)
+   {
+    usz remaining = delta_net_value_budget(runtime.net);
+    DeltaNetCellContainment containment = delta_net_has_live_cell(runtime, current, &remaining);
+    // Exhaustion/invalid metadata already recorded their own diagnostic.
+    if (containment == DELTA_CELL_EXHAUSTED || containment == DELTA_CELL_INVALID)
+    { return mitos::TYPE_ID_INVALID; }
+    if (containment == DELTA_CELL_FOUND)
+    { delta_net_fail(runtime, "spread cannot replicate a live Cell"); return mitos::TYPE_ID_INVALID; }
+    frame.result = (mitos::TypeId)node.agent.practical.type_id;
+    frame.resolved = true;
+    continue;
+   }
+  }
+  NetRef current = delta_net_unwrap(runtime.net, frame.value);
+  if (current == INVALID_NET_REF)
+  { delta_net_fail(runtime, "Spread contains an unreduced value"); return mitos::TYPE_ID_INVALID; }
+  NetRef[] children = runtime.net.nodes.get_ref(current).agent.replicator.auxiliaries;
+  if (frame.child >= children.len)
+  {
+   frame.result = frame.element;
+   frame.resolved = true;
+   continue;
+  }
+  usz index = frame.child++;
+  if (!stack.push({ .value = delta_net_value_at(runtime.net, children[index]) }))
+  { delta_net_fail(runtime, "Spread type inference could not admit its traversal frontier"); return mitos::TYPE_ID_INVALID; }
  }
- mitos::TypeId element;
- foreach (aux : node.agent.replicator.auxiliaries)
- {
-  mitos::TypeId current = delta_net_spread_element_type(runtime, delta_net_value_at(runtime.net, aux), depth + 1);
-  if (!current) { return mitos::TYPE_ID_INVALID; }
-  if (!element) { element = current; }
-  else if (element != current)
-  { delta_net_fail(runtime, "spread alternatives must have one concrete element type"); return mitos::TYPE_ID_INVALID; }
- }
- return element;
+ return mitos::TYPE_ID_INVALID;
 }
 
-fn bool delta_net_has_live_cell(DeltaNetRuntime* runtime, NetRef value, usz* remaining, usz depth = 0)
+// Explicit containment outcome: a saturated frontier or malformed metadata must
+// never be reported as "contains a live Cell".
+enum DeltaNetCellContainment : char
 {
- if (!*remaining || depth >= DELTA_NET_MAX_READ_DEPTH)
- { delta_net_fail(runtime, "Cell containment check exceeds its graph traversal bound"); return true; }
- (*remaining)--;
- if (!delta_net_is_value(runtime.net, value))
- { delta_net_fail(runtime, "Cell containment check requires reduced capture values"); return true; }
- Node* node = runtime.net.nodes.get_ref(value);
- if (node.type == NET_CELL_AGENT || node.type == NET_RESUMPTION_AGENT)
+	DELTA_CELL_ABSENT,
+	DELTA_CELL_FOUND,
+	DELTA_CELL_EXHAUSTED,
+	DELTA_CELL_INVALID,
+}
+
+// Generation-aware visited marks, admitted once per traversal. SlotRef carries
+// the arena slot generation, so a stamp cannot match a different incarnation of
+// a reused slot and the walk becomes O(nodes + edges) instead of revisiting
+// shared subgraphs until the visit budget is gone.
+struct DeltaNetCellVisits
+{
+	Allocator allocator;
+	ulong[] generations;
+	usz capacity;
+	DeltaWorkspaceReserve reserve;
+	DeltaWorkspaceRelease release;
+	void* context;
+}
+
+fn bool DeltaNetCellVisits.init(&self, DeltaNetRuntime* runtime, usz slots)
+{
+	*self = { .allocator = runtime.allocator,
+	 .reserve = runtime.execution ? &delta_net_reserve_execution_workspace : null,
+	 .release = runtime.execution ? &delta_net_release_execution_workspace : null,
+	 .context = runtime.execution };
+	if (!slots) return true;
+	if (slots > (usz)sz::max / (usz)ulong::size) return false;
+	usz bytes = slots * (usz)ulong::size;
+	if (self.reserve && !self.reserve(bytes, self.context)) { *self = {}; return false; }
+	ulong[]? allocation = alloc::new_array_try(self.allocator, ulong, (sz)slots);
+	if (catch allocation)
+	{
+		if (self.release) self.release(bytes, self.context);
+		*self = {};
+		return false;
+	}
+	self.generations = allocation;
+	self.capacity = slots;
+	for (usz i = 0; i < slots; i++) self.generations[i] = 0;
+	return true;
+}
+
+fn bool DeltaNetCellVisits.mark(&self, NetRef reference)
+{
+	if (reference.id >= self.capacity) return false;
+	ulong stamp = reference.generation + 1;
+	if (self.generations[reference.id] == stamp) return true;
+	self.generations[reference.id] = stamp;
+	return false;
+}
+
+fn void DeltaNetCellVisits.deinit(&self)
+{
+	if (self.generations.ptr)
+	{
+		alloc::free(self.allocator, self.generations);
+		if (self.release && self.capacity)
+		{ self.release(self.capacity * (usz)ulong::size, self.context); }
+	}
+	*self = {};
+}
+
+fn DeltaNetCellContainment delta_net_has_live_cell(DeltaNetRuntime* runtime, NetRef value, usz* remaining)
+{
+ DeltaNetCellVisits visits;
+ if (!visits.init(runtime, (usz)runtime.net.nodes.next_id))
+ { delta_net_fail(runtime, "Cell containment check could not admit its visited marks"); return DELTA_CELL_EXHAUSTED; }
+ defer visits.deinit();
+ DeltaNetRefStack stack;
+ stack.init(runtime.allocator,
+  runtime.execution ? &delta_net_reserve_execution_workspace : null,
+  runtime.execution ? &delta_net_release_execution_workspace : null, runtime.execution);
+ defer stack.deinit();
+ if (!stack.push(value))
+ { delta_net_fail(runtime, "Cell containment check could not admit its traversal frontier"); return DELTA_CELL_EXHAUSTED; }
+ while (stack.used)
  {
-  DeltaNetAuthority* authority = delta_net_authority(runtime, value);
-  if (!authority || authority.state == NET_AUTH_RELEASED)
-  { delta_net_fail(runtime, "Affine containment encountered an unauthenticated effect authority"); return true; }
-  if (authority.state != NET_AUTH_LIVE) { return false; }
-  if (node.type == NET_CELL_AGENT) { return true; }
-  if (!authority.multi)
-  { delta_net_fail(runtime, "one-shot resumption cannot cross an implicit affine boundary"); return true; }
-  return false;
- }
- NetRef[] children;
- if (node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
- else
- {
-  switch (node.type)
+  NetRef current = stack.items[--stack.used];
+  if (visits.mark(current)) { continue; }
+  if (!*remaining)
+  { delta_net_fail(runtime, "Cell containment check exceeds its graph traversal bound"); return DELTA_CELL_EXHAUSTED; }
+  (*remaining)--;
+  if (!delta_net_is_value(runtime.net, current))
+  { delta_net_fail(runtime, "Cell containment check requires reduced capture values"); return DELTA_CELL_INVALID; }
+  Node* node = runtime.net.nodes.get_ref(current);
+  if (node.type == NET_CELL_AGENT || node.type == NET_RESUMPTION_AGENT)
   {
-  case CONSTRUCTOR_AGENT:
-  case ARRAY_AGENT:
-  case NET_ITERATION_CURSOR_AGENT:
-  case NET_BRANCH_AGENT: children = node.agent.practical.auxiliaries;
-  case NET_FUNCTION_AGENT:
-   // Control closures retain lexical wires in their executable Fan body;
-   // only source lambdas expose every capture as a leading argument.
-   if (delta_net_effect_captures_affine(runtime, node.agent.practical.auxiliaries[0])) { return true; }
-   children = node.agent.practical.auxiliaries[1..];
-  default: return false;
+   DeltaNetAuthority* authority = delta_net_authority(runtime, current);
+   if (!authority || authority.state == NET_AUTH_RELEASED)
+   { delta_net_fail(runtime, "Affine containment encountered an unauthenticated effect authority"); return DELTA_CELL_INVALID; }
+   if (authority.state != NET_AUTH_LIVE) { continue; }
+   if (node.type == NET_CELL_AGENT) { return DELTA_CELL_FOUND; }
+   if (!authority.multi)
+   { delta_net_fail(runtime, "one-shot resumption cannot cross an implicit affine boundary"); return DELTA_CELL_INVALID; }
+   continue;
+  }
+  NetRef[] children;
+  if (node.type == REPLICATOR) { children = node.agent.replicator.auxiliaries; }
+  else
+  {
+   switch (node.type)
+   {
+   case CONSTRUCTOR_AGENT:
+   case ARRAY_AGENT:
+   case NET_ITERATION_CURSOR_AGENT:
+   case NET_BRANCH_AGENT: children = node.agent.practical.auxiliaries;
+   case NET_FUNCTION_AGENT:
+    // Control closures retain lexical wires in their executable Fan body;
+    // only source lambdas expose every capture as a leading argument.
+    if (delta_net_effect_captures_affine(runtime, node.agent.practical.auxiliaries[0])) { return DELTA_CELL_FOUND; }
+    children = node.agent.practical.auxiliaries[1..];
+   default: continue;
+   }
+  }
+  foreach (aux : children)
+  {
+   if (!stack.push(delta_net_value_at(runtime.net, aux)))
+   { delta_net_fail(runtime, "Cell containment check could not admit its traversal frontier"); return DELTA_CELL_EXHAUSTED; }
   }
  }
- foreach (aux : children)
- {
-  if (delta_net_has_live_cell(runtime, delta_net_value_at(runtime.net, aux), remaining, depth + 1)) { return true; }
- }
- return false;
+ return DELTA_CELL_ABSENT;
 }
 
 struct DeltaNetFunctionLiftBranch
@@ -2692,8 +3605,8 @@ fn DeltaLeafResult delta_net_function_lift(DeltaNetRuntime* runtime, NetRef func
  foreach (i, aux : p.auxiliaries[1..])
  {
   NetRef value = delta_net_value_at(net, aux);
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, value, &remaining)) { return delta_net_blocked(aux); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, aux); }
   int compatible = delta_net_collect_assignments(net, value, common[..], &common_count);
   if (compatible <= 0)
   { return delta_net_rule_error(runtime, compatible == 0 ? "Function captures have incompatible spread assignments"
@@ -2719,7 +3632,7 @@ fn DeltaLeafResult delta_net_function_lift(DeltaNetRuntime* runtime, NetRef func
  if (!count) { return delta_net_rule_error(runtime, "Function captures contain no compatible alternatives", signature.span); }
  if (count > 1)
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
+  usz remaining = delta_net_value_budget(net);
   if (delta_net_has_live_cell(runtime, function, &remaining))
   { return delta_net_rule_error(runtime, "live Cell cannot be duplicated by function capture lifting", signature.span); }
  }
@@ -2738,7 +3651,7 @@ fn DeltaLeafResult delta_net_function_lift(DeltaNetRuntime* runtime, NetRef func
  if (!commit) { return result; }
  NetRef input = delta_net_value_at(net, p.auxiliaries[position]);
  usz cleanup_count = 0;
- if (!delta_net_plan_containers(net, input, false, {}, &cleanup_count))
+ if (delta_net_plan_containers(runtime, net, input, false, {}, &cleanup_count) != DELTA_WALK_COMPLETE)
  { return delta_net_rule_error(runtime, "Function cleanup exceeds its graph bound"); }
  cleanup_count++;
  DeltaNetStage stage;
@@ -2805,7 +3718,7 @@ fn DeltaLeafResult delta_net_function_lift(DeltaNetRuntime* runtime, NetRef func
  { return delta_net_rule_error(runtime, "Could not reserve function capture lift wires", signature.span); }
  NetRef[] cleanup = stage.nodes[nodes:cleanup_count];
  usz cleanup_used = 0;
- if (!delta_net_plan_containers(net, input, false, cleanup, &cleanup_used))
+ if (delta_net_plan_containers(runtime, net, input, false, cleanup, &cleanup_used) != DELTA_WALK_COMPLETE)
  { return delta_net_rule_error(runtime, "Invalid function cleanup plan"); }
  cleanup[cleanup_used] = spread;
  foreach (i, share : shares)

@@ -18,8 +18,7 @@ fn NetRef admission_ready_generic(DeltaNetExecution* execution, String name) @pr
    bool ready = true;
    foreach (port : node.agent.practical.auxiliaries[:operation.arity])
    {
-    usz remaining = DELTA_NET_MAX_READ_NODES;
-    if (!delta_net_ready(&execution.net, delta_net_value_at(&execution.net, port), &remaining))
+    if (delta_net_ready(&execution.runtime, delta_net_value_at(&execution.net, port)) != DELTA_NET_READY)
     { ready = false; break; }
    }
    if (ready) { return execution.net.nodes.generation_ref(id); }
@@ -133,8 +132,11 @@ fn void runtime_formatted_diagnostics_require_exact_credit() @test
   }
   else
   {
-   assert(!mitos::validate_runtime_annotation(&execution.runtime.program.types,
-    mitos::TYPE_ID_STRING, mitos::TYPE_ID_I64, &annotation));
+   mitos::TypeCompatibilityBudget compatibility_budget =
+    mitos::type_compatibility_budget(&execution.runtime.program.types);
+   assert(mitos::validate_runtime_annotation(&execution.runtime.program.types,
+    mitos::TYPE_ID_STRING, mitos::TYPE_ID_I64, &annotation,
+    {}, &compatibility_budget) == mitos::TypeCompatibilityResult.TYPE_MISMATCH);
   }
   defer oracle.deinit();
   defer annotation.deinit();

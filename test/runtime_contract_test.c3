@@ -3431,10 +3431,15 @@ end
 	assert(mitos::intern_type(
 		&types.registry, child, i64_arguments[..], &child_i64
 	));
-	assert(mitos::type_is_subtype(&types.registry, child_i64, parent_i64));
-	assert(!mitos::type_is_subtype(
-		&types.registry, child_i64, parent_bool
-	));
+	mitos::TypeCompatibilityBudget compatibility_budget =
+		mitos::type_compatibility_budget(&types.registry);
+	assert(mitos::type_is_subtype(
+		&types.registry, child_i64, parent_i64, &compatibility_budget
+	) == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE);
+	compatibility_budget = mitos::type_compatibility_budget(&types.registry);
+	assert(mitos::type_is_subtype(
+		&types.registry, child_i64, parent_bool, &compatibility_budget
+	) == mitos::TypeCompatibilityResult.TYPE_MISMATCH);
 	types.deinit();
 	parsed.deinit();
 	assert_net_and_native_result(source, "1");

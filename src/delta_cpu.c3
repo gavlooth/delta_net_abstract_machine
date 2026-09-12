@@ -145,8 +145,9 @@ struct DeltaCpuPool @private
  Atomic{ulong} overlaps;
  // lanes[workers.len] is the coordinator slot; worker i owns lanes[i].
  // Indices are fixed (never thread ids): worker 0 is never the coordinator.
- DeltaCpuLaneCounters[257] lanes;
- uint service_turn;
+	DeltaCpuLaneCounters[DELTA_CPU_MAX_WORKERS + 1] lanes;
+	// Lane capacity is derived from the configured worker maximum; there is no
+	// rotating service state hidden in the pool.
  // GP-F02 worker-local work bags. Each bag is a bounded FIFO of indices into
  // pool.jobs: the descriptors themselves stay in the pool's admitted job
  // array, so a bag queues owned descriptors rather than unleased graph
@@ -567,9 +568,6 @@ fn int delta_cpu_wave(DeltaCpuPool* pool, DeltaReductionConfig* config,
  // The join barrier has retired every worker's graph observation.
  delta_serial_coordinator_begin(pool.net);
  pool.lanes[pool.workers.len].waves_coordinated++;
- // Rotate the coordinator service turn so growing a batch cannot enlarge the
- // coordinator fairness interval between admin rules, preparations and waves.
- pool.service_turn = (pool.service_turn + 1) % 3;
  foreach (&job : pool.jobs[:pool.count])
  {
   delta_cpu_release(pool.net, job);

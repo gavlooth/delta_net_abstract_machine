@@ -619,8 +619,9 @@ fn DeltaLeafResult delta_net_demand_rule(DeltaNetRuntime* runtime, NetRef refere
  if (demand.auxiliaries.len != 1)
  { return delta_net_rule_error(runtime, "malformed executable demand boundary"); }
  NetRef value = delta_net_value_at(net, demand.principal);
- usz remaining = DELTA_NET_MAX_READ_NODES;
- if (!delta_net_ready(net, value, &remaining)) { return delta_net_blocked(demand.principal); }
+ DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+ if (readiness != DELTA_NET_READY)
+ { return delta_net_readiness_leaf(runtime, readiness, demand.principal); }
  if (commit)
  {
   splice(net, demand.principal, demand.auxiliaries[0]);
@@ -658,9 +659,17 @@ fn bool delta_net_bind_function_types(DeltaNetRuntime* runtime, NetRef function,
  foreach (index, &pattern : signature.parameters)
  {
   String conflict;
-  if (!mitos::unify_method_pattern(&runtime.program.types, pattern, actual[index],
-   bindings, binding_count, &conflict))
+  mitos::TypeCompatibilityBudget compatibility_budget =
+   delta_net_type_budget(runtime);
+  mitos::TypeCompatibilityResult matched = mitos::unify_method_pattern(
+   &runtime.program.types, pattern, actual[index],
+   bindings, binding_count, &conflict, &compatibility_budget);
+  if (matched != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE)
   {
+   if (matched == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+   { delta_net_fail(runtime, "Function argument type compatibility budget exhausted", span); return false; }
+   if (matched == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+   { delta_net_fail(runtime, "Function argument type metadata is invalid", span); return false; }
    if (pattern.kind == mitos::MethodTypePatternKind.METHOD_PATTERN_EXACT)
    { return delta_net_assert_type(runtime, actual[index], pattern.type_id, span); }
    delta_net_fail(runtime, "Function argument does not satisfy its declared type pattern", span);
@@ -697,8 +706,9 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
  { return delta_net_rule_error(runtime, "malformed executable application operands", span); }
  foreach (port : operation.auxiliaries)
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, port), &remaining)) { return delta_net_blocked(port); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, port));
+  if (readiness != DELTA_NET_READY)
+  { return delta_net_readiness_leaf(runtime, readiness, port); }
  }
  NetRef wrapped = delta_net_value_at(net, operation.auxiliaries[0]);
  NetRef function = delta_net_unwrap(net, wrapped);
@@ -800,14 +810,34 @@ fn DeltaLeafResult delta_net_call_rule(DeltaNetRuntime* runtime, NetRef referenc
    && visited_tail_contract_count++ < redundant_tail_contracts.len
    && redundant_tail_contract_count < redundant_tail_contracts.len)
   {
-   PracticalAgent* pending = &net.nodes.get_ref(cursor).agent.practical;
    NetRef pending_assertion = delta_net_tail_assertion_body(runtime, cursor);
+   if (pending_assertion == INVALID_NET_REF || !net.nodes.contains_ref(pending_assertion))
+   { return delta_net_rule_error(runtime, "Invalid tail assertion contract", span); }
+   PracticalAgent* contract = &net.nodes.get_ref(pending_assertion).agent.practical;
+   DeltaNetOperation* contract_metadata = &runtime.image.operations[contract.descriptor];
+   mitos::TypeId expected = contract.payload > 0
+    ? (mitos::TypeId)contract.payload : contract_metadata.type_id;
    NetRef downstream = delta_net_value_at(net,
     net.nodes.get_ref(pending_assertion).agent.practical.auxiliaries[1]);
-   if (mitos::type_is_subtype(&runtime.program.types,
-    result_type, (mitos::TypeId)pending.payload)
+   // An unresolved contract cannot be proven redundant. Keep it for the
+   // ordinary return boundary instead of asking subtyping about a missing id.
+   if (!expected)
+   {
+    cursor = delta_net_tagged_tail_continuation(runtime, downstream);
+    continue;
+   }
+   mitos::TypeCompatibilityBudget budget =
+    delta_net_type_budget(runtime);
+   mitos::TypeCompatibilityResult compatibility = mitos::type_is_subtype(
+    &runtime.program.types, result_type, expected, &budget);
+   if (compatibility == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+   { delta_net_fail(runtime, "Type compatibility budget exhausted"); }
+   else if (compatibility == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+   { delta_net_fail(runtime, "Invalid type metadata"); }
+   if (compatibility == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE
     && delta_net_tail_assignments_equal(runtime, cursor, result_assignments[:coordinates]))
    { redundant_tail_contracts[redundant_tail_contract_count++] = cursor; }
+   if (runtime.failed) return delta_net_rule_error(runtime, runtime.diagnostic.message, span);
    cursor = delta_net_tagged_tail_continuation(runtime, downstream);
   }
  }
@@ -932,17 +962,18 @@ fn DeltaLeafResult delta_net_generic_rule(DeltaNetRuntime* runtime, NetRef refer
  PracticalAgent* operation = &net.nodes.get_ref(reference).agent.practical;
  DeltaNetOperation metadata = runtime.image.operations[operation.descriptor];
  uint span = metadata.span ? metadata.span : operation.semantic_id;
- if (metadata.internal || metadata.arity > 256 || operation.auxiliaries.len != (sz)metadata.arity + 2
+ if (metadata.internal || metadata.arity > (usz)mitos::MITOS_MAX_PARAMETERS || operation.auxiliaries.len != (sz)metadata.arity + 2
   || metadata.target >= (usz)runtime.program.methods.generics.len())
  { return delta_net_rule_error(runtime, "invalid executable generic-call layout", span); }
  DeltaLeafResult lifted = delta_net_lift_rule(runtime, reference, commit);
  if (lifted.status != DELTA_LEAF_BLOCKED || lifted.demand_port != INVALID_NET_REF) { return lifted; }
- mitos::TypeId[256] actual;
+ mitos::TypeId[mitos::MITOS_MAX_PARAMETERS] actual;
  foreach (index, port : operation.auxiliaries[:(sz)metadata.arity])
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
   NetRef value = delta_net_value_at(net, port);
-  if (!delta_net_ready(net, value, &remaining)) { return delta_net_blocked(port); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+  if (readiness != DELTA_NET_READY)
+  { return delta_net_readiness_leaf(runtime, readiness, port); }
   actual[index] = delta_net_value_type(net, value);
  }
  mitos::GenericFunction* generic = &runtime.program.methods.generics[(sz)metadata.target];
@@ -1025,8 +1056,9 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  if (lifted.status != DELTA_LEAF_BLOCKED || lifted.demand_port != INVALID_NET_REF) { return lifted; }
  foreach (port : operation.auxiliaries)
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, port), &remaining)) { return delta_net_blocked(port); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, port));
+  if (readiness != DELTA_NET_READY)
+  { return delta_net_readiness_leaf(runtime, readiness, port); }
  }
  NetRef wrapped = delta_net_value_at(net, operation.auxiliaries[0]);
  NetRef value = delta_net_unwrap(net, wrapped);
@@ -1133,52 +1165,78 @@ fn DeltaLeafResult delta_net_match_rule(DeltaNetRuntime* runtime, NetRef referen
  return result;
 }
 
+fn bool delta_net_readiness_defer(DeltaNetRuntime* runtime, NetRef value) @private
+{
+	DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+	if (readiness == DELTA_NET_READY) return true;
+	if (readiness == DELTA_NET_BLOCKED) return false;
+	if (readiness == DELTA_NET_RESOURCE_EXHAUSTED)
+	{ delta_net_fail(runtime, "Delta value traversal metadata exhausted"); }
+	else { delta_net_fail(runtime, "Invalid Delta value graph"); }
+	return false;
+}
+
+fn bool delta_net_preparable_value(DeltaNetRuntime* runtime, NetRef reference) @private
+{
+ Net* net = runtime.net;
+ if (!net.nodes.contains_ref(reference)) return false;
+ AgentType root_type = net.nodes.get_ref(reference).type;
+ if (root_type == I64_AGENT || root_type == STRING_AGENT || root_type == TYPE_VALUE_AGENT)
+ { return true; }
+ DeltaNetTraversal traversal;
+ if (!traversal.init(runtime, 1)) { delta_net_fail(runtime, "Preparation metadata exhausted"); return false; }
+ defer traversal.deinit();
+ traversal.frames[0] = { .value = reference };
+ traversal.used = 1;
+ while (traversal.used)
+ {
+  DeltaNetTraversalFrame* frame = &traversal.frames[traversal.used - 1];
+  if (!net.nodes.contains_ref(frame.value)) return false;
+  Node* node = net.nodes.get_ref(frame.value);
+  NetRef[] children;
+  switch (node.type)
+  {
+   case I64_AGENT:
+   case STRING_AGENT:
+   case TYPE_VALUE_AGENT:
+    traversal.used--;
+    continue;
+   case NET_FUNCTION_AGENT:
+    PracticalAgent* function = &node.agent.practical;
+    if (function.descriptor >= runtime.image.signatures.len
+     || function.text.len || function.storage != mitos_storage::INVALID_STORAGE_HANDLE
+     || (!function.effect_epoch && runtime.next_origin == ulong::max)) return false;
+    DeltaNetSignature* signature = &runtime.image.signatures[function.descriptor];
+    mitos::TypeDescriptor* type = mitos::type_descriptor(&runtime.program.types,
+     (mitos::TypeId)function.type_id);
+    if (!type || type.kind != mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+     || signature.effects.required.len || signature.effects.has_tail
+     || signature.type_variables.len || signature.captured_type_variables.len
+     || function.auxiliaries.len != 1 + (sz)signature.lexical_captures) return false;
+    foreach (&authority : runtime.effects.authorities[:runtime.effects.used])
+     if (authority.state == NET_AUTH_LIVE) return false;
+    children = function.auxiliaries[1..];
+   case ARRAY_AGENT:
+   case CONSTRUCTOR_AGENT:
+    children = node.agent.practical.auxiliaries;
+   default: return false;
+  }
+  if (frame.child == children.len) { traversal.used--; continue; }
+  NetRef child = delta_net_value_at(net, children[frame.child++]);
+  foreach (&ancestor : traversal.frames[:traversal.used])
+   if (ancestor.value == child) return false;
+  if (traversal.used == traversal.frames.len
+   && !traversal.grow((usz)traversal.frames.len * 2))
+  { delta_net_fail(runtime, "Preparation metadata exhausted"); return false; }
+  traversal.frames[traversal.used++] = { .value = child };
+ }
+ return true;
+}
+
 // Off-order discovery must prove that the actual rule either names a demand or
 // cannot raise a semantic error. Never invoke an error-publishing probe merely
 // to discover whether it was safe. Structural preparation copies immutable
 // data and proven closed callables, never live resource authority.
-fn bool delta_net_preparable_value(DeltaNetRuntime* runtime, NetRef reference, usz* remaining, usz depth = 0) @private
-{
- Net* net = runtime.net;
- if (!*remaining || depth >= 256 || !net.nodes.contains_ref(reference)) return false;
- (*remaining)--;
- Node* node = net.nodes.get_ref(reference);
- switch (node.type)
- {
-  case I64_AGENT:
-  case STRING_AGENT:
-  case TYPE_VALUE_AGENT: return true;
-  case NET_FUNCTION_AGENT:
-   PracticalAgent* function = &node.agent.practical;
-   if (function.descriptor >= runtime.image.signatures.len
-    || function.text.len || function.storage != mitos_storage::INVALID_STORAGE_HANDLE
-    || (!function.effect_epoch && runtime.next_origin == ulong::max)) return false;
-   DeltaNetSignature* signature = &runtime.image.signatures[function.descriptor];
-   mitos::TypeDescriptor* type = mitos::type_descriptor(&runtime.program.types,
-    (mitos::TypeId)function.type_id);
-   if (!type || type.kind != mitos::TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE
-    || signature.effects.required.len || signature.effects.has_tail
-    || signature.type_variables.len || signature.captured_type_variables.len
-    || function.auxiliaries.len != 1 + (sz)signature.lexical_captures) return false;
-   // Control closures can retain authority in their Fan body, not just in
-   // explicit captures. Do not traverse or speculate through that body.
-   foreach (&authority : runtime.effects.authorities[:runtime.effects.used])
-    if (authority.state == NET_AUTH_LIVE) return false;
-   foreach (capture : function.auxiliaries[1..])
-    if (!delta_net_preparable_value(runtime, delta_net_value_at(net, capture), remaining, depth + 1))
-    { return false; }
-   return true;
-  case ARRAY_AGENT:
-  case CONSTRUCTOR_AGENT:
-   foreach (field : node.agent.practical.auxiliaries)
-   {
-    if (!delta_net_preparable_value(runtime, delta_net_value_at(net, field), remaining, depth + 1))
-    { return false; }
-   }
-   return true;
-  default: return false;
- }
-}
 
 fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
 {
@@ -1257,25 +1315,34 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
  if (metadata.kind == NET_PERFORM) { return delta_host_prepare(runtime, port.node_id, true); }
  if (metadata.kind == NET_GENERIC_CALL)
  {
-  if (metadata.internal || metadata.arity > 256
+  if (metadata.internal || metadata.arity > (usz)mitos::MITOS_MAX_PARAMETERS
    || operation.auxiliaries.len != (sz)metadata.arity + 2
    || metadata.target >= (usz)runtime.program.methods.generics.len()) return false;
-  mitos::TypeId[256] actual;
+  mitos::TypeId[mitos::MITOS_MAX_PARAMETERS] actual;
   foreach (index, argument : operation.auxiliaries[:(sz)metadata.arity])
   {
    NetRef value = delta_net_value_at(net, argument);
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   // Lifting checks readiness in this order. Earlier admitted values are bare,
-   // so follow this real dependency before attempting dispatch or publication.
-   if (!delta_net_ready(net, value, &remaining)) return true;
-   remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_preparable_value(runtime, value, &remaining)) return false;
+   if (!delta_net_readiness_defer(runtime, value))
+   { return runtime.failed ? false : true; }
+   if (!delta_net_preparable_value(runtime, value)) return false;
+   // Readiness was admitted above; do not rediscover through a depth cap.
    actual[index] = delta_net_value_type(net, value);
+   // A ready spread/carrier is not a concrete dispatch key. Let the canonical
+   // sharing/lifting path expose a single typed argument before selection.
+   if (!actual[index]) return false;
   }
-  mitos::GenericFunction* generic = &runtime.program.methods.generics[(sz)metadata.target];
+  mitos::GenericFunction* generic =
+   &runtime.program.methods.generics[(sz)metadata.target];
   mitos::DispatchSelection selected = mitos::select_method(&runtime.program.methods,
    &runtime.program.types, actual[:(sz)metadata.arity], &generic.key);
-  if (selected.status != mitos::DispatchSelectionStatus.DISPATCH_MATCHED) return false;
+  if (selected.status != mitos::DispatchSelectionStatus.DISPATCH_MATCHED)
+  {
+   if (selected.status == mitos::DispatchSelectionStatus.DISPATCH_RESOURCE_EXHAUSTED)
+   { delta_net_fail(runtime, "Dispatch metadata budget exhausted"); }
+   else if (selected.status == mitos::DispatchSelectionStatus.DISPATCH_INVALID_METADATA)
+   { delta_net_fail(runtime, "Invalid dispatch metadata"); }
+   return false;
+  }
   usz function = generic.methods[(sz)selected.method_index].function_index;
   foreach (&method : runtime.image.methods)
   {
@@ -1294,8 +1361,9 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   // nominal fields. Following an actual blocked operand cannot raise either.
   foreach (argument : operation.auxiliaries[:metadata.arity])
   {
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_ready(net, delta_net_value_at(net, argument), &remaining)) return true;
+   NetRef value = delta_net_value_at(net, argument);
+   if (!delta_net_readiness_defer(runtime, value))
+   { return runtime.failed ? false : true; }
   }
   if (metadata.target >= runtime.program.constructors.len) return false;
   mitos::DeltaConstructorDescriptor* constructor = &runtime.program.constructors[metadata.target];
@@ -1304,10 +1372,20 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   foreach (index, argument : operation.auxiliaries[:metadata.arity])
   {
    NetRef value = delta_net_value_at(net, argument);
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_preparable_value(runtime, value, &remaining)
-    || !mitos::type_is_subtype(&runtime.program.types,
-     delta_net_value_type(net, value), constructor.field_types[index])) return false;
+   if (!delta_net_preparable_value(runtime, value)) return false;
+   mitos::TypeId actual = delta_net_value_type(net, value);
+   if (!actual || !constructor.field_types[index]) return false;
+   mitos::TypeCompatibilityBudget budget =
+    delta_net_type_budget(runtime);
+   mitos::TypeCompatibilityResult compatibility = mitos::type_is_subtype(
+    &runtime.program.types, actual,
+    constructor.field_types[index], &budget);
+   if (compatibility == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) continue;
+   if (compatibility == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+   { delta_net_fail(runtime, "Type compatibility budget exhausted"); }
+   else if (compatibility == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+   { delta_net_fail(runtime, "Invalid type metadata"); }
+   return false;
   }
   return true;
  }
@@ -1329,10 +1407,10 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   foreach (argument : operation.auxiliaries)
   {
    NetRef value = delta_net_value_at(net, argument);
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   // Earlier operands are bare, so lifting cannot publish an assignment error
-   // before this actual demand. Recheck eligibility once it becomes ready.
-   if (!delta_net_ready(net, value, &remaining)) return true;
+   // Earlier operands are bare, so lifting cannot publish an assignment
+   // error before this actual demand. Recheck eligibility once it is ready.
+   if (!delta_net_readiness_defer(runtime, value))
+   { return runtime.failed ? false : true; }
    if (!net.nodes.contains_ref(value) || net.nodes.get_ref(value).type == REPLICATOR
     || net.nodes.get_ref(value).type == NET_BRANCH_AGENT) return false;
   }
@@ -1359,19 +1437,31 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   // admission is reconsidered after it reduces, before any semantic work.
   foreach (argument : operation.auxiliaries[:metadata.arity])
   {
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_ready(net, delta_net_value_at(net, argument), &remaining)) { return true; }
+   if (!delta_net_readiness_defer(runtime,
+    delta_net_value_at(net, argument)))
+   { return runtime.failed ? false : true; }
   }
-  NetRef value = delta_net_value_at(net, operation.auxiliaries[0]);
-  Node* first = net.nodes.get_ref(value);
   if (metadata.kind != NET_PRIMITIVE)
   {
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_preparable_value(runtime, value, &remaining)) { return false; }
-   return metadata.kind == NET_RETURN
-    || mitos::type_is_subtype(&runtime.program.types, delta_net_value_type(net, value),
-     operation.payload > 0 ? (mitos::TypeId)operation.payload : metadata.type_id);
+   NetRef value = delta_net_value_at(net, operation.auxiliaries[0]);
+   if (!delta_net_preparable_value(runtime, value)) return false;
+   if (metadata.kind == NET_RETURN) return true;
+   mitos::TypeId actual = delta_net_value_type(net, value);
+   mitos::TypeId expected = operation.payload > 0
+    ? (mitos::TypeId)operation.payload : metadata.type_id;
+   if (!actual || !expected) return false;
+   mitos::TypeCompatibilityBudget budget =
+    delta_net_type_budget(runtime);
+   mitos::TypeCompatibilityResult compatibility = mitos::type_is_subtype(
+    &runtime.program.types, actual, expected, &budget);
+   if (compatibility == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) return true;
+   if (compatibility == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+   { delta_net_fail(runtime, "Type compatibility budget exhausted"); }
+   else if (compatibility == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+   { delta_net_fail(runtime, "Invalid type metadata"); }
+   return false;
   }
+  Node* first = net.nodes.get_ref(delta_net_value_at(net, operation.auxiliaries[0]));
   // Bare scalar operands have no spread assignments, callable authority or
   // recursive equality walk. Reuse the primitive rule's concrete error
   // preconditions; the rule itself remains the sole arithmetic evaluator.
@@ -1412,17 +1502,27 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
  NetRef function = delta_net_value_at(net, operation.auxiliaries[0]);
  // The first callable operand is demanded before either lifting or signature
  // validation. Following that blocked dependency does not invoke its result.
- usz callable_remaining = DELTA_NET_MAX_READ_NODES;
- if (!delta_net_ready(net, function, &callable_remaining)) { return true; }
+ DeltaNetReadiness callable_readiness = delta_net_ready(runtime, function);
+ if (callable_readiness != DELTA_NET_READY)
+ {
+  if (callable_readiness == DELTA_NET_BLOCKED) return true;
+  delta_net_fail(runtime, callable_readiness == DELTA_NET_RESOURCE_EXHAUSTED
+   ? "Delta value traversal metadata exhausted" : "Invalid Delta value graph");
+  return false;
+ }
  if (metadata.internal || metadata.kind == NET_INVOKE)
  {
   foreach (argument : operation.auxiliaries[1..])
   {
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_ready(net, delta_net_value_at(net, argument), &remaining)) { return true; }
+   DeltaNetReadiness readiness =
+    delta_net_ready(runtime, delta_net_value_at(net, argument));
+   if (readiness == DELTA_NET_READY) continue;
+   if (readiness == DELTA_NET_BLOCKED) return true;
+   delta_net_fail(runtime, readiness == DELTA_NET_RESOURCE_EXHAUSTED
+    ? "Delta value traversal metadata exhausted" : "Invalid Delta value graph");
+   return false;
   }
  }
- // Observable wrappers need provenance checks; they are not structural prep.
  if (!net.nodes.contains_ref(function) || net.nodes.get_ref(function).type != NET_FUNCTION_AGENT) { return false; }
  PracticalAgent* box = &net.nodes.get_ref(function).agent.practical;
  if (box.descriptor >= runtime.image.signatures.len) { return false; }
@@ -1434,23 +1534,40 @@ fn bool delta_net_prepare_leaf(Net* net, NetRef incoming, void* context)
   || signature.effects.required.len || signature.effects.has_tail
   || (signature.result.kind != mitos::MethodTypePatternKind.METHOD_PATTERN_ANY
    && (signature.result.kind != mitos::MethodTypePatternKind.METHOD_PATTERN_EXACT
-    || !mitos::type_id_is_valid(&runtime.program.types, signature.result.type_id)))) { return false; }
+    || !mitos::type_id_is_valid(&runtime.program.types, signature.result.type_id)))) return false;
  foreach (index, &parameter : signature.parameters)
  {
   if (parameter.kind == mitos::MethodTypePatternKind.METHOD_PATTERN_ANY) { continue; }
   if (parameter.kind != mitos::MethodTypePatternKind.METHOD_PATTERN_EXACT) { return false; }
   NetRef value = delta_net_value_at(net, operation.auxiliaries[index + 1]);
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, value, &remaining) || !net.nodes.contains_ref(value)) { return false; }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+  if (readiness != DELTA_NET_READY)
+  {
+   if (readiness != DELTA_NET_BLOCKED)
+   { delta_net_fail(runtime, readiness == DELTA_NET_RESOURCE_EXHAUSTED
+    ? "Delta value traversal metadata exhausted" : "Invalid Delta value graph"); }
+   return false;
+  }
+  if (!net.nodes.contains_ref(value)) return false;
   Node* argument = net.nodes.get_ref(value);
-  if (!is_practical_agent_type(argument.type)
-   || !mitos::type_is_subtype(&runtime.program.types,
-    (mitos::TypeId)argument.agent.practical.type_id, parameter.type_id)) { return false; }
+  if (!is_practical_agent_type(argument.type)) return false;
+  if (!argument.agent.practical.type_id || !parameter.type_id) return false;
+  mitos::TypeCompatibilityBudget budget =
+   delta_net_type_budget(runtime);
+  mitos::TypeCompatibilityResult compatibility = mitos::type_is_subtype(
+   &runtime.program.types, (mitos::TypeId)argument.agent.practical.type_id,
+   parameter.type_id, &budget);
+  if (compatibility == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) continue;
+  if (compatibility == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+  { delta_net_fail(runtime, "Type compatibility budget exhausted"); }
+  else if (compatibility == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+  { delta_net_fail(runtime, "Invalid type metadata"); }
+  return false;
  }
  foreach (capture : box.auxiliaries[1..])
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_preparable_value(runtime, delta_net_value_at(net, capture), &remaining)) return false;
+  if (!delta_net_preparable_value(runtime, delta_net_value_at(net, capture)))
+  { return false; }
  }
  foreach (argument : operation.auxiliaries)
  {
@@ -1580,6 +1697,7 @@ stable_slot_arena::StableSlotReservationService{Port}* port_reservations;
 	DeltaVulkanSession vulkan_session;
 	DeltaVulkanCounters vulkan;
 	ulong steps;
+	ulong owned_plan_commits;
 	String formatted;
 	bool initialized;
 	bool started;
@@ -1707,6 +1825,14 @@ fn void delta_net_release_execution_workspace(usz bytes, void* context) @private
 {
  DeltaNetExecution* execution = (DeltaNetExecution*)context;
  execution.release_reservation_budget(bytes);
+}
+
+fn mitos::TypeCompatibilityBudget delta_net_type_budget(DeltaNetRuntime* runtime)
+{
+ return mitos::type_compatibility_budget(&runtime.program.types,
+  runtime.execution ? &delta_net_reserve_execution_workspace : null,
+  runtime.execution ? &delta_net_release_execution_workspace : null,
+  runtime.execution);
 }
 
 fn bool DeltaNetExecution.initialize_metadata_budget(&self)
@@ -2459,8 +2585,9 @@ fn bool delta_net_publish_device_boundary(DeltaNetExecution* self) @private
   || operation.auxiliaries.len != (sz)metadata.arity + 2) { return false; }
  foreach (argument : operation.auxiliaries[:metadata.arity])
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(&self.net, delta_net_value_at(&self.net, argument), &remaining)) { return false; }
+  DeltaNetReadiness readiness = delta_net_ready(&self.runtime,
+   delta_net_value_at(&self.net, argument));
+  if (readiness != DELTA_NET_READY) return false;
  }
  if (delta_net_request_count(&self.runtime)
   && !delta_host_prepare(&self.runtime, self.vulkan.boundary, true)) { return false; }
@@ -2577,6 +2704,34 @@ fn bool DeltaNetExecution.seed_work(&self)
 	}
 	return true;
 }
+// Refresh affected demanded boundaries only after a successful publication.
+// Descriptors choose owned preparation; the reference traversal still decides
+// when that incoming port may execute and applies its ordinary admission rules.
+fn DeltaReductionStatus delta_net_prepare_owned_turn(Net* net, void* context) @private
+{
+	DeltaNetExecution* execution = (DeltaNetExecution*)context;
+	if (!execution || net != &execution.net) return DELTA_REDUCTION_INVALID_NET;
+	DeltaOwnedLaneState* state = delta_owned_lane_state(&execution.runtime);
+	if (!state || !execution.work.allocator) return DELTA_REDUCTION_RULE_ERROR;
+	// This route admits only the stock metadata-only callbacks, just like the
+	// CPU preparation frontier. Hold one lease for the drained graph snapshot
+	// instead of locking each arena lookup independently.
+	delta_serial_coordinator_begin(net);
+	defer delta_serial_coordinator_end(net);
+	DeltaReductionConfig config = *state.outer_config;
+	config.phase_version = execution.runtime.phase_version;
+	config.metadata_version = execution.metadata.types.epoch;
+	config.coordinator_prepare = null;
+	config.coordinator_context = null;
+	if (!execution.work.refresh_affected(execution.root, &config))
+	{ return execution.work.failure; }
+	DeltaWorkToken token = execution.work.issued;
+	if (!execution.work.valid(token)) return DELTA_REDUCTION_INVALID_NET;
+	execution.config.phase_version = config.phase_version;
+	execution.config.metadata_version = config.metadata_version;
+	return DELTA_REDUCTION_DONE;
+}
+
 
 // Native callbacks publish service state only. A coordinator pump owns any
 // disconnected result construction, rooted resume and deferred stage disposal.
@@ -2624,7 +2779,7 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
  if (self.config.mutation_journal
   && (!self.config.mutation_sink || self.config.mutation_journal != &self.mutations))
  { return DELTA_REDUCTION_RULE_ERROR; }
- if (self.work.allocator
+if (self.work.allocator
   && (self.config.phase_version != self.runtime.phase_version
    || self.config.metadata_version != self.metadata.types.epoch)) { return DELTA_REDUCTION_RULE_ERROR; }
  if ((self.config.mutation_sink || self.work_requested) && (self.vulkan_session.owner
@@ -2641,6 +2796,19 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
  self.reduction.deinit();
  if (!self.initialize_mutations()) { return self.mutations.failure; }
  if (!self.drain_mutations()) { return DELTA_REDUCTION_BLOCKED; }
+	// The serial reference and configured JIT/Vulkan/custom callbacks keep
+	// their own reducer contracts. Only the integrated CPU route adopts work.
+	bool owned_host = !self.vulkan_session.owner && self.config.workers != 1
+		&& self.config.leaf == &delta_net_rewrite
+		&& self.config.prepare_leaf == &delta_net_prepare_leaf
+		&& self.config.trusted_leaf == self.config.leaf
+		&& self.config.trusted_prepare == self.config.prepare_leaf
+		&& !self.config.coordinator_prepare && delta_plan_image_has_arithmetic(&self.runtime);
+	if (owned_host && !self.work.allocator && !self.seed_work())
+	{
+		return self.work.failure == DELTA_REDUCTION_DONE
+			? DELTA_REDUCTION_RULE_ERROR : self.work.failure;
+	}
  usz host_bytes = self.host.retained_bytes();
  if (host_bytes >= self.config.max_metadata_bytes
   || self.effect_control_bytes > self.config.max_metadata_bytes - host_bytes
@@ -2660,6 +2828,7 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
   {
    config.mutation_journal = &self.mutations;
    config.mutation_sink = &delta_net_deliver_mutation;
+   config.trusted_mutation_sink = self.mutation_sink ? null : &delta_net_deliver_mutation;
    config.mutation_context = self;
   }
   config.max_steps = self.steps < config.max_steps ? config.max_steps - self.steps : 0;
@@ -2678,6 +2847,15 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
     self.root, config, &batch, self.allocator);
    self.vulkan.accumulate(&batch);
   }
+	else if (owned_host)
+	{
+		DeltaOwnedLaneState state = { .work = &self.work };
+		config.coordinator_prepare = &delta_net_prepare_owned_turn;
+		config.coordinator_context = self;
+		self.reduction = delta_owned_lane_reduce(&self.runtime, self.root,
+			&config, &state, self.allocator);
+		self.owned_plan_commits += state.owned_plan_commits;
+	}
   else
   {
    self.reduction = config.workers == 1
@@ -2735,6 +2913,7 @@ fn DeltaReductionStatus DeltaNetExecution.drive(&self, bool wait_native = true)
 fn bool DeltaNetExecution.deinit(&self)
 {
  if (!self.allocator) { return true; }
+ if (self.runtime.owned_lane_context) { return false; }
  if (self.mutations_initialized && (self.mutations.active || self.mutations.draining))
  { return false; }
  if (self.failed_stage_reservation_active

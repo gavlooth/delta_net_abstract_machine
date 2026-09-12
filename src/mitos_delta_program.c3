@@ -920,6 +920,8 @@ fn bool delta_provenance_dispatch_generic(
 		{ },
 		&node.key
 	);
+	if (result.status == DISPATCH_RESOURCE_EXHAUSTED
+		|| result.status == DISPATCH_INVALID_METADATA) context.failed_closed = true;
 	return result.matched;
 }
 
@@ -1130,6 +1132,12 @@ fn DeltaValueProvenance delta_analyze_generic_call(
 	bool selected = delta_provenance_dispatch_generic(
 		context, node, bindings, 0, &selected_dispatch
 	);
+	if (selected_dispatch.status == DISPATCH_RESOURCE_EXHAUSTED
+		|| selected_dispatch.status == DISPATCH_INVALID_METADATA)
+	{
+		context.failed_closed = true;
+		return delta_unknown_provenance_for_type(context.program, TYPE_ID_ANY);
+	}
 	usz selected_generic = selected ? selected_dispatch.generic_index : 0;
 	usz selected_method = selected ? selected_dispatch.method_index : 0;
 

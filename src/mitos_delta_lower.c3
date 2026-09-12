@@ -224,9 +224,23 @@ fn bool delta_validate_result_paths(
 		span = lowerer.spans[(sz)node.span - 1];
 	}
 	MitosDiagnostic diagnostic;
-	if (validate_runtime_annotation(&lowerer.program.types, actual, expected, &diagnostic, span))
+	TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(
+		&lowerer.program.types
+	);
+	TypeCompatibilityResult annotation_result = validate_runtime_annotation(
+		&lowerer.program.types, actual, expected, &diagnostic, span,
+		&compatibility_budget
+	);
+	if (annotation_result == TYPE_COMPATIBLE) return true;
+	if (!diagnostic.allocator)
 	{
-		return true;
+			diagnostic.init(
+				lowerer.allocator,
+				annotation_result == TYPE_RESOURCE_EXHAUSTED
+					? "type annotation compatibility budget exhausted"
+					: "type annotation metadata is invalid",
+				span
+			);
 	}
 	lowerer.diagnostics.push(diagnostic);
 	return false;
@@ -485,12 +499,23 @@ fn DeltaNodeId delta_lower_effect_operation(
 		return DELTA_NODE_INVALID;
 	}
 	TypeId[] resolved_types = alloc::new_array(lowerer.allocator, TypeId, performed.arguments.len + 1);
-	if (!resolve_effect_operation_types(
+	TypeCompatibilityResult resolved = resolve_effect_operation_types(
 		lowerer.effect_registry, &lowerer.program.types, source_operation, concrete_effect,
 		resolved_types[:(sz)performed.arguments.len], &resolved_types[performed.arguments.len],
 		&effect_diagnostic, expression.span
-	))
+	);
+	if (resolved != TYPE_COMPATIBLE)
 	{
+		if (!effect_diagnostic.allocator)
+		{
+				effect_diagnostic.init(
+					lowerer.allocator,
+					resolved == TYPE_RESOURCE_EXHAUSTED
+						? "effect operation type compatibility budget exhausted"
+						: "effect operation type metadata is invalid",
+					expression.span
+				);
+		}
 		lowerer.diagnostics.push(effect_diagnostic);
 		alloc::free(lowerer.allocator, resolved_types);
 		return DELTA_NODE_INVALID;
@@ -586,11 +611,22 @@ fn DeltaNodeId delta_lower_handler(
 		String[] parameters = alloc::new_array(lowerer.allocator, String, (sz)clause.parameters.len);
 		TypeId[] parameter_types = alloc::new_array(lowerer.allocator, TypeId, (sz)clause.parameters.len);
 		TypeId operation_result;
-		if (!resolve_effect_operation_types(
+		TypeCompatibilityResult resolved = resolve_effect_operation_types(
 			lowerer.effect_registry, &lowerer.program.types, source_operation, concrete_effect,
 			parameter_types, &operation_result, &effect_diagnostic, clause.span
-		))
+		);
+		if (resolved != TYPE_COMPATIBLE)
 		{
+			if (!effect_diagnostic.allocator)
+			{
+					effect_diagnostic.init(
+						lowerer.allocator,
+						resolved == TYPE_RESOURCE_EXHAUSTED
+							? "handler operation type compatibility budget exhausted"
+							: "handler operation type metadata is invalid",
+						clause.span
+					);
+			}
 			lowerer.diagnostics.push(effect_diagnostic);
 			alloc::free(lowerer.allocator, parameters);
 			alloc::free(lowerer.allocator, parameter_types);
@@ -603,11 +639,26 @@ fn DeltaNodeId delta_lower_handler(
 				lowerer, parameter_annotation, true
 			);
 			MitosDiagnostic parameter_diagnostic;
-			if (!validate_runtime_annotation(
+			TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(
+				&lowerer.program.types
+			);
+			TypeCompatibilityResult annotation_result = validate_runtime_annotation(
 				&lowerer.program.types, parameter_types[parameter_index],
-				annotated_type, &parameter_diagnostic, parameter_annotation.span
-			))
+				annotated_type, &parameter_diagnostic, parameter_annotation.span,
+				&compatibility_budget
+			);
+			if (annotation_result != TYPE_COMPATIBLE)
 			{
+				if (!parameter_diagnostic.allocator)
+				{
+						parameter_diagnostic.init(
+							lowerer.allocator,
+							annotation_result == TYPE_RESOURCE_EXHAUSTED
+								? "type annotation compatibility budget exhausted"
+								: "type annotation metadata is invalid",
+							parameter_annotation.span
+						);
+				}
 				lowerer.diagnostics.push(parameter_diagnostic);
 			}
 		}
@@ -763,7 +814,10 @@ fn DeltaNodeId delta_lower_application(
 			if (descriptor.parameters.len && concrete_fields)
 			{
 				MitosDiagnostic diagnostic;
-				if (!infer_constructor_instance(
+				TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(
+					&lowerer.program.types
+				);
+				TypeCompatibilityResult inferred = infer_constructor_instance(
 					&lowerer.program.types,
 					descriptor.type_constructor,
 					descriptor.parameters,
@@ -771,9 +825,21 @@ fn DeltaNodeId delta_lower_application(
 					actual_fields,
 					&runtime_type,
 					&diagnostic,
-					expression.span
-				))
+					expression.span,
+					&compatibility_budget
+				);
+				if (inferred != TYPE_COMPATIBLE)
 				{
+					if (!diagnostic.allocator)
+					{
+							diagnostic.init(
+								lowerer.allocator,
+								inferred == TYPE_RESOURCE_EXHAUSTED
+									? "constructor type compatibility budget exhausted"
+									: "constructor type metadata is invalid",
+								expression.span
+							);
+					}
 					lowerer.diagnostics.push(diagnostic);
 					runtime_type = TYPE_ID_INVALID;
 				}
@@ -1044,9 +1110,14 @@ fn TypeId[] delta_match_binding_types(
 	{
 		if ((usz)index >= binding_count) break;
 		TypeId instantiated = TYPE_ID_ANY;
-		if (instantiate_type_pattern(
-			&lowerer.program.types, pattern, bindings, &instantiated
-		)) result[index] = instantiated;
+		TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(
+			&lowerer.program.types
+		);
+		TypeCompatibilityResult instantiated_result = instantiate_type_pattern(
+			&lowerer.program.types, pattern, bindings, &instantiated,
+			null, { }, 0, null, null, &compatibility_budget
+		);
+		if (instantiated_result == TYPE_COMPATIBLE) result[index] = instantiated;
 	}
 	return result;
 }

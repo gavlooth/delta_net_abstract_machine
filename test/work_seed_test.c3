@@ -17,6 +17,7 @@ fn void init_seed_execution(String source, mitos::MitosParseResult* parsed,
 		&lowered.program, &parsed.program, mem);
 	assert(compiled.ok());
 	assert(execution.init(&lowered.program, &compiled.image, mem));
+	execution.config.workers = 1;
 }
 
 fn bool seed_descriptors_equal(DeltaWorkDescriptor* a,
@@ -67,8 +68,8 @@ fn DeltaReductionConfig seed_fixture_config(SeedCredit* credit) @private
 		.metadata_version = 11,
 		.leaf = &node_interaction_test::shared_collector_dependencies,
 		.trusted_leaf = &node_interaction_test::shared_collector_dependencies,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = credit,
@@ -246,8 +247,8 @@ fn void work_seed_observable_replicator_peer_revisits_without_coordinator_ready(
 		.metadata_version = 11,
 		.leaf = &seed_observable_peer_probe,
 		.trusted_leaf = &seed_observable_peer_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -417,6 +418,13 @@ fn void work_seed_pair_match_admits_coordinator_ready() @test
 
 NetRef[2] seed_blocked_demands @private;
 
+// Synthetic leaf probes below are metadata-only even without a Mitos runtime.
+// Their classifier must not borrow the stock runtime callback with null context.
+fn bool seed_fixture_prepare(Net* net, NetRef incoming, void* context) @private
+{
+	return net.ports.contains_ref(incoming);
+}
+
 fn DeltaLeafResult seed_two_demand_probe(Net* net, NetRef incoming, bool commit, void* context) @private
 {
 	assert(!commit, "Seed probes must never commit a practical rewrite");
@@ -457,8 +465,8 @@ fn void work_seed_blocked_copies_two_owned_demand_ports() @test
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -731,8 +739,8 @@ fn void work_waiter_two_demands_register_two_waiters() @test
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -788,8 +796,8 @@ fn void work_waiter_duplicate_dependency_dedups_one_waiter() @test
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -831,8 +839,8 @@ fn void work_waiter_bounded_refusal_leaves_no_partial_state() @test
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -878,8 +886,8 @@ fn void work_waiter_sweep_removes_only_erased_dependency() @test
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -978,8 +986,8 @@ fn void work_waiter_phase_metadata_mismatch_drops_waiter() @test
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -1026,8 +1034,8 @@ fn void work_waiter_revoked_token_and_epoch_reject_inspection() @test
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = &credit,
@@ -1199,8 +1207,8 @@ fn void wake_queue_setup(Net* net, SeedCredit* credit, DeltaMutationJournal* jou
 		.metadata_version = 11,
 		.leaf = &seed_two_demand_probe,
 		.trusted_leaf = &seed_two_demand_probe,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = credit,
@@ -1217,7 +1225,6 @@ fn usz wake_blocked_descriptor(DeltaWorkSeed* seed, DeltaWorkToken token) @priva
 		if (descriptor.disposition == WORK_BLOCKED) return i;
 	}
 	unreachable("The two-demand collector must seed one WORK_BLOCKED descriptor");
-	return 0;
 }
 
 // Publish a benign port-role change on a watched demand port: the delta_level
@@ -1583,8 +1590,8 @@ fn DeltaReductionConfig priority_fixture_config(SeedCredit* credit) @private
 		.metadata_version = 11,
 		.leaf = &node_interaction_test::shared_collector_dependencies,
 		.trusted_leaf = &node_interaction_test::shared_collector_dependencies,
-		.prepare_leaf = &delta_net_abstract_machine::delta_net_prepare_leaf,
-		.trusted_prepare = &delta_net_abstract_machine::delta_net_prepare_leaf,
+		.prepare_leaf = &seed_fixture_prepare,
+		.trusted_prepare = &seed_fixture_prepare,
 		.reserve_workspace = &seed_reserve,
 		.release_workspace = &seed_release,
 		.workspace_context = credit,
@@ -2308,20 +2315,18 @@ fn void work_oracle_adverse_mutation_schedules() @test
 	assert(delta_net_abstract_machine::validate_net(&net));
 }
 
-// GP-D09 steady-state cutover tests. Production API:
+// GP-D09 component accounting tests; production rooted refresh is tested separately.
 // DeltaWorkSeedMetrics { scan_count, update_count, invalidation_count },
 // seed.metrics(token, &out) -> bool (rejected token -> false, no graph access).
-// scan_count counts full traversals (1 after successful init, never in steady
-// state); update_count counts affected-wake enqueues in note_mutation;
-// invalidation_count counts stale-entry drops (note_mutation before-key pass,
-// sweep_waiters shrinkage, invalidate_preparation). No path re-scans or calls
-// the oracle as a fallback: failures are explicit.
+// These component operations do not traverse the root. Production refresh may
+// restart rooted discovery and must include it in scan_count. These tests alone
+// do not establish scan-free execution or incremental scheduler acceptance.
 
 fn void steady_metrics(DeltaWorkSeed* seed, DeltaWorkToken token, usz scans, usz updates, usz invalidations) @private
 {
 	DeltaWorkSeedMetrics metrics;
 	assert(seed.metrics(token, &metrics), "metrics must accept the live token");
-	assert(metrics.scan_count == scans, "Steady state must never rescan from the root");
+	assert(metrics.scan_count == scans);
 	assert(metrics.update_count == updates);
 	assert(metrics.invalidation_count == invalidations);
 }
@@ -2619,12 +2624,10 @@ fn bool plan_find_ready_primitive(DeltaNetExecution* execution, long want_lhs, l
 			DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
 			if (op.kind != NET_PRIMITIVE || op.internal || op.arity != 2) { continue; }
 			if (node.agent.practical.auxiliaries.len != (sz)op.arity + 2) { continue; }
-			usz lrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
 			NetRef left_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[0]);
-			usz rrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
 			NetRef right_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[1]);
-			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, left_raw, &lrem)) { continue; }
-			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, right_raw, &rrem)) { continue; }
+			if (delta_net_abstract_machine::delta_net_ready(&execution.runtime, left_raw) != delta_net_abstract_machine::DeltaNetReadiness.DELTA_NET_READY) { continue; }
+			if (delta_net_abstract_machine::delta_net_ready(&execution.runtime, right_raw) != delta_net_abstract_machine::DeltaNetReadiness.DELTA_NET_READY) { continue; }
 			NetRef left = delta_net_abstract_machine::delta_net_unwrap(&execution.net, left_raw);
 			NetRef right = delta_net_abstract_machine::delta_net_unwrap(&execution.net, right_raw);
 			if (!execution.net.nodes.contains_ref(left) || !execution.net.nodes.contains_ref(right)) { continue; }
@@ -2661,12 +2664,10 @@ fn bool plan_collect_two_ready_primitives(DeltaNetExecution* execution, NetRef[2
 			DeltaNetOperation* op = &execution.runtime.image.operations[node.agent.practical.descriptor];
 			if (op.kind != NET_PRIMITIVE || op.internal || op.arity != 2) { continue; }
 			if (node.agent.practical.auxiliaries.len != (sz)op.arity + 2) { continue; }
-			usz lrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
 			NetRef left_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[0]);
-			usz rrem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
 			NetRef right_raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[1]);
-			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, left_raw, &lrem)) { continue; }
-			if (!delta_net_abstract_machine::delta_net_ready(&execution.net, right_raw, &rrem)) { continue; }
+			if (delta_net_abstract_machine::delta_net_ready(&execution.runtime, left_raw) != delta_net_abstract_machine::DeltaNetReadiness.DELTA_NET_READY) { continue; }
+			if (delta_net_abstract_machine::delta_net_ready(&execution.runtime, right_raw) != delta_net_abstract_machine::DeltaNetReadiness.DELTA_NET_READY) { continue; }
 			NetRef left = delta_net_abstract_machine::delta_net_unwrap(&execution.net, left_raw);
 			NetRef right = delta_net_abstract_machine::delta_net_unwrap(&execution.net, right_raw);
 			if (!execution.net.nodes.contains_ref(left) || !execution.net.nodes.contains_ref(right)) { continue; }
@@ -2962,7 +2963,7 @@ fn void practical_recipe_explicit_destruction() @test
 }
 // GP-E05 single-lane owned execution. Production API (delta_net_abstract_machine,
 // src/net_work_plan.c3): DeltaOwnedLaneResult with .status/.diagnostic/.span/
-// .owned_plan_steps/.core_steps/.total_steps/.result_node;
+// .owned_plan_probes/.owned_plan_commits/.total_steps/.result_node;
 // delta_net_execute_owned_lane takes (DeltaNetRuntime*, root_interface,
 // DeltaReductionConfig*). Reference side: execution.drive() on a separately
 // compiled DeltaNetExecution; formatted result in execution.formatted, error text
@@ -3063,8 +3064,7 @@ fn void owned_lane_sharing_preservation_matches_reference() @test
 	assert(execution_a.net.nodes.contains_ref(lane.result_node), "Owned lane must name a live result node");
 	assert(execution_a.net.nodes.get_ref(lane.result_node).agent.practical.payload == 42,
 		"Shared subexpression must sum both copies (21 + 21 == 42), matching the serial reference");
-	assert(lane.owned_plan_steps > 0, "Shared-value reduction must commit at least one owned plan");
-	assert(lane.core_steps > 0, "Shared-value reduction must step core redexes behind the owned plans");
+	assert(lane.owned_plan_commits > 0, "Shared-value reduction must commit at least one owned plan");
 	NetRef root_port = execution_a.net.interfaces.get_ref(execution_a.root).port;
 	NetRef root_target = delta_net_abstract_machine::delta_net_peer(&execution_a.net, root_port);
 	assert(root_target != delta_net_abstract_machine::INVALID_NET_REF
@@ -3072,7 +3072,7 @@ fn void owned_lane_sharing_preservation_matches_reference() @test
 	assert(execution_a.net.ports.get_ref(root_target).node_id == lane.result_node,
 		"Root demand must hold the owned-lane result node");
 }
-fn void owned_lane_administrative_counts_explained() @test
+fn void owned_lane_counts_only_committed_plans() @test
 {
 	mitos::MitosParseResult parsed;
 	mitos::DeltaProgramBuildResult lowered;
@@ -3085,15 +3085,55 @@ fn void owned_lane_administrative_counts_explained() @test
 	defer execution.deinit();
 	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution.runtime, execution.root, &execution.config);
 	assert(lane.status == DELTA_REDUCTION_DONE, "Owned lane must reduce the arithmetic workload to DONE");
-	assert(lane.owned_plan_steps > 0, "Arithmetic workload must commit at least one owned plan");
-	assert(lane.total_steps == lane.owned_plan_steps + lane.core_steps,
-		"Total steps must equal owned plan steps plus core steps with no hidden inflation");
-	// Owned plan executions correspond 1-to-1 with practical reduction steps:
-	// each recipe's observe, stage, write, enable and destroy phases occur
-	// within its single counted step, so phases never inflate the total.
+	assert(lane.owned_plan_commits == 3,
+		"The three arithmetic occurrences must each commit once, independent of preparation probes");
 	assert(execution.net.nodes.contains_ref(lane.result_node), "Owned lane must name a live result node");
 	assert(execution.net.nodes.get_ref(lane.result_node).agent.practical.payload == 230,
 		"Arithmetic workload must compute (10 + 20) + (100 * 2) == 230");
+}
+
+fn void owned_cpu_drive_commits_dynamic_arithmetic() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution execution;
+	init_seed_execution("main() of I64:\n (10 + 20) + (100 * 2)\nend\n",
+		&parsed, &lowered, &compiled, &execution);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer execution.deinit();
+	execution.config.workers = 4;
+	assert(execution.drive() == DELTA_REDUCTION_DONE);
+	assert(execution.formatted == "230");
+	assert(execution.owned_plan_commits == 3,
+		"Ordinary CPU execution must commit all three dynamically exposed owned occurrences");
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
+}
+
+fn void owned_cpu_preserves_ordered_error_location() @test
+{
+	mitos::MitosParseResult parsed;
+	mitos::DeltaProgramBuildResult lowered;
+	DeltaNetCompileResult compiled;
+	DeltaNetExecution reference;
+	init_seed_execution("main() of I64:\n (42 / 0) + (10 % 0)\nend\n",
+		&parsed, &lowered, &compiled, &reference);
+	defer parsed.deinit();
+	defer lowered.deinit();
+	defer compiled.deinit();
+	defer reference.deinit();
+	DeltaNetExecution parallel;
+	assert(parallel.init(&lowered.program, &compiled.image, mem));
+	defer parallel.deinit();
+	parallel.config.workers = 4;
+	assert(reference.drive() == DELTA_REDUCTION_RULE_ERROR);
+	assert(parallel.drive() == DELTA_REDUCTION_RULE_ERROR);
+	assert(parallel.runtime.diagnostic.message == reference.runtime.diagnostic.message);
+	assert(parallel.runtime.diagnostic.span.start.offset == reference.runtime.diagnostic.span.start.offset);
+	assert(parallel.runtime.diagnostic.span.end.offset == reference.runtime.diagnostic.span.end.offset);
+	assert(parallel.owned_plan_commits == 0);
 }
 // GP-E03 owned callee-template plans. Production API (delta_net_abstract_machine,
 // src/net_work_plan.c3): DeltaCalleeTemplatePlan with .status/.signature_index/
@@ -3128,9 +3168,8 @@ fn bool callee_find_ready_call(DeltaNetExecution* execution, NetRef* out_incomin
 			bool ready = true;
 			for (usz i = 0; i < node.agent.practical.auxiliaries.len; i++)
 			{
-				usz rem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
 				NetRef raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[i]);
-				if (!delta_net_abstract_machine::delta_net_ready(&execution.net, raw, &rem)) { ready = false; break; }
+				if (delta_net_abstract_machine::delta_net_ready(&execution.runtime, raw) != delta_net_abstract_machine::DeltaNetReadiness.DELTA_NET_READY) { ready = false; break; }
 			}
 			if (!ready) { continue; }
 			*out_incoming = node.agent.practical.principal;
@@ -3167,9 +3206,8 @@ fn bool callee_find_ready_capturing_call(DeltaNetExecution* execution, NetRef* o
 			bool ready = true;
 			for (usz i = 0; i < node.agent.practical.auxiliaries.len; i++)
 			{
-				usz rem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
 				NetRef raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[i]);
-				if (!delta_net_abstract_machine::delta_net_ready(&execution.net, raw, &rem)) { ready = false; break; }
+				if (delta_net_abstract_machine::delta_net_ready(&execution.runtime, raw) != delta_net_abstract_machine::DeltaNetReadiness.DELTA_NET_READY) { ready = false; break; }
 			}
 			if (!ready) { continue; }
 			*out_incoming = node.agent.practical.principal;
@@ -3208,9 +3246,8 @@ fn bool callee_collect_two_ready_calls(DeltaNetExecution* execution, NetRef[2]* 
 			bool ready = true;
 			for (usz i = 0; i < node.agent.practical.auxiliaries.len; i++)
 			{
-				usz rem = delta_net_abstract_machine::DELTA_NET_MAX_READ_NODES;
 				NetRef raw = delta_net_abstract_machine::delta_net_value_at(&execution.net, node.agent.practical.auxiliaries[i]);
-				if (!delta_net_abstract_machine::delta_net_ready(&execution.net, raw, &rem)) { ready = false; break; }
+				if (delta_net_abstract_machine::delta_net_ready(&execution.runtime, raw) != delta_net_abstract_machine::DeltaNetReadiness.DELTA_NET_READY) { ready = false; break; }
 			}
 			if (!ready) { continue; }
 			if (found == 0)
@@ -3471,18 +3508,9 @@ fn void practical_recipe_error_plan_consumes_exactly_once() @test
 	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
 	assert(plan.status == PLAN_DISPOSED);
 }
-// GP-E06 partial allocations roll back: a refused execute_recipe must leave
-// no staged node behind in the net. Fixed-arithmetic staging bounds (4 nodes
-// / 7 ports / 1 wire) come from DELTA_PLAN_MAX_* in src/net_work_plan.c3; the
-// live operands refuse slot reuse, so the fresh-I64 stage path
-// (delta_net_new_agent) is the one under test. The deterministic refusal here
-// is a consumed plan: commit once, then re-execute. The second call must
-// refuse with an untouched recipe (no staged nodes, no consumed operands)
-// and unchanged allocation counts, then validate clean. The stale-footprint
-// refusal (PREPARED, unconsumed, retryable) is witnessed by StaleWitness's
-// practical_recipe_stale_* tests; the error-plan exactly-once consumption by
-// practical_recipe_error_plan_consumes_exactly_once.
-fn void practical_recipe_refused_recommit_leaves_no_partial_stage() @test
+// Credit can disappear between preparation and staging. Refusal must leave
+// graph topology and the execution reservation ledger unchanged.
+fn void practical_recipe_admission_failure_is_non_mutating() @test
 {
 	mitos::MitosParseResult parsed;
 	mitos::DeltaProgramBuildResult lowered;
@@ -3495,38 +3523,27 @@ fn void practical_recipe_refused_recommit_leaves_no_partial_stage() @test
 	defer execution.deinit();
 	NetRef incoming = delta_net_abstract_machine::INVALID_NET_REF;
 	assert(plan_find_ready_primitive(&execution, 10, 20, &incoming));
-	DeltaPracticalPlan plan = {};
+	DeltaPracticalPlan plan;
 	assert(delta_net_abstract_machine::delta_practical_plan_prepare(&execution.runtime, incoming, &plan));
-	assert(plan.status == PLAN_PREPARED);
-	assert(plan.nodes == 4 && plan.ports == 7 && plan.wires == 1,
-		"Fixed-arithmetic staging must carry the 4/7/1 recipe bounds");
-	assert(delta_net_abstract_machine::delta_rewrite_check_reuse_legality(&execution.net, plan.left_operand, 0)
-		== REUSE_REFUSED_LIVE_NODE, "Live operands must take the fresh-agent stage path");
-	DeltaRewriteRecipe first = {};
-	NetRef res = delta_net_abstract_machine::INVALID_NET_REF;
-	assert(delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &first, &res));
-	assert(plan.status == PLAN_COMMITTED);
-	assert(res != delta_net_abstract_machine::INVALID_NET_REF
-		&& execution.net.nodes.get_ref(res).agent.practical.payload == 30);
-	assert(first.staged_nodes_count == 1 && first.consumed_operands_count == 2,
-		"The committed recipe must stage one result and record both consumed operands");
-	assert(first.staged_nodes[0] == res, "The staged node must be the committed result");
-	Net* net = &execution.net;
-	usz nodes = net.nodes.live_count;
-	SlotId wires = net.wires.next_id;
-	DeltaRewriteRecipe refused = {};
-	NetRef no_result = delta_net_abstract_machine::INVALID_NET_REF;
-	assert(!delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &refused, &no_result),
-		"A consumed plan must refuse re-execution");
-	assert(plan.status == PLAN_COMMITTED, "A refused re-execution must not move a consumed plan");
-	assert(no_result == delta_net_abstract_machine::INVALID_NET_REF, "A refused re-execution must produce no result node");
-	assert(refused.staged_nodes_count == 0 && refused.consumed_operands_count == 0,
-		"A refused re-execution must stage nothing and record no partial allocation");
-	assert(net.nodes.live_count == nodes && net.wires.next_id == wires,
-		"A refused re-execution must leave allocation counts untouched");
-	assert(delta_net_abstract_machine::validate_net(net));
-	delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
-	assert(plan.status == PLAN_DISPOSED);
+	defer delta_net_abstract_machine::delta_practical_plan_dispose(&plan);
+	ulong credit = execution.metadata_available_bytes.load();
+	assert(execution.try_charge_metadata((usz)credit));
+	defer execution.release_metadata_charge((usz)credit);
+	ulong charged = execution.metadata_dynamic_bytes.load();
+	usz nodes = execution.net.nodes.live_count;
+	usz ports = execution.net.ports.live_count;
+	usz wires = execution.net.wires.live_count;
+	NetRef parent_wire = execution.net.ports.get_ref(plan.incoming).wire_id;
+	DeltaRewriteRecipe recipe;
+	NetRef output = delta_net_abstract_machine::INVALID_NET_REF;
+	assert(!delta_net_abstract_machine::delta_practical_plan_execute_recipe(&execution.runtime, &plan, &recipe, &output));
+	assert(output == delta_net_abstract_machine::INVALID_NET_REF);
+	assert(execution.net.nodes.live_count == nodes);
+	assert(execution.net.ports.live_count == ports);
+	assert(execution.net.wires.live_count == wires);
+	assert(execution.net.ports.get_ref(plan.incoming).wire_id == parent_wire);
+	assert(execution.metadata_dynamic_bytes.load() == charged);
+	assert(delta_net_abstract_machine::validate_net(&execution.net));
 }
 // GP-E06 coexistence: cancelling one of two prepared plans via the recipe
 // path must leave the survivor committable with no graph corruption. The
@@ -3571,7 +3588,7 @@ fn void practical_recipe_cancel_one_coexisting_plan_survivor_commits() @test
 // GP-E07 admission: PRACTICAL_FIXED_ARITHMETIC is the first useful owned
 // practical family. A fixed-arithmetic occurrence executes through the owned
 // recipe path (delta_practical_plan_execute_recipe) and the owned lane counts
-// it in owned_plan_steps. Everything else stays on reference dispatch.
+// it in owned_plan_commits. Everything else stays on reference dispatch.
 fn void practical_admission_fixed_arithmetic_owned_recipe_and_lane() @test
 {
 	mitos::MitosParseResult parsed;
@@ -3611,7 +3628,7 @@ fn void practical_admission_fixed_arithmetic_owned_recipe_and_lane() @test
 	defer execution_lane.deinit();
 	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution_lane.runtime, execution_lane.root, &execution_lane.config);
 	assert(lane.status == DELTA_REDUCTION_DONE, "The owned lane must reduce the admitted workload to DONE");
-	assert(lane.owned_plan_steps > 0, "Admitted fixed arithmetic must increment owned_plan_steps");
+	assert(lane.owned_plan_commits == 1, "The admitted addition must commit once");
 	assert(execution_lane.net.nodes.contains_ref(lane.result_node)
 		&& execution_lane.net.nodes.get_ref(lane.result_node).agent.practical.payload == 30,
 		"The owned lane must compute 10 + 20 == 30");
@@ -3636,9 +3653,7 @@ fn void practical_admission_call_routes_via_reference_without_owned_steps() @tes
 	assert(callee_find_ready_call(&execution, &incoming));
 	DeltaOwnedLaneResult lane = delta_net_abstract_machine::delta_net_execute_owned_lane(&execution.runtime, execution.root, &execution.config);
 	assert(lane.status == DELTA_REDUCTION_DONE, "Reference dispatch must still reduce the call workload to DONE");
-	assert(lane.owned_plan_steps == 0, "Non-admitted families must not increment owned_plan_steps");
-	assert(lane.total_steps > 0 && lane.core_steps == lane.total_steps,
-		"Non-admitted work must step entirely through reference dispatch");
+	assert(lane.owned_plan_commits == 0, "Non-admitted families must not count as owned commits");
 	assert(execution.net.nodes.contains_ref(lane.result_node)
 		&& execution.net.nodes.get_ref(lane.result_node).agent.practical.payload == 21,
 		"The call workload must compute double(21) == 21 through the reference path");

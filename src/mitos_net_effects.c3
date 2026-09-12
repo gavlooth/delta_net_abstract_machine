@@ -1065,10 +1065,14 @@ fn DeltaLeafResult delta_net_cell_rule(DeltaNetRuntime* runtime, NetRef operatio
  if (ordinal == 0 || ordinal == 2)
  {
   NetRef payload = delta_net_value_at(net, p.auxiliaries[ordinal == 2 ? 1 : 0]);
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, payload, &remaining)) { return delta_net_blocked(p.auxiliaries[ordinal == 2 ? 1 : 0]); }
-  remaining = DELTA_NET_MAX_READ_NODES;
-  if (delta_net_has_live_cell(runtime, payload, &remaining)
+  DeltaNetReadiness readiness = delta_net_ready(runtime, payload);
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, p.auxiliaries[ordinal == 2 ? 1 : 0]); }
+  usz remaining = delta_net_value_budget(net);
+  DeltaNetCellContainment containment = delta_net_has_live_cell(runtime, payload, &remaining);
+  // Exhaustion and malformed metadata already recorded their own diagnostic.
+  if (containment == DELTA_CELL_EXHAUSTED || containment == DELTA_CELL_INVALID)
+  { return delta_net_rule_error(runtime, runtime.diagnostic.message, op.span); }
+  if (containment == DELTA_CELL_FOUND
    || delta_net_effect_captures_affine(runtime, p.auxiliaries[ordinal == 2 ? 1 : 0]))
   { return delta_net_rule_error(runtime, "Cell content must be immutable-copyable and contain no live Cell", op.span); }
   payload = delta_net_unwrap(net, payload);
@@ -1252,8 +1256,13 @@ fn bool delta_net_request_resume(DeltaNetRuntime* runtime, DeltaNetRequestToken 
  DeltaNetExternalRequest* request = delta_net_request_find(runtime, token);
  if (!request || request.cancelled || request.submitted || !delta_net_is_value(runtime.net, value)
   || delta_net_peer(runtime.net, delta_net_principal(runtime.net, value)) != INVALID_NET_REF) { return false; }
- usz remaining = DELTA_NET_MAX_READ_NODES;
- if (!delta_net_ready(runtime.net, value, &remaining)) { return false; }
+ DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+ if (readiness != DELTA_NET_READY)
+ {
+  if (readiness == DELTA_NET_INVALID || readiness == DELTA_NET_RESOURCE_EXHAUSTED)
+  { delta_net_fail(runtime, readiness == DELTA_NET_INVALID ? "Invalid Delta value graph" : "Delta value traversal metadata exhausted"); }
+  return false;
+ }
  if (!delta_net_assert_type(runtime, delta_net_runtime_type(runtime, value), request.result_type, request.span)) { return false; }
  DeltaNetFinish finish;
  if (!delta_net_prepare_finish(runtime, request.operation_node, &finish)) { return false; }
@@ -1293,8 +1302,8 @@ fn DeltaLeafResult delta_net_effect_rule(Net* net, NetRef incoming_port, bool co
  { return delta_net_blocked(); }
  foreach (port : p.auxiliaries)
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, port), &remaining)) { return delta_net_blocked(port); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, port));
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, port); }
  }
  switch (op.kind)
  {

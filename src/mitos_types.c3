@@ -10,6 +10,81 @@ import std::atomic::types;
 typedef TypeId = uint;
 
 const TypeId TYPE_ID_INVALID = (TypeId)0;
+enum TypeCompatibilityResult : char
+{
+	TYPE_COMPATIBLE,
+	TYPE_MISMATCH,
+	TYPE_RESOURCE_EXHAUSTED,
+	TYPE_INVALID_METADATA,
+}
+
+/** Caller-admitted traversal work for one semantic compatibility query. */
+alias TypeCompatibilityWorkspaceReserve = fn bool(usz, void*);
+alias TypeCompatibilityWorkspaceRelease = fn void(usz, void*);
+struct TypeCompatibilityBudget
+{
+	// Default credit is intentionally independent of registry.max_types: that
+	// limit bounds interning, not the depth of an already-valid relation.
+	usz remaining;
+	TypeCompatibilityWorkspaceReserve reserve_workspace;
+	TypeCompatibilityWorkspaceRelease release_workspace;
+	void* workspace_context;
+}
+
+fn TypeCompatibilityBudget type_compatibility_budget(
+	TypeRegistry* registry,
+	TypeCompatibilityWorkspaceReserve reserve_workspace = null,
+	TypeCompatibilityWorkspaceRelease release_workspace = null,
+	void* workspace_context = null
+)
+{
+	(void)registry;
+	return {
+		.remaining = usz::max,
+		.reserve_workspace = reserve_workspace,
+		.release_workspace = release_workspace,
+		.workspace_context = workspace_context,
+	};
+}
+
+fn bool type_compatibility_consume(TypeCompatibilityBudget* budget) @private
+{
+	if (!budget || !budget.remaining) return false;
+	budget.remaining--;
+	return true;
+}
+
+fn bool type_compatibility_workspace_bytes(
+	usz count,
+	usz element_size,
+	usz* result
+) @private
+{
+	if (!result || !element_size || count > usz::max / element_size) return false;
+	*result = count * element_size;
+	return true;
+}
+
+fn bool type_compatibility_reserve_workspace(
+	TypeCompatibilityBudget* budget,
+	usz bytes
+) @private
+{
+	if (!budget || (!budget.reserve_workspace != !budget.release_workspace)) return false;
+	return !bytes || !budget.reserve_workspace
+		|| budget.reserve_workspace(bytes, budget.workspace_context);
+}
+
+fn void type_compatibility_release_workspace(
+	TypeCompatibilityBudget* budget,
+	usz bytes
+) @private
+{
+	if (budget && bytes && budget.release_workspace)
+	{
+		budget.release_workspace(bytes, budget.workspace_context);
+	}
+}
 const TypeId TYPE_ID_ANY = (TypeId)1;
 const TypeId TYPE_ID_NEVER = (TypeId)2;
 const TypeId TYPE_ID_TYPE = (TypeId)3;
@@ -142,14 +217,6 @@ fn CopyPolicy combined_copy_policy(CopyPolicy current, CopyPolicy field) @privat
 	return COPY_TRIVIAL;
 }
 
-enum LayoutDerivationResult : char
-{
-	LAYOUT_DERIVATION_OK,
-	LAYOUT_DERIVATION_UNSIZED,
-	LAYOUT_DERIVATION_INVALID,
-	LAYOUT_DERIVATION_OVERFLOW,
-}
-
 struct TypeLayoutDerivationFrame @private
 {
 	TypeLayoutDerivationFrame* parent;
@@ -163,12 +230,10 @@ fn bool type_layout_derivation_contains(
 	TypeId[] arguments
 ) @private
 {
-	usz depth = 0;
 	for (TypeLayoutDerivationFrame* current = frame; current; current = current.parent)
 	{
-		if (depth++ >= MITOS_MAX_TYPE_FORMAT_DEPTH
-			|| (current.constructor == constructor
-				&& type_arguments_equal(current.arguments, arguments))) return true;
+		if (current.constructor == constructor
+			&& type_arguments_equal(current.arguments, arguments)) return true;
 	}
 	return false;
 }
@@ -183,6 +248,13 @@ fn void make_layout_unsized(LayoutDescriptor* layout) @private
 	layout.element_type = TYPE_ID_INVALID;
 }
 
+enum LayoutDerivationResult : char
+{
+	LAYOUT_DERIVATION_OK,
+	LAYOUT_DERIVATION_INVALID,
+	LAYOUT_DERIVATION_OVERFLOW,
+	LAYOUT_DERIVATION_UNSIZED,
+}
 
 fn LayoutDerivationResult derive_tagged_layout(
 	TypeRegistry* registry,
@@ -207,6 +279,7 @@ fn LayoutDerivationResult derive_tagged_layout(
 	ulong size = 4;
 	ulong alignment = 4;
 	CopyPolicy policy = COPY_TRIVIAL;
+	TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(registry);
 	bool layout_blocked = false;
 	foreach (&field : base.fields)
 	{
@@ -215,10 +288,11 @@ fn LayoutDerivationResult derive_tagged_layout(
 		if (!field_type || field_type == TYPE_ID_ANY)
 		{
 			bool recursive_layout = false;
-			if (!instantiate_type_pattern(
+			TypeCompatibilityResult instantiated = instantiate_type_pattern(
 				registry, &field.pattern, bindings, &field_type, &ignored, field.span,
-				0, frame, &recursive_layout
-			))
+				0, frame, &recursive_layout, &compatibility_budget
+			);
+			if (instantiated != TYPE_COMPATIBLE)
 			{
 				ignored.deinit();
 				if (recursive_layout)
@@ -1498,13 +1572,7 @@ fn bool build_type_pattern(
 	usz depth = 0
 )
 {
-	if (depth >= MITOS_MAX_TYPE_FORMAT_DEPTH)
-	{
-		MitosSpan error_span = { };
-		if (expression) error_span = expression.span;
-		diagnostic.init(allocator, "type pattern exceeds its nesting bound", error_span);
-		return false;
-	}
+	if (!registry || !result || !diagnostic) return false;
 	if (!expression)
 	{
 		*result = { .kind = TYPE_PATTERN_ANY, .constructor = TYPE_ID_ANY };
@@ -1572,41 +1640,270 @@ fn sz type_pattern_binding_index(TypePatternBinding[] bindings, String variable)
 	return -1;
 }
 
-fn bool match_type_pattern(
+struct TypePatternWorkItem @private
+{
+	TypePattern* pattern;
+	TypeId actual;
+	usz index;
+}
+fn bool grow_type_pattern_work(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypePatternWorkItem[]* work
+) @private
+{
+	usz old_capacity = (usz)(*work).len;
+	if (old_capacity > usz::max / 2) return false;
+	usz capacity = old_capacity ? old_capacity * 2 : 8;
+	if (capacity > (usz)sz::max / (usz)TypePatternWorkItem::size) return false;
+	usz bytes;
+	usz old_bytes;
+	if (!type_compatibility_workspace_bytes(
+		capacity, (usz)TypePatternWorkItem::size, &bytes
+	) || !type_compatibility_workspace_bytes(
+		old_capacity, (usz)TypePatternWorkItem::size, &old_bytes
+	) || !type_compatibility_reserve_workspace(budget, bytes)) return false;
+	TypePatternWorkItem[]? pending = alloc::new_array_try(
+		registry.allocator, TypePatternWorkItem, (sz)capacity
+	);
+	if (catch pending)
+	{
+		type_compatibility_release_workspace(budget, bytes);
+		return false;
+	}
+	TypePatternWorkItem[] grown = pending;
+	for (usz index = 0; index < old_capacity; index++)
+	{ grown[(sz)index] = (*work)[(sz)index]; }
+	if (old_capacity) alloc::free(registry.allocator, *work);
+	type_compatibility_release_workspace(budget, old_bytes);
+	*work = grown;
+	return true;
+}
+
+fn void free_type_pattern_work(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypePatternWorkItem[] work
+) @private
+{
+	usz bytes;
+	if (type_compatibility_workspace_bytes(
+		(usz)work.len, (usz)TypePatternWorkItem::size, &bytes
+	))
+	{
+		alloc::free(registry.allocator, work);
+		type_compatibility_release_workspace(budget, bytes);
+	}
+}
+
+
+fn TypeCompatibilityResult match_type_pattern(
 	TypeRegistry* registry,
 	TypePattern* pattern,
 	TypeId actual,
 	TypePatternBinding[] bindings,
 	usz* binding_count,
-	usz depth = 0
+	TypeCompatibilityBudget* budget = null
 )
 {
-	if (depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
-	if (pattern.kind == TYPE_PATTERN_ANY) return type_id_is_valid(registry, actual);
-	if (pattern.kind == TYPE_PATTERN_EXACT) return type_is_subtype(registry, actual, pattern.constructor);
-	if (pattern.kind == TYPE_PATTERN_VARIABLE)
+	if (!registry || !pattern || !binding_count) return TYPE_INVALID_METADATA;
+	if (!actual) return TYPE_MISMATCH;
+	if (!type_id_is_valid(registry, actual)) return TYPE_INVALID_METADATA;
+	if (pattern.kind != TYPE_PATTERN_APPLICATION)
 	{
+		if (pattern.kind == TYPE_PATTERN_ANY) return TYPE_COMPATIBLE;
+		if (pattern.kind == TYPE_PATTERN_EXACT)
+		{
+			if (!type_id_is_valid(registry, pattern.constructor))
+			{
+				return TYPE_INVALID_METADATA;
+			}
+			return type_is_subtype(registry, actual, pattern.constructor, budget);
+		}
+		if (pattern.kind != TYPE_PATTERN_VARIABLE || !bindings || !pattern.variable.len
+			|| *binding_count > bindings.len) return TYPE_INVALID_METADATA;
 		sz existing = type_pattern_binding_index(bindings[:(sz)*binding_count], pattern.variable);
-		if (existing >= 0) return bindings[(usz)existing].type_id == actual;
-		if (*binding_count >= bindings.len) return false;
+		if (existing >= 0)
+		{
+			return bindings[(usz)existing].type_id == actual
+				? TYPE_COMPATIBLE : TYPE_MISMATCH;
+		}
+		if (*binding_count >= bindings.len) return TYPE_RESOURCE_EXHAUSTED;
 		bindings[*binding_count] = { .variable = pattern.variable, .type_id = actual };
 		(*binding_count)++;
-		return true;
+		return TYPE_COMPATIBLE;
 	}
-	TypeDescriptor* descriptor = type_descriptor(registry, actual);
-	if (!descriptor || descriptor.kind != TYPE_DESCRIPTOR_INSTANCE
-		|| descriptor.constructor != pattern.constructor
-		|| descriptor.arguments.len != pattern.arguments.len) return false;
-	foreach (index, &argument : pattern.arguments)
+	if (!bindings || *binding_count > bindings.len
+		|| !type_id_is_valid(registry, pattern.constructor))
 	{
-		if (!match_type_pattern(
-			registry, argument, descriptor.arguments[index], bindings, binding_count, depth + 1
-		)) return false;
+		return TYPE_INVALID_METADATA;
 	}
+	if (!type_compatibility_consume(budget) || !type_compatibility_reserve_workspace(
+		budget, (usz)TypePatternWorkItem::size
+	))
+	{
+		return TYPE_RESOURCE_EXHAUSTED;
+	}
+	TypePatternWorkItem[]? pending = alloc::new_array_try(
+		registry.allocator, TypePatternWorkItem, 1
+	);
+	if (catch pending)
+	{
+		type_compatibility_release_workspace(budget, (usz)TypePatternWorkItem::size);
+		return TYPE_RESOURCE_EXHAUSTED;
+	}
+	TypePatternWorkItem[] work = pending;
+	defer free_type_pattern_work(registry, budget, work);
+	usz count = 1;
+	work[0] = { .pattern = pattern, .actual = actual };
+	while (count)
+	{
+		TypePatternWorkItem* item = &work[count - 1];
+		if (!item.pattern) return TYPE_INVALID_METADATA;
+		if (!item.actual) return TYPE_MISMATCH;
+		if (!type_id_is_valid(registry, item.actual)) return TYPE_INVALID_METADATA;
+		if (item.pattern.kind == TYPE_PATTERN_ANY) { count--; continue; }
+		if (item.pattern.kind == TYPE_PATTERN_EXACT)
+		{
+			if (!type_id_is_valid(registry, item.pattern.constructor))
+			{
+				return TYPE_INVALID_METADATA;
+			}
+			TypeCompatibilityResult relation = type_is_subtype(
+				registry, item.actual, item.pattern.constructor, budget
+			);
+			if (relation != TYPE_COMPATIBLE) return relation;
+			count--;
+			continue;
+		}
+		if (item.pattern.kind == TYPE_PATTERN_VARIABLE)
+		{
+			if (!item.pattern.variable.len) return TYPE_INVALID_METADATA;
+			sz existing = type_pattern_binding_index(
+				bindings[:(sz)*binding_count], item.pattern.variable
+			);
+			if (existing >= 0 && bindings[(usz)existing].type_id != item.actual)
+			{
+				return TYPE_MISMATCH;
+			}
+			if (existing < 0)
+			{
+				if (*binding_count >= bindings.len) return TYPE_RESOURCE_EXHAUSTED;
+				bindings[*binding_count] = {
+					.variable = item.pattern.variable, .type_id = item.actual,
+				};
+				(*binding_count)++;
+			}
+			count--;
+			continue;
+		}
+		if (item.pattern.kind != TYPE_PATTERN_APPLICATION
+			|| !type_id_is_valid(registry, item.pattern.constructor))
+		{
+			return TYPE_INVALID_METADATA;
+		}
+		TypeDescriptor* descriptor = type_descriptor(registry, item.actual);
+		if (!descriptor || descriptor.kind != TYPE_DESCRIPTOR_INSTANCE
+			|| descriptor.constructor != item.pattern.constructor
+			|| descriptor.arguments.len != item.pattern.arguments.len)
+		{
+			return TYPE_MISMATCH;
+		}
+		if (item.index < item.pattern.arguments.len)
+		{
+			if (!type_compatibility_consume(budget)) return TYPE_RESOURCE_EXHAUSTED;
+			usz index = item.index++;
+			if (!descriptor.arguments[index]) return TYPE_INVALID_METADATA;
+			TypePattern* child = &item.pattern.arguments[index];
+			if (count == work.len && !grow_type_pattern_work(registry, budget, &work))
+			{
+				return TYPE_RESOURCE_EXHAUSTED;
+			}
+			work[count++] = {
+				.pattern = child,
+				.actual = descriptor.arguments[index],
+			};
+			continue;
+		}
+		count--;
+	}
+	return TYPE_COMPATIBLE;
+}
+
+struct TypePatternInstantiateWork @private
+{
+	TypePattern* pattern;
+	TypeId* result;
+	TypeId[] arguments;
+	usz index;
+	bool initialized;
+}
+fn bool grow_type_pattern_instantiate_work(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypePatternInstantiateWork[]* work
+) @private
+{
+	usz old_capacity = (usz)(*work).len;
+	if (old_capacity > usz::max / 2) return false;
+	usz capacity = old_capacity ? old_capacity * 2 : 8;
+	if (capacity > (usz)sz::max / (usz)TypePatternInstantiateWork::size) return false;
+	usz bytes;
+	usz old_bytes;
+	if (!type_compatibility_workspace_bytes(
+		capacity, (usz)TypePatternInstantiateWork::size, &bytes
+	) || !type_compatibility_workspace_bytes(
+		old_capacity, (usz)TypePatternInstantiateWork::size, &old_bytes
+	) || !type_compatibility_reserve_workspace(budget, bytes)) return false;
+	TypePatternInstantiateWork[]? pending = alloc::new_array_try(
+		registry.allocator, TypePatternInstantiateWork, (sz)capacity
+	);
+	if (catch pending)
+	{
+		type_compatibility_release_workspace(budget, bytes);
+		return false;
+	}
+	TypePatternInstantiateWork[] grown = pending;
+	for (usz index = 0; index < old_capacity; index++)
+	{ grown[(sz)index] = (*work)[(sz)index]; }
+	if (old_capacity) alloc::free(registry.allocator, *work);
+	type_compatibility_release_workspace(budget, old_bytes);
+	*work = grown;
 	return true;
 }
 
-fn bool instantiate_type_pattern(
+fn void free_type_pattern_instantiate_work(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypePatternInstantiateWork[] work,
+	usz count
+) @private
+{
+	for (usz index = 0; index < count; index++)
+	{
+		TypeId[] arguments = work[(sz)index].arguments;
+		if (!arguments) continue;
+		usz bytes;
+		if (type_compatibility_workspace_bytes(
+			(usz)arguments.len, (usz)TypeId::size, &bytes
+		))
+		{
+			alloc::free(registry.allocator, arguments);
+			type_compatibility_release_workspace(budget, bytes);
+		}
+	}
+	usz work_bytes;
+	if (type_compatibility_workspace_bytes(
+		(usz)work.len, (usz)TypePatternInstantiateWork::size, &work_bytes
+	))
+	{
+		alloc::free(registry.allocator, work);
+		type_compatibility_release_workspace(budget, work_bytes);
+	}
+}
+
+
+fn TypeCompatibilityResult instantiate_type_pattern(
 	TypeRegistry* registry,
 	TypePattern* pattern,
 	TypePatternBinding[] bindings,
@@ -1615,40 +1912,169 @@ fn bool instantiate_type_pattern(
 	MitosSpan span = { },
 	usz depth = 0,
 	TypeLayoutDerivationFrame* derivation_frame = null,
-	bool* recursive_layout = null
+	bool* recursive_layout = null,
+	TypeCompatibilityBudget* budget = null
 )
 {
-	if (depth >= MITOS_MAX_TYPE_FORMAT_DEPTH)
+	(void)depth;
+	if (!registry || !pattern || !result) return TYPE_INVALID_METADATA;
+	if (pattern.kind != TYPE_PATTERN_APPLICATION)
 	{
-		if (diagnostic) diagnostic.init(registry.allocator, "type pattern exceeds its nesting bound", span);
-		return false;
+		if (pattern.kind == TYPE_PATTERN_ANY) { *result = TYPE_ID_ANY; return TYPE_COMPATIBLE; }
+		if (pattern.kind == TYPE_PATTERN_EXACT)
+		{
+			if (!type_id_is_valid(registry, pattern.constructor)) return TYPE_INVALID_METADATA;
+			*result = pattern.constructor;
+			return TYPE_COMPATIBLE;
+		}
+		if (pattern.kind == TYPE_PATTERN_VARIABLE && pattern.variable.len)
+		{
+			sz index = type_pattern_binding_index(bindings, pattern.variable);
+			if (index >= 0)
+			{
+				TypeId bound = bindings[(usz)index].type_id;
+				if (!type_id_is_valid(registry, bound)) return TYPE_INVALID_METADATA;
+				*result = bound;
+				return TYPE_COMPATIBLE;
+			}
+			if (diagnostic)
+			{
+				diagnostic.init(
+					registry.allocator, "type pattern contains an unbound variable", span
+				);
+			}
+		}
+		return TYPE_INVALID_METADATA;
 	}
-	if (pattern.kind == TYPE_PATTERN_ANY) { *result = TYPE_ID_ANY; return true; }
-	if (pattern.kind == TYPE_PATTERN_EXACT) { *result = pattern.constructor; return true; }
-	if (pattern.kind == TYPE_PATTERN_VARIABLE)
+	if (!type_id_is_valid(registry, pattern.constructor)) return TYPE_INVALID_METADATA;
+	if (!type_compatibility_consume(budget)
+		|| !type_compatibility_reserve_workspace(
+			budget, (usz)TypePatternInstantiateWork::size
+		))
 	{
-		sz index = type_pattern_binding_index(bindings, pattern.variable);
-		if (index >= 0) { *result = bindings[(usz)index].type_id; return true; }
-		if (diagnostic) diagnostic.init(registry.allocator, "type pattern contains an unbound variable", span);
-		return false;
+		return TYPE_RESOURCE_EXHAUSTED;
 	}
-	TypeId[] arguments = alloc::new_array(registry.allocator, TypeId, pattern.arguments.len);
-	defer alloc::free(registry.allocator, arguments);
-	foreach (index, &argument : pattern.arguments)
-	{
-		if (!instantiate_type_pattern(
-			registry, argument, bindings, &arguments[index], diagnostic, span, depth + 1,
-			derivation_frame, recursive_layout
-		)) return false;
-	}
-	return intern_type(
-		registry, pattern.constructor, arguments, result, diagnostic, span,
-		derivation_frame, recursive_layout
+	TypePatternInstantiateWork[]? pending = alloc::new_array_try(
+		registry.allocator, TypePatternInstantiateWork, 1
 	);
+	if (catch pending)
+	{
+		type_compatibility_release_workspace(
+			budget, (usz)TypePatternInstantiateWork::size
+		);
+		return TYPE_RESOURCE_EXHAUSTED;
+	}
+	TypePatternInstantiateWork[] work = pending;
+	usz count = 1;
+	defer free_type_pattern_instantiate_work(registry, budget, work, count);
+	work[0] = { .pattern = pattern, .result = result };
+	while (count)
+	{
+		TypePatternInstantiateWork* item = &work[count - 1];
+		if (!item.pattern || !item.result) return TYPE_INVALID_METADATA;
+		if (item.pattern.kind != TYPE_PATTERN_APPLICATION)
+		{
+			if (item.pattern.kind == TYPE_PATTERN_ANY)
+			{
+				*item.result = TYPE_ID_ANY;
+			}
+			else if (item.pattern.kind == TYPE_PATTERN_EXACT)
+			{
+				if (!type_id_is_valid(registry, item.pattern.constructor))
+				{
+					return TYPE_INVALID_METADATA;
+				}
+				*item.result = item.pattern.constructor;
+			}
+			else if (item.pattern.kind == TYPE_PATTERN_VARIABLE && item.pattern.variable.len)
+			{
+				sz binding = type_pattern_binding_index(bindings, item.pattern.variable);
+				if (binding < 0 || !type_id_is_valid(
+					registry, bindings[(usz)binding].type_id
+				))
+				{
+					if (diagnostic)
+					{
+						diagnostic.init(
+							registry.allocator, "type pattern contains an unbound variable", span
+						);
+					}
+					return TYPE_INVALID_METADATA;
+				}
+				*item.result = bindings[(usz)binding].type_id;
+			}
+			else
+			{
+				return TYPE_INVALID_METADATA;
+			}
+			count--;
+			continue;
+		}
+		if (!type_id_is_valid(registry, item.pattern.constructor))
+		{
+			return TYPE_INVALID_METADATA;
+		}
+		if (!item.initialized)
+		{
+			item.initialized = true;
+			usz argument_bytes;
+			if (!type_compatibility_workspace_bytes(
+				(usz)item.pattern.arguments.len, (usz)TypeId::size, &argument_bytes
+			) || !type_compatibility_reserve_workspace(budget, argument_bytes))
+			{
+				return TYPE_RESOURCE_EXHAUSTED;
+			}
+			TypeId[]? arguments = alloc::new_array_try(
+				registry.allocator, TypeId, item.pattern.arguments.len
+			);
+			if (catch arguments)
+			{
+				type_compatibility_release_workspace(budget, argument_bytes);
+				return TYPE_RESOURCE_EXHAUSTED;
+			}
+			item.arguments = arguments;
+		}
+		if (item.index < item.pattern.arguments.len)
+		{
+			if (!type_compatibility_consume(budget)) return TYPE_RESOURCE_EXHAUSTED;
+			usz index = item.index++;
+			TypePattern* child = &item.pattern.arguments[index];
+			TypeId[] arguments = item.arguments;
+			if (count == work.len
+				&& !grow_type_pattern_instantiate_work(registry, budget, &work))
+			{
+				return TYPE_RESOURCE_EXHAUSTED;
+			}
+			work[count++] = {
+				.pattern = child,
+				.result = &arguments[index],
+			};
+			continue;
+		}
+		if (!intern_type(
+			registry, item.pattern.constructor, item.arguments, item.result, diagnostic, span,
+			derivation_frame, recursive_layout
+		))
+		{
+			return (usz)registry.descriptors.len() >= registry.max_types
+				? TYPE_RESOURCE_EXHAUSTED : TYPE_INVALID_METADATA;
+		}
+		usz argument_bytes;
+		if (!type_compatibility_workspace_bytes(
+			(usz)item.arguments.len, (usz)TypeId::size, &argument_bytes
+		))
+		{
+			return TYPE_INVALID_METADATA;
+		}
+		alloc::free(registry.allocator, item.arguments);
+		type_compatibility_release_workspace(budget, argument_bytes);
+		item.arguments = { };
+		count--;
+	}
+	return TYPE_COMPATIBLE;
 }
-
 /** Infers and interns a parametric constructor result from concrete field types. */
-fn bool infer_constructor_instance(
+fn TypeCompatibilityResult infer_constructor_instance(
 	TypeRegistry* registry,
 	TypeId constructor,
 	String[] parameters,
@@ -1656,25 +2082,35 @@ fn bool infer_constructor_instance(
 	TypeId[] actual_fields,
 	TypeId* result,
 	MitosDiagnostic* diagnostic = null,
-	MitosSpan span = { }
+	MitosSpan span = { },
+	TypeCompatibilityBudget* budget = null
 )
 {
-	if (field_patterns.len != actual_fields.len || parameters.len > MITOS_MAX_TYPE_FORMAT_DEPTH
+	if (!registry || !result || !type_id_is_valid(registry, constructor)
+		|| field_patterns.len != actual_fields.len
 		|| field_patterns.len > MITOS_MAX_CONSTRUCTOR_FIELDS)
 	{
-		if (diagnostic) diagnostic.init(registry.allocator, "constructor field metadata does not match its invocation", span);
-		return false;
+		if (diagnostic) diagnostic.init(registry ? registry.allocator : mem,
+			"constructor field metadata does not match its invocation", span);
+		return TYPE_INVALID_METADATA;
 	}
-	if (!parameters.len) { *result = constructor; return true; }
+	if (!parameters.len) { *result = constructor; return TYPE_COMPATIBLE; }
+	if (!budget) return TYPE_RESOURCE_EXHAUSTED;
 	TypePatternBinding[] bindings = alloc::new_array(registry.allocator, TypePatternBinding, parameters.len);
 	defer alloc::free(registry.allocator, bindings);
 	usz binding_count = 0;
 	foreach (index, &pattern : field_patterns)
 	{
-		if (!match_type_pattern(registry, pattern, actual_fields[index], bindings, &binding_count))
+		TypeCompatibilityResult matched = match_type_pattern(
+			registry, pattern, actual_fields[index], bindings, &binding_count, budget
+		);
+		if (matched != TYPE_COMPATIBLE)
 		{
-			if (diagnostic) diagnostic.init(registry.allocator, "constructor fields do not satisfy their parametric layout", span);
-			return false;
+			if (matched == TYPE_MISMATCH && diagnostic)
+			{
+					diagnostic.init(registry.allocator, "constructor fields do not satisfy their parametric layout", span);
+			}
+			return matched;
 		}
 	}
 	TypeId[] arguments = alloc::new_array(registry.allocator, TypeId, parameters.len);
@@ -1685,13 +2121,17 @@ fn bool infer_constructor_instance(
 		if (binding < 0)
 		{
 			if (diagnostic) diagnostic.init(registry.allocator, "constructor type parameter cannot be inferred from its fields", span);
-			return false;
+			return TYPE_INVALID_METADATA;
 		}
 		arguments[index] = bindings[(usz)binding].type_id;
 	}
-	return intern_type(registry, constructor, arguments, result, diagnostic, span);
+	if (intern_type(registry, constructor, arguments, result, diagnostic, span))
+	{
+		return TYPE_COMPATIBLE;
+	}
+	return (usz)registry.descriptors.len() >= registry.max_types
+		? TYPE_RESOURCE_EXHAUSTED : TYPE_INVALID_METADATA;
 }
-
 fn bool resolve_type_expr(
 	TypeRegistry* registry,
 	TypeExpr* expression,
@@ -1735,96 +2175,427 @@ fn bool resolve_type_expr(
 	return intern_type(registry, constructor, arguments, result, diagnostic, expression.span);
 }
 
-struct TypeSubtypeFrame @private
+struct TypeSubtypeWorkItem @private
 {
-	TypeSubtypeFrame* parent;
 	TypeId candidate;
 	TypeId expected;
-	usz depth;
+	char stage;
+	usz index;
 }
 
-fn bool type_is_subtype_inner(
-	TypeRegistry* registry,
+struct TypeSubtypePair @private
+{
+	TypeId candidate;
+	TypeId expected;
+}
+
+fn bool type_subtype_pairs_contain(
+	TypeSubtypePair[] pairs,
 	TypeId candidate,
-	TypeId expected,
-	TypeSubtypeFrame* frame
+	TypeId expected
 ) @private
 {
-	if (!type_id_is_valid(registry, candidate) || !type_id_is_valid(registry, expected)) return false;
-	if (candidate == TYPE_ID_NEVER || expected == TYPE_ID_ANY || candidate == expected) return true;
-	usz depth = frame ? frame.depth + 1 : 1;
-	if (depth > MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
-	for (TypeSubtypeFrame* current = frame; current; current = current.parent)
+	foreach (pair : pairs)
 	{
-		if (current.candidate == candidate && current.expected == expected) return true;
-	}
-	TypeSubtypeFrame current_frame = {
-		.parent = frame,
-		.candidate = candidate,
-		.expected = expected,
-		.depth = depth,
-	};
-	TypeDescriptor* candidate_descriptor = type_descriptor(registry, candidate);
-	TypeDescriptor* expected_descriptor = type_descriptor(registry, expected);
-	if (expected_descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
-	{
-		if (candidate_descriptor.kind != TYPE_DESCRIPTOR_FUNCTION_INSTANCE
-			|| candidate_descriptor.function_parameters.len
-				!= expected_descriptor.function_parameters.len) return false;
-		foreach (index, expected_parameter : expected_descriptor.function_parameters)
-		{
-			if (!type_is_subtype_inner(
-				registry, expected_parameter,
-				candidate_descriptor.function_parameters[index], &current_frame
-			)) return false;
-		}
-		return type_is_subtype_inner(
-			registry, candidate_descriptor.function_result,
-			expected_descriptor.function_result, &current_frame
-		) && resolved_effect_row_satisfies(
-			&candidate_descriptor.function_effects,
-			&expected_descriptor.function_effects
-		);
-	}
-	TypeId current_constructor = candidate_descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
-		|| candidate_descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
-		? candidate_descriptor.constructor : candidate;
-	TypeId expected_constructor = expected_descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
-		? expected_descriptor.constructor : expected;
-	TypeId[] candidate_arguments = candidate_descriptor.arguments;
-	TypeId[] expected_arguments = expected_descriptor.arguments;
-	for (usz hierarchy_depth = 0;
-		hierarchy_depth < (usz)registry.descriptors.len(); hierarchy_depth++)
-	{
-		if (current_constructor == expected_constructor)
-		{
-			if (expected_descriptor.kind == TYPE_DESCRIPTOR_INSTANCE)
-			{
-				return type_arguments_equal(candidate_arguments, expected_arguments);
-			}
-			return !expected_descriptor.arity;
-		}
-		TypeDescriptor* current = type_descriptor(registry, current_constructor);
-		if (!current || !current.nominal_parent) return false;
-		TypeDescriptor* parent = type_descriptor(registry, current.nominal_parent);
-		if (!parent) return false;
-		if (parent.arity)
-		{
-			if (current.arity != parent.arity
-				|| candidate_arguments.len != current.arity) return false;
-		}
-		else
-		{
-			candidate_arguments = { };
-		}
-		current_constructor = current.nominal_parent;
+		if (pair.candidate == candidate && pair.expected == expected) return true;
 	}
 	return false;
 }
 
-fn bool type_is_subtype(TypeRegistry* registry, TypeId candidate, TypeId expected)
+fn bool grow_type_subtype_work(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypeSubtypeWorkItem[]* work
+) @private
 {
-	return type_is_subtype_inner(registry, candidate, expected, null);
+	usz old_capacity = (usz)(*work).len;
+	if (old_capacity > usz::max / 2) return false;
+	usz capacity = old_capacity ? old_capacity * 2 : 8;
+	if (capacity > (usz)sz::max / (usz)TypeSubtypeWorkItem::size) return false;
+	usz bytes;
+	usz old_bytes;
+	if (!type_compatibility_workspace_bytes(
+		capacity, (usz)TypeSubtypeWorkItem::size, &bytes
+	) || !type_compatibility_workspace_bytes(
+		old_capacity, (usz)TypeSubtypeWorkItem::size, &old_bytes
+	) || !type_compatibility_reserve_workspace(budget, bytes)) return false;
+	TypeSubtypeWorkItem[]? pending = alloc::new_array_try(
+		registry.allocator, TypeSubtypeWorkItem, (sz)capacity
+	);
+	if (catch pending)
+	{
+		type_compatibility_release_workspace(budget, bytes);
+		return false;
+	}
+	TypeSubtypeWorkItem[] grown = pending;
+	for (usz index = 0; index < old_capacity; index++)
+	{ grown[(sz)index] = (*work)[(sz)index]; }
+	if (old_capacity) alloc::free(registry.allocator, *work);
+	type_compatibility_release_workspace(budget, old_bytes);
+	*work = grown;
+	return true;
+}
+
+fn bool grow_type_subtype_pairs(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypeSubtypePair[]* pairs
+) @private
+{
+	usz old_capacity = (usz)(*pairs).len;
+	if (old_capacity > usz::max / 2) return false;
+	usz capacity = old_capacity ? old_capacity * 2 : 8;
+	if (capacity > (usz)sz::max / (usz)TypeSubtypePair::size) return false;
+	usz bytes;
+	usz old_bytes;
+	if (!type_compatibility_workspace_bytes(
+		capacity, (usz)TypeSubtypePair::size, &bytes
+	) || !type_compatibility_workspace_bytes(
+		old_capacity, (usz)TypeSubtypePair::size, &old_bytes
+	) || !type_compatibility_reserve_workspace(budget, bytes)) return false;
+	TypeSubtypePair[]? pending = alloc::new_array_try(
+		registry.allocator, TypeSubtypePair, (sz)capacity
+	);
+	if (catch pending)
+	{
+		type_compatibility_release_workspace(budget, bytes);
+		return false;
+	}
+	TypeSubtypePair[] grown = pending;
+	for (usz index = 0; index < old_capacity; index++)
+	{ grown[(sz)index] = (*pairs)[(sz)index]; }
+	if (old_capacity) alloc::free(registry.allocator, *pairs);
+	type_compatibility_release_workspace(budget, old_bytes);
+	*pairs = grown;
+	return true;
+}
+
+fn bool type_subtype_pair_append(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypeSubtypePair[]* pairs,
+	usz* count,
+	TypeId candidate,
+	TypeId expected
+) @private
+{
+	if (*count == (*pairs).len
+		&& !grow_type_subtype_pairs(registry, budget, pairs)) return false;
+	(*pairs)[*count] = { .candidate = candidate, .expected = expected };
+	(*count)++;
+	return true;
+}
+
+fn void free_type_subtype_workspace(
+	TypeRegistry* registry,
+	TypeCompatibilityBudget* budget,
+	TypeSubtypeWorkItem[] work,
+	TypeSubtypePair[] pairs
+) @private
+{
+	usz bytes;
+	if (type_compatibility_workspace_bytes(
+		(usz)work.len, (usz)TypeSubtypeWorkItem::size, &bytes
+	))
+	{
+		alloc::free(registry.allocator, work);
+		type_compatibility_release_workspace(budget, bytes);
+	}
+	if (type_compatibility_workspace_bytes(
+		(usz)pairs.len, (usz)TypeSubtypePair::size, &bytes
+	))
+	{
+		alloc::free(registry.allocator, pairs);
+		type_compatibility_release_workspace(budget, bytes);
+	}
+}
+
+fn TypeCompatibilityResult nominal_chain_status(
+	TypeRegistry* registry,
+	TypeId start
+) @private
+{
+	TypeId slow = start;
+	TypeId fast = start;
+	for (;;)
+	{
+		TypeDescriptor* slow_descriptor = type_descriptor(registry, slow);
+		TypeDescriptor* fast_descriptor = type_descriptor(registry, fast);
+		if (!slow_descriptor || !fast_descriptor
+			|| (uint)slow_descriptor.kind > (uint)TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+			|| (uint)fast_descriptor.kind > (uint)TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
+		{
+			return TYPE_INVALID_METADATA;
+		}
+		slow = slow_descriptor.nominal_parent;
+		fast = fast_descriptor.nominal_parent;
+		if (!fast) return TYPE_COMPATIBLE;
+		fast_descriptor = type_descriptor(registry, fast);
+		if (!fast_descriptor
+			|| (uint)fast_descriptor.kind > (uint)TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
+		{
+			return TYPE_INVALID_METADATA;
+		}
+		fast = fast_descriptor.nominal_parent;
+		if (!fast) return TYPE_COMPATIBLE;
+		if (!slow || slow == fast) return TYPE_INVALID_METADATA;
+	}
+}
+
+fn TypeCompatibilityResult type_is_subtype(
+	TypeRegistry* registry,
+	TypeId candidate,
+	TypeId expected,
+	TypeCompatibilityBudget* budget = null
+)
+{
+	if (!registry) return TYPE_INVALID_METADATA;
+	if (!candidate || !expected) return TYPE_MISMATCH;
+	if (!type_id_is_valid(registry, candidate) || !type_id_is_valid(registry, expected))
+	{
+		return TYPE_INVALID_METADATA;
+	}
+	if (candidate == TYPE_ID_NEVER || expected == TYPE_ID_ANY || candidate == expected)
+	{
+		return TYPE_COMPATIBLE;
+	}
+	TypeDescriptor* initial_candidate = type_descriptor(registry, candidate);
+	TypeDescriptor* initial_expected = type_descriptor(registry, expected);
+	if (!initial_candidate || !initial_expected
+		|| (uint)initial_candidate.kind > (uint)TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+		|| (uint)initial_expected.kind > (uint)TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
+	{
+		return TYPE_INVALID_METADATA;
+	}
+	bool candidate_function = initial_candidate.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE;
+	bool expected_function = initial_expected.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE;
+	if (expected_function && !candidate_function) return TYPE_MISMATCH;
+	// Distinct non-parameterized roots directly below Any have no remaining
+	// inheritance path to inspect. This includes scalar disjointness and does
+	// not require a traversal allocation or work credit.
+	if (!candidate_function && !expected_function
+		&& initial_candidate.kind != TYPE_DESCRIPTOR_INSTANCE
+		&& initial_expected.kind != TYPE_DESCRIPTOR_INSTANCE
+		&& (!initial_candidate.nominal_parent
+			|| initial_candidate.nominal_parent == TYPE_ID_ANY))
+	{ return TYPE_MISMATCH; }
+	bool needs_traversal = candidate_function || expected_function
+		|| initial_candidate.kind == TYPE_DESCRIPTOR_INSTANCE
+		|| initial_expected.kind == TYPE_DESCRIPTOR_INSTANCE
+		|| initial_candidate.nominal_parent || initial_expected.nominal_parent;
+	if (!needs_traversal) return TYPE_MISMATCH;
+	if (!type_compatibility_consume(budget)
+		|| !type_compatibility_reserve_workspace(
+			budget, (usz)TypeSubtypeWorkItem::size
+		))
+	{
+		return TYPE_RESOURCE_EXHAUSTED;
+	}
+	TypeSubtypeWorkItem[]? pending = alloc::new_array_try(
+		registry.allocator, TypeSubtypeWorkItem, 1
+	);
+	if (catch pending)
+	{
+		type_compatibility_release_workspace(budget, (usz)TypeSubtypeWorkItem::size);
+		return TYPE_RESOURCE_EXHAUSTED;
+	}
+	TypeSubtypeWorkItem[] work = pending;
+	TypeSubtypePair[] completed = { };
+	usz count = 1;
+	usz completed_count = 0;
+	defer free_type_subtype_workspace(registry, budget, work, completed);
+	work[0] = { .candidate = candidate, .expected = expected };
+	while (count)
+	{
+		TypeSubtypeWorkItem* item = &work[count - 1];
+		if (!item.candidate || !item.expected) return TYPE_MISMATCH;
+		if (!type_id_is_valid(registry, item.candidate)
+			|| !type_id_is_valid(registry, item.expected))
+		{
+			return TYPE_INVALID_METADATA;
+		}
+		if (type_subtype_pairs_contain(
+			completed[:(sz)completed_count], item.candidate, item.expected
+		))
+		{
+			count--;
+			continue;
+		}
+		if (item.candidate == TYPE_ID_NEVER || item.expected == TYPE_ID_ANY
+			|| item.candidate == item.expected)
+		{
+			if (!type_subtype_pair_append(
+				registry, budget, &completed, &completed_count,
+				item.candidate, item.expected
+			)) return TYPE_RESOURCE_EXHAUSTED;
+			count--;
+			continue;
+		}
+		bool active_cycle = false;
+		for (usz prior = 0; prior + 1 < count; prior++)
+		{
+			if (work[prior].candidate == item.candidate
+				&& work[prior].expected == item.expected)
+			{
+				active_cycle = true;
+				break;
+			}
+		}
+		if (active_cycle)
+		{
+			count--;
+			continue;
+		}
+		TypeDescriptor* candidate_descriptor = type_descriptor(registry, item.candidate);
+		TypeDescriptor* expected_descriptor = type_descriptor(registry, item.expected);
+		if (!candidate_descriptor || !expected_descriptor
+			|| (uint)candidate_descriptor.kind > (uint)TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+			|| (uint)expected_descriptor.kind > (uint)TypeDescriptorKind.TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
+		{
+			return TYPE_INVALID_METADATA;
+		}
+		candidate_function = candidate_descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE;
+		expected_function = expected_descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE;
+		if (expected_function && !candidate_function) return TYPE_MISMATCH;
+		if (expected_function)
+		{
+			if (candidate_descriptor.function_parameters.len
+				!= expected_descriptor.function_parameters.len) return TYPE_MISMATCH;
+			if (!candidate_descriptor.function_result || !expected_descriptor.function_result
+				|| !resolved_effect_row_is_canonical(&candidate_descriptor.function_effects)
+				|| !resolved_effect_row_is_canonical(&expected_descriptor.function_effects))
+			{
+				return TYPE_INVALID_METADATA;
+			}
+			if (item.stage == 0) item.stage = 1;
+			if (item.stage == 1)
+			{
+				if (item.index < expected_descriptor.function_parameters.len)
+				{
+					TypeId child_candidate = expected_descriptor.function_parameters[item.index];
+					TypeId child_expected = candidate_descriptor.function_parameters[item.index++];
+					if (!child_candidate || !child_expected) return TYPE_INVALID_METADATA;
+					if (!type_id_is_valid(registry, child_candidate)
+						|| !type_id_is_valid(registry, child_expected))
+					{
+						return TYPE_INVALID_METADATA;
+					}
+					if (child_candidate == TYPE_ID_NEVER || child_expected == TYPE_ID_ANY
+						|| child_candidate == child_expected) continue;
+					if (!type_compatibility_consume(budget)) return TYPE_RESOURCE_EXHAUSTED;
+					if (count == work.len && !grow_type_subtype_work(registry, budget, &work))
+					{
+						return TYPE_RESOURCE_EXHAUSTED;
+					}
+					work[count++] = {
+						.candidate = child_candidate, .expected = child_expected,
+					};
+					continue;
+				}
+				item.stage = 2;
+			}
+			if (item.stage == 2)
+			{
+				item.stage = 3;
+				TypeId child_candidate = candidate_descriptor.function_result;
+				TypeId child_expected = expected_descriptor.function_result;
+				if (child_candidate == TYPE_ID_NEVER || child_expected == TYPE_ID_ANY
+					|| child_candidate == child_expected)
+				{
+					continue;
+				}
+				if (!type_compatibility_consume(budget)) return TYPE_RESOURCE_EXHAUSTED;
+				if (count == work.len && !grow_type_subtype_work(registry, budget, &work))
+				{
+					return TYPE_RESOURCE_EXHAUSTED;
+				}
+				work[count++] = {
+					.candidate = child_candidate, .expected = child_expected,
+				};
+				continue;
+			}
+			if (item.stage == 3)
+			{
+				if (!resolved_effect_row_satisfies(
+					&candidate_descriptor.function_effects,
+					&expected_descriptor.function_effects
+				))
+				{
+					return TYPE_MISMATCH;
+				}
+				if (!type_subtype_pair_append(
+					registry, budget, &completed, &completed_count,
+					item.candidate, item.expected
+				)) return TYPE_RESOURCE_EXHAUSTED;
+				count--;
+				continue;
+			}
+		}
+		TypeId current_constructor = candidate_descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
+			|| candidate_descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+			? candidate_descriptor.constructor : item.candidate;
+		TypeId expected_constructor = expected_descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
+			? expected_descriptor.constructor : item.expected;
+		TypeCompatibilityResult candidate_chain = nominal_chain_status(
+			registry, current_constructor
+		);
+		TypeCompatibilityResult expected_chain = nominal_chain_status(
+			registry, expected_constructor
+		);
+		if (candidate_chain != TYPE_COMPATIBLE) return candidate_chain;
+		if (expected_chain != TYPE_COMPATIBLE) return expected_chain;
+		TypeId[] candidate_arguments = candidate_descriptor.arguments;
+		TypeId[] expected_arguments = expected_descriptor.arguments;
+		foreach (argument : candidate_arguments)
+		{
+			if (!type_id_is_valid(registry, argument)) return TYPE_INVALID_METADATA;
+		}
+		foreach (argument : expected_arguments)
+		{
+			if (!type_id_is_valid(registry, argument)) return TYPE_INVALID_METADATA;
+		}
+		for (;;)
+		{
+			if (current_constructor == expected_constructor)
+			{
+				if (expected_descriptor.kind == TYPE_DESCRIPTOR_INSTANCE)
+				{
+					if (candidate_arguments.len != expected_arguments.len)
+					{
+						return TYPE_MISMATCH;
+					}
+					if (!type_arguments_equal(candidate_arguments, expected_arguments))
+					{
+						return TYPE_MISMATCH;
+					}
+				}
+				else if (expected_descriptor.arity) return TYPE_MISMATCH;
+				if (!type_subtype_pair_append(
+					registry, budget, &completed, &completed_count,
+					item.candidate, item.expected
+				)) return TYPE_RESOURCE_EXHAUSTED;
+				count--;
+				break;
+			}
+			TypeDescriptor* current = type_descriptor(registry, current_constructor);
+			if (!current) return TYPE_INVALID_METADATA;
+			if (!current.nominal_parent) return TYPE_MISMATCH;
+			TypeDescriptor* parent = type_descriptor(registry, current.nominal_parent);
+			if (!parent) return TYPE_INVALID_METADATA;
+			if (!type_compatibility_consume(budget)) return TYPE_RESOURCE_EXHAUSTED;
+			if (parent.arity)
+			{
+				if (current.arity != parent.arity
+					|| candidate_arguments.len != current.arity) return TYPE_MISMATCH;
+			}
+			else
+			{
+				candidate_arguments = { };
+			}
+			current_constructor = current.nominal_parent;
+		}
+	}
+	return TYPE_COMPATIBLE;
 }
 
 // A null dynamic output and empty buffer measure only. Fixed output never
@@ -1962,22 +2733,36 @@ fn void append_runtime_annotation_diagnostic(TypeRegistry* registry, MitosTextWr
 	append_formatted_type(registry, writer, actual);
 }
 
-fn bool validate_runtime_annotation(
+fn TypeCompatibilityResult validate_runtime_annotation(
 	TypeRegistry* registry,
 	TypeId actual,
 	TypeId expected,
 	MitosDiagnostic* diagnostic,
-	MitosSpan span = { }
+	MitosSpan span = { },
+	TypeCompatibilityBudget* budget = null
 )
 {
-	if (type_is_subtype(registry, actual, expected)) return true;
+	TypeCompatibilityResult result = type_is_subtype(registry, actual, expected, budget);
+	if (result == TYPE_COMPATIBLE) return result;
+	if (!diagnostic || !registry) return result;
 	DString message;
 	message.init(registry.allocator);
-	MitosTextWriter writer = { .dynamic = &message };
-	append_runtime_annotation_diagnostic(registry, &writer, actual, expected);
+	if (result == TYPE_MISMATCH)
+	{
+		MitosTextWriter writer = { .dynamic = &message };
+		append_runtime_annotation_diagnostic(registry, &writer, actual, expected);
+	}
+	else if (result == TYPE_RESOURCE_EXHAUSTED)
+	{
+			message.append_string("type assertion compatibility budget exhausted");
+	}
+	else
+	{
+		message.append_string("type assertion contains invalid type metadata");
+	}
 	diagnostic.init(registry.allocator, message.str_view(), span);
 	message.free();
-	return false;
+	return result;
 }
 
 

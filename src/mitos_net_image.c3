@@ -314,7 +314,7 @@ fn uint[] aot_net_read_uints(AotReader* reader) @private
 
 fn void aot_net_write_signature(AotWriter* writer, DeltaNetSignature* signature) @private
 {
- if (!writer.count(signature.parameters.len, 256,
+ if (!writer.count(signature.parameters.len, (usz)mitos::MITOS_MAX_PARAMETERS,
   mitos::MethodTypePattern::size)) return;
  foreach (&parameter : signature.parameters) aot_write_pattern(writer, parameter);
  aot_write_pattern(writer, &signature.result);
@@ -329,7 +329,7 @@ fn void aot_net_write_signature(AotWriter* writer, DeltaNetSignature* signature)
 fn void aot_net_read_signature(AotReader* reader, DeltaNetSignature* signature) @private
 {
  uint count = reader.u32();
- if (!reader.count(count, 256, 68, mitos::MethodTypePattern::size)) return;
+ if (!reader.count(count, (usz)mitos::MITOS_MAX_PARAMETERS, 68, mitos::MethodTypePattern::size)) return;
  signature.parameters = alloc::new_array(reader.allocator, mitos::MethodTypePattern, count);
  foreach (&parameter : signature.parameters) *parameter = {};
  foreach (&parameter : signature.parameters) *parameter = aot_read_pattern(reader);

@@ -56,6 +56,9 @@ alias DeltaLeafRewrite = fn DeltaLeafResult(Net*, NetRef, bool, void*);
 
 alias DeltaLeafPreparation = fn bool(Net*, NetRef, void*);
 alias DeltaCancellationProbe = fn bool(void*);
+// Optional integrated work preparation at quiescence, after publication has
+// drained and before any coordinator lease. It must not mutate the graph.
+alias DeltaCoordinatorPrepare = fn DeltaReductionStatus(Net*, void*);
 // Optional execution-owned capacity admission. It reserves only arena storage;
 // the Delta interaction rules and the standalone reference path stay unchanged.
 alias DeltaArenaCapacityReserve = fn DeltaReductionStatus(Net*, usz, usz, usz, void*);
@@ -69,6 +72,8 @@ struct DeltaReductionConfig
  usz max_nodes;
  usz max_metadata_bytes;
  bool normalize_lambda;
+ DeltaCoordinatorPrepare coordinator_prepare;
+ void* coordinator_context;
  DeltaLeafRewrite leaf;
  // Explicit capability for integrated rules whose local rewrites preserve all
  // graph invariants. Replacing leaf revokes it without changing this field.
@@ -106,6 +111,10 @@ struct DeltaReductionConfig
  // Optional stable-boundary mutation observation. The pair is all-or-nothing;
  // the journal is borrowed and must already be initialized for this Net.
  DeltaMutationSink mutation_sink;
+ // Internal metadata-only delivery may share the trusted reducer's validation
+ // boundary. Replacing the sink revokes this capability; external observers
+ // still require a checked graph before each delivered publication batch.
+ DeltaMutationSink trusted_mutation_sink;
  void* mutation_context;
  DeltaMutationJournal* mutation_journal;
 }
@@ -1334,6 +1343,15 @@ fn void delta_serial_run(Net* net, NetRef root_interface,
    delta_serial_error(result, DELTA_REDUCTION_CANCELLED, "Delta reduction cancelled at graph quiescence");
    return;
   }
+  if (config.coordinator_prepare)
+  {
+   DeltaReductionStatus prepared = config.coordinator_prepare(net, config.coordinator_context);
+   if (prepared != DELTA_REDUCTION_DONE)
+   {
+    delta_serial_error(result, prepared, "Could not prepare maintained Delta work");
+    return;
+   }
+  }
   bool mutation_batch = false;
   if (config.mutation_journal)
   {
@@ -1356,7 +1374,9 @@ fn void delta_serial_run(Net* net, NetRef root_interface,
   {
    bool successful = result.status == DELTA_REDUCTION_DONE
     || result.status == DELTA_REDUCTION_BLOCKED;
-   if (successful && config.mutation_journal.has_changes())
+   if (successful && config.mutation_journal.has_changes()
+    && (!delta_serial_trusted(&config) || !config.trusted_mutation_sink
+     || config.trusted_mutation_sink != config.mutation_sink))
    {
     successful = delta_serial_checkpoint(net, root_interface, &config, result,
      walk.allocator ? walk.bytes : 512);

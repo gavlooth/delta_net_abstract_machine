@@ -189,6 +189,10 @@ end
  assert(compiled.ok());
  DeltaNetExecution execution;
  assert(execution.init(&lowered.program, &compiled.image, mem));
+ // This fixture commits and retires graph objects directly between drive
+ // calls. Keep it on the unobserved serial reference; production CPU mutation
+ // publication is exercised through ordinary source execution instead.
+ execution.config.workers = 1;
  mitos::TypeId element;
  mitos::TypeId cell_type;
  NetRef operation = advance_to_cell_creation(&execution, &element, &cell_type);
@@ -317,6 +321,7 @@ end
  assert(compiled.ok());
  DeltaNetExecution execution;
  assert(execution.init(&lowered.program, &compiled.image, mem));
+ execution.config.workers = 1; // Direct graph surgery uses the serial reference.
  ulong step_limit = execution.config.max_steps;
  NetRef operation = delta_net_abstract_machine::INVALID_NET_REF;
  DeltaLeafResult budget;
@@ -389,7 +394,7 @@ end
  assert(delta_net_abstract_machine::validate_net(&execution.net));
  execution.runtime.diagnostic.deinit();
  execution.runtime.failed = false;
- execution.config.max_metadata_bytes++;
+ execution.config.max_metadata_bytes = original_limit;
  DeltaLeafResult admitted = delta_net_abstract_machine::delta_net_for_each_begin(&execution.runtime, operation, true);
  assert(admitted.status == DELTA_LEAF_REWRITE && !execution.runtime.failed);
  assert(delta_net_abstract_machine::validate_net(&execution.net));
@@ -696,6 +701,7 @@ fn void finish_retirement_failure_preserves_publication_boundary() @test
  {
   DeltaNetExecution execution;
   assert(execution.init(&lowered.program, &compiled.image, mem));
+  execution.config.workers = 1; // Direct graph surgery uses the serial reference.
   ulong step_limit = execution.config.max_steps;
   NetRef operation = delta_net_abstract_machine::INVALID_NET_REF;
   NetRef value = delta_net_abstract_machine::INVALID_NET_REF;
@@ -776,6 +782,7 @@ fn void value_sharing_cleanup_attempts_both_consumed_owners() @test
   assert(compiled.ok());
   DeltaNetExecution execution;
   assert(execution.init(&lowered.program, &compiled.image, mem));
+  execution.config.workers = 1; // Direct graph surgery uses the serial reference.
   ulong step_limit = execution.config.max_steps;
   NetRef value = delta_net_abstract_machine::INVALID_NET_REF;
   NetRef sharing = delta_net_abstract_machine::INVALID_NET_REF;
@@ -889,6 +896,7 @@ fn void nested_value_cleanup_failure_preserves_all_published_owners() @test
   assert(compiled.ok());
   DeltaNetExecution execution;
   assert(execution.init(&lowered.program, &compiled.image, mem));
+  execution.config.workers = 1; // Direct graph surgery uses the serial reference.
   ulong step_limit = execution.config.max_steps;
   NetRef operation = delta_net_abstract_machine::INVALID_NET_REF;
   while (operation == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)
@@ -997,6 +1005,7 @@ fn void function_lift_cleanup_failure_keeps_capture_replacement_live() @test
  assert(compiled.ok());
  DeltaNetExecution execution;
  assert(execution.init(&lowered.program, &compiled.image, mem));
+ execution.config.workers = 1; // Direct graph surgery uses the serial reference.
  ulong step_limit = execution.config.max_steps;
  NetRef function = delta_net_abstract_machine::INVALID_NET_REF;
  while (function == delta_net_abstract_machine::INVALID_NET_REF && execution.steps < step_limit)

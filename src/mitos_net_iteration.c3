@@ -46,8 +46,8 @@ fn DeltaLeafResult delta_net_for_each_begin(DeltaNetRuntime* runtime, NetRef ope
  { return delta_net_rule_error(runtime, "Invalid forEach operand layout", op.span); }
  foreach (aux : p.auxiliaries[:2])
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, aux), &remaining)) { return delta_net_blocked(aux); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, aux));
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, aux); }
  }
  NetRef input = delta_net_value_at(net, p.auxiliaries[0]);
  NetRef bare = delta_net_unwrap(net, input);
@@ -64,13 +64,19 @@ fn DeltaLeafResult delta_net_for_each_begin(DeltaNetRuntime* runtime, NetRef ope
  usz count = array.auxiliaries.len;
  if (count > DELTA_NET_MAX_ALTERNATIVES)
  { return delta_net_rule_error(runtime, "forEach array exceeds the graph cursor bound", op.span); }
- usz remaining = DELTA_NET_MAX_READ_NODES;
- if (delta_net_has_live_cell(runtime, input, &remaining))
+ usz remaining = delta_net_value_budget(net);
+ DeltaNetCellContainment containment = delta_net_has_live_cell(runtime, input, &remaining);
+ if (containment == DELTA_CELL_EXHAUSTED || containment == DELTA_CELL_INVALID)
+ { return delta_net_rule_error(runtime, runtime.diagnostic.message, op.span); }
+ if (containment == DELTA_CELL_FOUND)
  { return delta_net_rule_error(runtime, "live Cell cannot be embedded in an Array", op.span); }
  if (count > 1)
  {
-  remaining = DELTA_NET_MAX_READ_NODES;
-  if (delta_net_has_live_cell(runtime, action, &remaining))
+  remaining = delta_net_value_budget(net);
+  containment = delta_net_has_live_cell(runtime, action, &remaining);
+  if (containment == DELTA_CELL_EXHAUSTED || containment == DELTA_CELL_INVALID)
+  { return delta_net_rule_error(runtime, runtime.diagnostic.message, op.span); }
+  if (containment == DELTA_CELL_FOUND)
   { return delta_net_rule_error(runtime, "forEach cannot implicitly replicate a live Cell capture", op.span); }
   if (delta_net_effect_captures_affine(runtime, p.auxiliaries[1]))
   { return delta_net_rule_error(runtime, "forEach cannot implicitly replicate live affine captures", op.span); }
@@ -153,9 +159,8 @@ fn DeltaLeafResult delta_net_for_each_next(DeltaNetRuntime* runtime, NetRef oper
  { return delta_net_rule_error(runtime, "Invalid forEach cursor operand layout", span); }
  // Force the preceding callback result without lifting it. Its effects have
  // completed and its returned handler scope is already bound to this step h.
- usz remaining = DELTA_NET_MAX_READ_NODES;
- if (!delta_net_ready(net, delta_net_value_at(net, p.auxiliaries[2]), &remaining))
- { return delta_net_blocked(p.auxiliaries[2]); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, p.auxiliaries[2]));
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, p.auxiliaries[2]); }
  NetRef cursor = delta_net_value_at(net, p.auxiliaries[0]);
  NetRef bare = delta_net_unwrap(net, cursor);
  if (!net.nodes.contains_ref(bare)) { return delta_net_blocked(p.auxiliaries[0]); }
@@ -173,8 +178,8 @@ fn DeltaLeafResult delta_net_for_each_next(DeltaNetRuntime* runtime, NetRef oper
   || cell.agent.practical.payload < 1 || (ulong)cell.agent.practical.payload > DELTA_NET_MAX_ALTERNATIVES)
  { return delta_net_rule_error(runtime, "Invalid forEach graph cursor", span); }
  NetRef action = delta_net_value_at(net, p.auxiliaries[1]);
- remaining = DELTA_NET_MAX_READ_NODES;
- if (!delta_net_ready(net, action, &remaining)) { return delta_net_blocked(p.auxiliaries[1]); }
+ readiness = delta_net_ready(runtime, action);
+ if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, p.auxiliaries[1]); }
  if (!delta_net_iteration_callable(runtime, action, 1))
  { return delta_net_rule_error(runtime, "forEach requires a unary callback", span); }
  NetRef callable = delta_net_unwrap(net, action);
@@ -243,9 +248,9 @@ fn DeltaLeafResult delta_net_join_begin(DeltaNetRuntime* runtime, NetRef operati
  foreach (&entry : capture_owners) *entry = 0;
  foreach (i, aux : p.auxiliaries[:op.arity])
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
   NetRef value = delta_net_value_at(net, aux);
-  if (!delta_net_ready(net, value, &remaining)) { return delta_net_blocked(aux); }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, aux); }
   if (!delta_net_iteration_callable(runtime, value, (usz)i == count ? count : 0))
   { return delta_net_rule_error(runtime, "join requires root thunks and a matching result function", op.span); }
   if ((usz)i < count)
@@ -325,22 +330,21 @@ fn DeltaLeafResult delta_net_auto_join(DeltaNetRuntime* runtime, NetRef operatio
  { return delta_net_rule_error(runtime, "Invalid automatic join cursor", op.span); }
  usz count = (usz)op.arity - 1;
  usz cursor = (usz)p.payload;
- usz remaining = DELTA_NET_MAX_READ_NODES;
  NetRef scope = delta_net_value_at(net, p.auxiliaries[count + 2]);
- if (!delta_net_ready(net, scope, &remaining)) { return delta_net_blocked(p.auxiliaries[count + 2]); }
+ DeltaNetReadiness readiness = delta_net_ready(runtime, scope);
+ if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, p.auxiliaries[count + 2]); }
  if (!cursor && net.nodes.contains_ref(scope) && net.nodes.get_ref(scope).type == I64_AGENT
   && net.nodes.get_ref(scope).agent.practical.type_id == (uint)mitos::TYPE_ID_UNIT)
  { return delta_net_join_begin(runtime, operation, commit); }
  if (cursor == count) { return delta_net_join_wait(runtime, operation, commit); }
  if (cursor)
  {
-  remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, p.auxiliaries[cursor - 1]), &remaining))
-  { return delta_net_blocked(p.auxiliaries[cursor - 1]); }
+  readiness = delta_net_ready(runtime, delta_net_value_at(net, p.auxiliaries[cursor - 1]));
+  if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, p.auxiliaries[cursor - 1]); }
  }
  NetRef thunk = delta_net_value_at(net, p.auxiliaries[cursor]);
- remaining = DELTA_NET_MAX_READ_NODES;
- if (!delta_net_ready(net, thunk, &remaining)) { return delta_net_blocked(p.auxiliaries[cursor]); }
+ readiness = delta_net_ready(runtime, thunk);
+ if (readiness != DELTA_NET_READY) { return delta_net_readiness_leaf(runtime, readiness, p.auxiliaries[cursor]); }
  if (!delta_net_iteration_callable(runtime, thunk, 0))
  { return delta_net_rule_error(runtime, "Automatic join requires a zero-argument root thunk", op.span); }
  DeltaLeafResult result = delta_net_iteration_reservation(7, count + 22, count + 12);
@@ -389,10 +393,10 @@ fn DeltaLeafResult delta_net_join_wait(DeltaNetRuntime* runtime, NetRef operatio
  // this order. A completed sibling never changes another sibling's scope.
  foreach (aux : p.auxiliaries[:op.arity])
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(net, delta_net_value_at(net, aux), &remaining))
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(net, aux));
+  if (readiness != DELTA_NET_READY)
   {
-   DeltaLeafResult blocked = delta_net_blocked(aux);
+   DeltaLeafResult blocked = delta_net_readiness_leaf(runtime, readiness, aux);
    blocked.demand_ports = p.auxiliaries[:count];
    return blocked;
   }

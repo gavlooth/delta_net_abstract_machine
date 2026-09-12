@@ -659,6 +659,7 @@ end
 		assert(compiled.ok());
 		DeltaNetExecution execution;
 		assert(execution.init(&lowered.program, &compiled.image, mem));
+		execution.config.workers = 1; // Direct retirement fault injection uses the serial reference.
 		defer execution.deinit();
 		ulong step_limit = execution.config.max_steps;
 		NetRef operation = INVALID_NET_REF;

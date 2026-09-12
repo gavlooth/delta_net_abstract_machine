@@ -129,6 +129,9 @@ struct DeltaNetRuntime
 	DeltaHostService* host;
 	DeltaNetEffectControl* effects;
 	DeltaNetExecution* execution;
+	// Non-global owned-practical lane context. It is installed only for the
+	// duration of one execution-owned preparation/commit transaction.
+	void* owned_lane_context;
 	DeltaDiagnostic diagnostic;
 	bool failed;
 	// Runtime-only origin allocator; source assignment origins are unchanged.

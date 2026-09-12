@@ -5183,3 +5183,133 @@ Signature: openai-codex/gpt-6-astra
   not reasons to raise quotas, replace the Delta machine or weaken semantics.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-12 23:23 +03:00 — Admitted traversal and genuine owned CPU correction
+
+- Objective: implement the five corrective items approved after the 17:05 audit,
+  without redefining the Delta target or treating component scaffolding as a
+  completed runtime. Workspace: `/home/heefoo/Documents/code/c3-experiments/mito`;
+  parent change: `59b73e84`.
+- Coverage: **100% of this bounded five-item corrective pass (5/5 categories)**:
+  readiness/resource separation, admitted traversal instead of arbitrary depth
+  ceilings, preserved preparation declarations, integrated real owned arithmetic
+  commits, and removal/separation of inert or conflated policy state.
+  This is not a percentage of language/backend completion. GP-D09, GP-E05 and
+  GP-E07 acceptance is reopened in the canonical roadmap; their larger stated
+  criteria are not established by this scalar integration.
+
+### Implementation and retained boundaries
+
+- `mitos_net_values.c3` now distinguishes READY, BLOCKED, INVALID and
+  RESOURCE_EXHAUSTED. Readiness, equality, readback, type/Cell inspection and
+  related traversal state are explicit and admitted. Scalar readiness needs no
+  workspace; composite refusal is non-mutating. Aggregate/spread readback uses
+  an explicit frame machine and preserves spread delimiters and assignments.
+- `mitos_types.c3` and its dispatch/runtime/host/device callers distinguish
+  compatibility, mismatch, invalid metadata and workspace exhaustion. Matching,
+  instantiation and subtype workspaces use fallible admission/refund rather than
+  the type-format depth constant. Completed subtype pairs avoid repeated relation
+  work; formatting limits remain formatting policy.
+- Structural preparation in `mitos_net_runtime.c3` retains the original callable
+  purity, capture and live-authority checks with admitted traversal storage, not
+  the old depth-256 cap. Readiness alone does not authorize speculative copying.
+  Ready spreads/carriers are not concrete dispatch keys; canonical lifting
+  exposes those keys. Ordinary return preparation is distinct from assertions.
+- `net_work_plan.c3` now stages and commits prepared arithmetic recipes. It no
+  longer disposes a probe and calls that an owned commit. Per-execution callback
+  state replaces the global pointer; exact fallback declarations survive the
+  adapter. Probe and commit counters are separate. Equality, sharing wrappers
+  and other unsupported owned families retain their canonical semantic paths.
+- Stock eligible CPU execution maintains work descriptors and refreshes affected
+  demand boundaries at drained coordinator turns. The standard reducer still
+  owns canonical traversal, pooled workers, cancellation, admission and
+  publication order. Serial reference, JIT, Vulkan and custom callbacks retain
+  their existing routes. Publisher drift remains rejected outside authorized
+  refresh; root-anchor/retirement refreshes are counted, not hidden.
+- Removed inert CPU `service_turn`; lane storage derives from worker capacity.
+  Generic argument scratch/image checks use the existing parser parameter
+  contract. Device ABI, rewrite-shape limits and explicit quotas were not
+  indiscriminately removed. Syntax/PRD remain intentionally unchanged.
+- Internal metadata-only journal delivery shares the trusted reducer's entry/
+  final validation boundary through a matched sink capability. Replacing the
+  sink revokes it; external observers retain checked per-batch publication.
+  Trusted refresh retains one coordinator lease. Non-arithmetic leaves do not
+  scan the owned descriptor set.
+
+### Executed evidence
+
+- `MITOS_C3C=/home/heefoo/.c3/c3c bash scripts/run-assurance.sh`: exit 0,
+  **324/324 tests**, bounded differential campaign and bounded stateful campaign
+  passed. Stateful mandatory coverage reported arithmetic, effect_abort,
+  effect_multi, effect_parallel, storage_string and storage_record.
+  Full-run log during this session: `/tmp/mitos-correction-assurance.log`.
+- `/home/heefoo/.c3/c3c --output-dir /tmp/mitos-correction-asan test mitos-address
+  --test-filter work_seed_test`, followed by focused binary filters: **150
+  distinct AddressSanitizer tests passed**. Equivalent `mitos-thread` builds
+  with `TSAN_OPTIONS=halt_on_error=1:exitcode=86`: **123 distinct ThreadSanitizer
+  tests passed**. These are focused sanitizer scopes, not full sanitizer suites.
+  Filters cover work_seed_test, mutation_runtime_, stable_slot_, computed and
+  recursive independent-native progress, foreach external suspension, correlated
+  tail calls and bounded tail contracts. ASan additionally covers
+  executable_net_test, traversal_readiness, type_compatibility_budget and static
+  apply AOT provenance.
+- Actual-source Nat equality at depths **511, 512 and 1536** returned `False`
+  on serial (`run --threads 1`), CPU4 (`run --threads 4`) and JIT. CPU4 depth-512
+  readback exactly matched 512 nested `S(...)` constructors around `Z`.
+  Retained traversal tests also prove structural preparation past its old cap.
+- **27 public-route checks passed**: typed_dispatch/spread/effects/state/cells
+  on serial, CPU4, JIT and actual Vulkan (`build/delta_net.spv`); modules and
+  iteration on CPU4; state AOT write/read execution; expected type-assertion
+  failure; correlated recursive spread execution on serial and CPU4 (`[2, 4]`).
+  This does not prove deeper device traversal, reuse or multiworkgroup execution.
+- `(10 + 20) + (100 * 2)` returned `230` with **three actual owned commits**.
+  An accounting probe observed 103 total reduction steps, 34 rooted scans,
+  236 affected updates and 89 invalidations. Terminal graph counts were
+  nodes 10 live/30 next-id, ports 18/66, wires 8/29; published graph accounting
+  was 588,920 bytes and dynamic metadata 53,512 bytes. These are recorded
+  observations, not memory peaks or an optimal-sharing proof.
+- `(42 / 0) + (10 % 0)` preserves the serial first error and exact source span.
+  Real recipe admission refusal preserves the graph and ledger. Source/native
+  progress and source-order error regressions pass; no failure was waived.
+- Temporary generated source, profiling output and isolated sanitizer/check
+  build directories were removed. Normal repository build outputs remain.
+
+### Negative memory, costs and next checkpoint
+
+- Do not replace structural eligibility with generic readiness. That temporarily
+  stalled recursive native dependencies and lost callable-authority checks.
+  Do not require an assertion type for an ordinary return, or pass zero-valued
+  carrier type sentinels into concrete dispatch selection.
+- Mechanical migration temporarily lost native job initialization, device
+  metadata-table loop structure and a constructor bounds check; these were
+  restored before final verification. A work-buffer pointer used after growth
+  in type-pattern matching was also repaired.
+- Function instances must remain subtypes of nominal `Function`. Comparing a
+  generic constructor with an instance of that constructor is mismatch, not
+  automatically invalid metadata. Existing AOT/device scenarios caught these
+  distinctions.
+- A proposed deeply nested function-type test exercised exponential escaping in
+  canonical symbol keys, not just semantic traversal. The key representation is
+  **not fixed** here. Retained semantic tests instead verify compatibility,
+  explicit work/workspace exhaustion, refunds and invalid nonzero IDs.
+- Direct retirement/graph-surgery fixtures now explicitly use the serial
+  reference; their unjournaled mutations are not production CPU publication.
+  Initially those fixtures correctly triggered journal invariants and poisoned
+  the remaining test process's thread-local lease state. Real CPU source tests
+  remain CPU tests; invariant checks were not suppressed.
+- Initial large-loop runs exceeded 20 minutes and were interrupted. Callgrind's
+  sampled profile attributed about 70% of instructions to repeated whole-graph
+  checkpoints. Avoiding redundant internal checkpoints and descriptor lookups,
+  then retaining the refresh lease, reduced that overhead. Diagnostic CPU4
+  timings: 128/256/512 elements were 0.87/3.09/11.96 seconds before lease
+  retention; 512 elements were 7.48 seconds afterward. The final 2048-element
+  regression across six backend configurations passed in **369.38 seconds**.
+  These are not controlled benchmarks or evidence of a CPU speedup.
+- Best next action: replace conservative rooted refresh with complete local
+  successor ownership/notification-driven scheduling under the existing
+  GP-D/GP-E/GP-F gates, then extend substantial practical preparation coverage.
+  Root rescans, coordinator overhead, indexed-device lifetime/reuse and
+  multiworkgroup scheduling remain open. GP-H/GP-I and DR-08 are not accepted.
+  No dependency or restart blocker remains for this corrective checkpoint.
+
+Signature: openai-codex/gpt-6-astra

@@ -3440,10 +3440,36 @@ fn bool validate_aot_metadata(mitos::DeltaProgram* program)
 			for (sz previous_index = 0; previous_index < method_index; previous_index++)
 			{
 				mitos::MethodDescriptor* previous = &generic.methods[previous_index];
-				if (!mitos::module_key_equal(&previous.owner, &method.owner)
-					&& mitos::method_tuples_overlap(&program.types, previous, method)
-					&& !mitos::method_more_specific(&program.types, previous, method)
-					&& !mitos::method_more_specific(&program.types, method, previous)) return false;
+				if (mitos::module_key_equal(&previous.owner, &method.owner)) continue;
+				mitos::TypeCompatibilityBudget overlap_budget =
+					mitos::type_compatibility_budget(&program.types);
+				mitos::TypeCompatibilityResult overlap = mitos::method_tuples_overlap(
+					&program.types, previous, method, &overlap_budget
+				);
+				if (overlap != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE)
+				{
+					if (overlap != mitos::TypeCompatibilityResult.TYPE_MISMATCH) return false;
+					continue;
+				}
+				mitos::TypeCompatibilityBudget forward_budget =
+					mitos::type_compatibility_budget(&program.types);
+				mitos::TypeCompatibilityBudget backward_budget =
+					mitos::type_compatibility_budget(&program.types);
+				mitos::TypeCompatibilityResult forward = mitos::method_more_specific(
+					&program.types, previous, method, &forward_budget
+				);
+				mitos::TypeCompatibilityResult backward = mitos::method_more_specific(
+					&program.types, method, previous, &backward_budget
+				);
+				if (forward == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+					|| forward == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA
+					|| backward == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+					|| backward == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+				{
+					return false;
+				}
+				if (forward != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE
+					&& backward != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) return false;
 			}
 		}
 	}

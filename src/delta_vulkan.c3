@@ -152,11 +152,31 @@ fn String delta_vk_type_failure(DeltaNetRuntime* runtime, uint* d) @private
  mitos::TypeRegistry* types = staged.allocator ? &staged : &runtime.program.types;
  mitos::MitosDiagnostic diagnostic;
  defer diagnostic.deinit();
- if (mitos::validate_runtime_annotation(types, (mitos::TypeId)d[71],
-  (mitos::TypeId)d[72], &diagnostic)) return {};
+ mitos::TypeCompatibilityBudget compatibility_budget =
+  mitos::type_compatibility_budget(
+   types,
+   runtime.execution ? &delta_net_reserve_execution_workspace : null,
+   runtime.execution ? &delta_net_release_execution_workspace : null,
+   runtime.execution
+  );
+ mitos::TypeCompatibilityResult relation = mitos::validate_runtime_annotation(
+  types, (mitos::TypeId)d[71], (mitos::TypeId)d[72], &diagnostic, { },
+  &compatibility_budget
+ );
+ if (relation == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) return {};
+ if (!diagnostic.allocator)
+ {
+  diagnostic.init(
+   runtime.allocator,
+   relation == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+    ? "Vulkan type compatibility budget exhausted"
+    : "Vulkan type metadata is invalid",
+   { }
+  );
+ }
  return diagnostic.message.copy(runtime.allocator);
-}
 
+}
 fn uint delta_vk_peer(uint* d, uint port) @private
 {
  uint p = d[9] + port * 16;
@@ -454,7 +474,25 @@ fn uint[] delta_vk_export(DeltaNetRuntime* runtime, NetRef root,
  {
   for (uint expected = 1; expected < types; expected++)
   {
-   if (mitos::type_is_subtype(&runtime.program.types, (mitos::TypeId)actual, (mitos::TypeId)expected))
+   mitos::TypeCompatibilityBudget compatibility_budget =
+    mitos::type_compatibility_budget(
+     &runtime.program.types,
+     runtime.execution ? &delta_net_reserve_execution_workspace : null,
+     runtime.execution ? &delta_net_release_execution_workspace : null,
+     runtime.execution
+    );
+   mitos::TypeCompatibilityResult relation = mitos::type_is_subtype(
+    &runtime.program.types, (mitos::TypeId)actual,
+    (mitos::TypeId)expected, &compatibility_budget
+   );
+   if (relation == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+    || relation == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+   {
+    delta_net_fail(runtime, relation == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+     ? "Vulkan type compatibility workspace exhausted" : "Vulkan type metadata is invalid");
+    return {};
+   }
+   if (relation == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE)
    { d[d[41] + extra + (usz)actual * ((types + 31) / 32) + expected / 32] |= (uint)1 << (expected % 32); }
   }
  }

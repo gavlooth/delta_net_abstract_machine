@@ -2,8 +2,8 @@
 
 Status: **Delta runtime incomplete.** A functional executable-net cutover exists,
 but backend presence and bounded output parity do not establish the target runtime.
-The 2026-09-12 source audit below also disputes owned-plan/incremental-scheduler
-integration evidence; the remaining gaps are not only performance acceptance.
+The 2026-09-12 source audit reopened owned-plan/incremental-scheduler acceptance.
+The corrective integration below is a bounded repair, not completion of that work.
 
 ## Authority and scope
 
@@ -897,8 +897,8 @@ audit below disputes integration evidence behind some checked packages.
 Checked packages do not imply whole-process heap accounting, CPU scaling or
 Vulkan performance acceptance.
 
-**2026-09-12 source-audit qualification:** GP-D09, GP-E05 and GP-E07 require
-acceptance re-review before their checkmarks are used as integration evidence.
+**2026-09-12 source-audit qualification (pre-repair evidence):** GP-D09, GP-E05
+and GP-E07 require acceptance re-review; historical checkmarks are not integration proof.
 `DeltaNetExecution.drive` still enters the ordinary serial/CPU reducers;
 `seed_work`, `consume_wake`, and `delta_net_execute_owned_lane` have no production
 callers in `src/`. Mutation/waiter mechanisms and standalone recipe execution
@@ -920,6 +920,59 @@ budget-admitted traversal state, not a larger literal or a suppressed error.
 See the 2026-09-12 status-review update in `.agents/SESSION_REPORT.md` for
 reproduction and source evidence. Preserve the basic Delta machine, stable
 arenas, no-GC constraint and existing semantic goals while repairing these gaps.
+
+### 2026-09-12 corrective integration checkpoint
+
+- Host value readiness now distinguishes ready, blocked, invalid graph and resource
+  exhaustion. Readiness, equality, aggregate/spread readback, value/type/Cell
+  traversal and structural preparation use explicit admitted state instead of
+  the old traversal depth ceilings. Structural eligibility still checks callable
+  purity and retained authority; readiness alone does not authorize copying.
+  Ordinary-source `Nat` equality returns `False` at depths 511, 512 and 1536 on
+  serial, CPU4 and JIT; depth-512 aggregate readback matches exactly.
+- Semantic matching, instantiation and subtyping have explicit compatibility,
+  mismatch, invalid-metadata and resource-exhaustion results, with fallible,
+  budget-admitted workspaces. Type-format depth remains a formatting policy.
+  Function instances remain subtypes of nominal `Function`; a generic constructor
+  compared with an instantiated type is a mismatch, not malformed metadata.
+  Deep function-type interning is still limited by recursively escaped canonical
+  key expansion; this repair does not change that representation or its ABI.
+- The eligible stock CPU route seeds maintained descriptors and refreshes affected
+  demand boundaries at drained coordinator turns. A matching descriptor permits
+  owned arithmetic preparation; the standard reducer retains canonical demand
+  order, cancellation, admission, pooled workers and journal publication.
+  Serial reference, JIT, custom callbacks and Vulkan retain their existing routes.
+- Owned arithmetic now stages and commits its prepared recipe. Per-execution
+  callback state replaces the global pointer; fallback resource declarations are
+  preserved. Probes and actual commits are distinct counters. The ordinary CPU4
+  expression `(10 + 20) + (100 * 2)` returns `230` with three owned commits.
+  `(42 / 0) + (10 % 0)` preserves the serial first error and exact source span.
+  Sharing/branch wrappers and equality retain their canonical semantic paths.
+- Root-anchor changes and retired descriptor boundaries still restart rooted
+  discovery. `scan_count` includes those restarts. This is **not** GP-D09's
+  scan-free steady state, worker-local dependent progress, or broad practical
+  family coverage. A 128-element loop initially measured about 2.35 seconds on
+  CPU4 versus 0.15 seconds serial. Profiling exposed redundant whole-graph
+  checkpoints for internal journal batches; these now share the trusted
+  reducer's entry/final validation boundary. External observers retain checked
+  per-batch delivery, and replacing the sink revokes the internal capability.
+  Non-arithmetic leaves no longer scan owned descriptors; trusted refresh holds
+  one coordinator lease for its drained metadata snapshot. Subsequent CPU4
+  smoke timings were 0.87/3.09/11.96 seconds for 128/256/512 elements before
+  lease retention, and 7.48 seconds for 512 afterward. Root-refresh overhead
+  remains; these are diagnostic observations, not scaling acceptance.
+- Removed inert CPU `service_turn`; lane storage derives from the worker maximum.
+  Generic application scratch follows the existing parser parameter contract,
+  rather than an unrelated runtime literal. ABI layouts, supported rewrite
+  shapes, explicit quotas and indexed-device limits are not indiscriminately removed.
+- Existing resource/admission, native lifecycle, effect/readback and AOT regressions
+  exercise the repaired paths. Five public examples agree on actual Vulkan;
+  no claim follows for deeper device traversal, indexed reuse or multiworkgroup
+  execution. The final session report records exact assurance and sanitizer scope.
+
+The next architecture step remains replacing conservative rooted refreshes with
+complete local successor ownership and notification-driven scheduling, under the
+existing GP-D/GP-E/GP-F gates. GP-H/GP-I device work and DR-08 remain unaccepted.
 
 Evidence: `.agents/evidence/gp/baseline/`, `contracts/GP-B-corrected.md`,
 the C01/C02/C03/C04 proof files and `gp-c05-c06-final-handoff.txt`.
@@ -1211,7 +1264,7 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   allocs==frees, zero errors/live bytes), and 278-test final-tree assurance
   with differential and mandatory stateful campaigns. Multiset comparison of
   admissible obligations detects missed/spurious/mismatched-kind drift while
-- [x] **GP-D09 — Remove steady-state oracle scanning from the optimized path.**
+- [ ] **GP-D09 — Remove steady-state oracle scanning from the optimized path (acceptance reopened).**
   Keep the untouched reference as a separate oracle, not a silent hot fallback.
   Check: the new path exposes scan/update counts and explicit invalidation errors;
   the prior unadopted eligibility-index proof gaps are actually closed.
@@ -1224,6 +1277,9 @@ Exit: single-lane optimized discovery agrees with the independent reference.
   scan_count pinned at 1 across wake updates, consumes, invalidations and
   corruption paths; update/invalidation counters advance exactly; the oracle
   runs only on explicit demand.
+  Correction: these historical component tests did not exercise production
+  scheduling. Current integration counts rooted restarts and still uses reference
+  demand traversal; the stated no-scan acceptance criterion is not satisfied.
 
 ### GP-E — Own practical preparation before distributing it
 
@@ -1277,7 +1333,7 @@ single-lane equivalence; unsupported families still use their existing net path.
   work_seed suites with no regressions, Memcheck recipe pass (209,847 allocs==frees,
   zero errors/live bytes), and 304-test final-tree assurance with differential
   and mandatory stateful campaigns.
-- [x] **GP-E05 — Execute owned plans with one lane first.** Use the new
+- [ ] **GP-E05 — Execute owned plans with one lane first (acceptance reopened).** Use the new
   discovery/plan path on the same graph and compare with the unchanged reference.
   Check: values, positioned errors, effects, sharing and resources match; changed
   administrative counts are explained rather than hidden.
@@ -1288,11 +1344,15 @@ single-lane equivalence; unsupported families still use their existing net path.
   `practical_admission_` suites with no regressions, Memcheck lane/recipe/admission
   passes (247,433/385,025/105,468 allocs==frees, zero errors/live bytes), and
   316-test final-tree assurance with differential and mandatory stateful campaigns.
+  Correction: that probe delegated commits and did not establish owned execution.
+  The corrective path now commits prepared scalar arithmetic recipes, with real
+  commit counters and preserved fallback admission. Broader milestone acceptance
+  remains separate from this bounded integrated family.
 - [x] **GP-E06 — Exercise stale-plan and partial-allocation failures.** Intervene
   between observation, reservation, claim, staging and publication.
   Check: stale inputs cause disposal/re-preparation or a defined failure before
   mutation; no half-rewrite, stale pointer, double release or skipped diagnostic.
-- [x] **GP-E07 — Admit the first useful owned practical family.** Start with
+- [ ] **GP-E07 — Admit the first useful owned practical family (acceptance reopened).** Start with
   bounded pure call/template/constructor work justified by the measured bottleneck,
   not just tiny pointer splices or a benchmark-specific rule.
   Check: a work ledger shows that useful preparation/execution moved out of the
@@ -1305,6 +1365,9 @@ single-lane equivalence; unsupported families still use their existing net path.
   Memcheck admission/lane/recipe passes (105,468/247,433/385,025 allocs==frees,
   zero errors/live bytes), and 316-test final-tree assurance with differential
   and mandatory stateful campaigns.
+  Correction: scalar arithmetic now genuinely uses owned recipes in the eligible
+  CPU route, but this does not establish the substantial call/template/constructor
+  preparation coverage or bottleneck reduction required above.
 
 ### GP-F — Give CPU workers bounded local reduction streams
 

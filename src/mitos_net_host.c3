@@ -191,36 +191,53 @@ fn bool delta_host_dense_operation(mitos::DeltaProgram* program, usz dense,
  return false;
 }
 
-fn bool delta_host_operation_valid(DeltaNetRuntime* runtime, DeltaNetOperation* op)
+fn mitos::TypeCompatibilityResult delta_host_operation_valid(
+	DeltaNetRuntime* runtime, DeltaNetOperation* op
+)
 {
- mitos::DeltaOperationDescriptor* declared;
- if (op.kind != NET_PERFORM || op.arity > DELTA_HOST_MAX_ARGUMENTS
-  || op.parameters.len != op.arity || !delta_host_dense_operation(runtime.program, op.target, &declared)
-  || declared.parameter_types.len != op.arity) { return false; }
- mitos::DeltaEffectDescriptor* effect;
- foreach (&candidate : runtime.program.effects.effects)
- { if (candidate.id == declared.effect) { effect = candidate; break; } }
- if (!effect || effect.parameters.len > DELTA_HOST_MAX_ARGUMENTS) { return false; }
- mitos::TypePatternBinding[DELTA_HOST_MAX_ARGUMENTS] bindings;
- usz count;
- if (effect.parameters.len || op.effect != declared.effect)
- {
-  mitos::DeltaEffectInstanceDescriptor* instance;
-  foreach (&candidate : runtime.program.effects.instances)
-  { if (candidate.id == op.effect) { instance = candidate; break; } }
-  if (!instance || instance.constructor != declared.effect || instance.arguments.len != effect.parameters.len
-   || !mitos::symbol_key_is_canonical(&instance.key)
-   || instance.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
-   || instance.key.name != effect.key.name || instance.key.arity != effect.key.arity
-   || !mitos::module_key_equal(&instance.key.owner, &effect.key.owner)) { return false; }
-  foreach (index, name : effect.parameters)
-  { bindings[count++] = { .variable = name, .type_id = instance.arguments[index] }; }
- }
- foreach (index, &pattern : declared.parameter_types)
- {
-  if (!mitos::match_type_pattern(&runtime.program.types, pattern, op.parameters[index], bindings[..], &count)) { return false; }
- }
- return mitos::match_type_pattern(&runtime.program.types, &declared.result_type, op.type_id, bindings[..], &count);
+	if (!runtime || !op) return mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA;
+	mitos::DeltaOperationDescriptor* declared;
+	if (op.kind != NET_PERFORM || op.arity > DELTA_HOST_MAX_ARGUMENTS
+		|| op.parameters.len != op.arity || !delta_host_dense_operation(runtime.program, op.target, &declared)
+		|| declared.parameter_types.len != op.arity) return mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA;
+	mitos::DeltaEffectDescriptor* effect;
+	foreach (&candidate : runtime.program.effects.effects)
+	{ if (candidate.id == declared.effect) { effect = candidate; break; } }
+	if (!effect || effect.parameters.len > DELTA_HOST_MAX_ARGUMENTS) return mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA;
+	mitos::TypePatternBinding[DELTA_HOST_MAX_ARGUMENTS] bindings;
+	usz count = 0;
+	if (effect.parameters.len || op.effect != declared.effect)
+	{
+		mitos::DeltaEffectInstanceDescriptor* instance;
+		foreach (&candidate : runtime.program.effects.instances)
+		{ if (candidate.id == op.effect) { instance = candidate; break; } }
+		if (!instance || instance.constructor != declared.effect || instance.arguments.len != effect.parameters.len
+			|| !mitos::symbol_key_is_canonical(&instance.key)
+			|| instance.key.kind != mitos::SymbolKind.SYMBOL_EFFECT
+			|| instance.key.name != effect.key.name || instance.key.arity != effect.key.arity
+			|| !mitos::module_key_equal(&instance.key.owner, &effect.key.owner)) return mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA;
+		foreach (index, name : effect.parameters)
+		{ bindings[count++] = { .variable = name, .type_id = instance.arguments[index] }; }
+	}
+	mitos::TypeCompatibilityBudget compatibility_budget =
+		mitos::type_compatibility_budget(
+			&runtime.program.types,
+			runtime.execution ? &delta_net_reserve_execution_workspace : null,
+			runtime.execution ? &delta_net_release_execution_workspace : null,
+			runtime.execution
+		);
+	foreach (index, &pattern : declared.parameter_types)
+	{
+		mitos::TypeCompatibilityResult matched = mitos::match_type_pattern(
+			&runtime.program.types, pattern, op.parameters[index], bindings[..], &count,
+			&compatibility_budget
+		);
+		if (matched != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) return matched;
+	}
+	return mitos::match_type_pattern(
+		&runtime.program.types, &declared.result_type, op.type_id, bindings[..], &count,
+		&compatibility_budget
+	);
 }
 
 fn DeltaHostBinding* delta_host_binding(DeltaHostService* service, usz dense)
@@ -744,9 +761,17 @@ fn bool delta_host_prepare(DeltaNetRuntime* runtime, NetRef reference, bool allo
  if (p.descriptor >= runtime.image.operations.len) { return false; }
  DeltaNetOperation* op = &runtime.image.operations[p.descriptor];
  if (op.kind != NET_PERFORM || p.auxiliaries.len != (sz)op.arity + 2) { return false; }
- if (!delta_host_operation_valid(runtime, op)) { return false; }
- DeltaHostBinding* binding = delta_host_binding(runtime.host, op.target);
- if (!binding || binding.contract.observation != HOST_PURE || !binding.contract.reentrant
+ mitos::TypeCompatibilityResult operation_valid = delta_host_operation_valid(runtime, op);
+ if (operation_valid != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE)
+ {
+  if (operation_valid == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+   || operation_valid == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+  { delta_net_fail(runtime, "Native operation type metadata is unavailable", op.span); }
+  return false;
+ }
+ DeltaHostBinding* binding = delta_host_binding(runtime.host, (usz)op.target);
+ if (!binding) { return false; }
+ if (binding.contract.observation != HOST_PURE || !binding.contract.reentrant
   || binding.contract.affinity != HOST_ANY_WORKER || binding.contract.callbacks != HOST_NO_CALLBACKS
   || binding.contract.lifetime != HOST_BORROWED_CALL) { return false; }
  if (allow_pending)
@@ -755,8 +780,13 @@ fn bool delta_host_prepare(DeltaNetRuntime* runtime, NetRef reference, bool allo
   // Let the frontier discover those dependencies, never an unresolved call.
   foreach (port : p.auxiliaries)
   {
-   usz remaining = DELTA_NET_MAX_READ_NODES;
-   if (!delta_net_ready(runtime.net, delta_net_value_at(runtime.net, port), &remaining)) { return true; }
+   DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(runtime.net, port));
+   if (readiness != DELTA_NET_READY)
+   {
+    if (readiness == DELTA_NET_INVALID || readiness == DELTA_NET_RESOURCE_EXHAUSTED)
+    { delta_net_fail(runtime, readiness == DELTA_NET_INVALID ? "Invalid Delta value graph" : "Delta value traversal metadata exhausted"); }
+    return true;
+   }
   }
  }
  NetRef scope = delta_net_value_at(runtime.net, p.auxiliaries[op.arity + 1]);
@@ -774,8 +804,13 @@ fn bool delta_host_prepare(DeltaNetRuntime* runtime, NetRef reference, bool allo
  }
  foreach (port : p.auxiliaries)
  {
-  usz remaining = DELTA_NET_MAX_READ_NODES;
-  if (!delta_net_ready(runtime.net, delta_net_value_at(runtime.net, port), &remaining)) { return false; }
+  DeltaNetReadiness readiness = delta_net_ready(runtime, delta_net_value_at(runtime.net, port));
+  if (readiness != DELTA_NET_READY)
+  {
+   if (readiness == DELTA_NET_INVALID || readiness == DELTA_NET_RESOURCE_EXHAUSTED)
+   { delta_net_fail(runtime, readiness == DELTA_NET_INVALID ? "Invalid Delta value graph" : "Delta value traversal metadata exhausted"); }
+   return false;
+  }
  }
  return true;
 }
@@ -1071,7 +1106,14 @@ fn bool DeltaHostService.pump(&self)
     .service = self };
    bool valid = request.arity <= DELTA_HOST_MAX_ARGUMENTS && request.arity == binding.arity;
    PracticalAgent* operation = &self.runtime.net.nodes.get_ref(request.operation_node).agent.practical;
-   valid = valid && delta_host_operation_valid(self.runtime, &self.runtime.image.operations[operation.descriptor])
+   mitos::TypeCompatibilityResult operation_valid = delta_host_operation_valid(
+    self.runtime, &self.runtime.image.operations[operation.descriptor]
+   );
+   if (operation_valid != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE
+    && (operation_valid == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED
+     || operation_valid == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA))
+   { delta_net_fail(self.runtime, "Native operation type metadata is unavailable", request.span); }
+   valid = valid && operation_valid == mitos::TypeCompatibilityResult.TYPE_COMPATIBLE
     && (delta_host_supported_result(self, request.result_type) || binding.contract.resource_result);
    if (valid) { job.call.arguments = job.arguments[:request.arity]; }
    for (usz i = 0; valid && i < request.arity; i++)

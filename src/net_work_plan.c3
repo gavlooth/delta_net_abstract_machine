@@ -41,14 +41,36 @@ struct DeltaPracticalPlan
 	usz wires;
 	usz payload_bytes;
 	DeltaPlanStatus status;
-	bool allocated;
 }
 
-// Fixed-shape arithmetic bounds mirror the E01 family property table:
-// 4 nodes, 7 ports, 1 wire, 15 refs of payload.
-const usz DELTA_PLAN_MAX_NODES = 4;
-const usz DELTA_PLAN_MAX_PORTS = 7;
-const usz DELTA_PLAN_MAX_WIRES = 1;
+
+// No maintained arithmetic work can exist in an image without an eligible
+// primitive. Avoid allocating/scanning a scheduler for an empty admission set.
+fn bool delta_plan_image_has_arithmetic(DeltaNetRuntime* runtime)
+{
+	foreach (&operation : runtime.image.operations)
+	{
+		if (operation.kind != NET_PRIMITIVE || operation.internal || operation.arity != 2
+			|| operation.stateful || operation.effect != (mitos::EffectId)0
+			|| operation.target >= runtime.program.primitives.len) continue;
+		switch (runtime.program.primitives[operation.target].operation)
+		{
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_ADD:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_SUBTRACT:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_MULTIPLY:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_DIVIDE:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_REMAINDER:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_LESS:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_LESS_EQUAL:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_GREATER:
+		case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_GREATER_EQUAL:
+			return true;
+		default:
+			break;
+		}
+	}
+	return false;
+}
 
 // Classify a demanded operation into the fixed-arithmetic family without
 // borrowing scratch: raw type/kind/flag checks only, no probe, no mutation.
@@ -63,12 +85,23 @@ fn bool delta_plan_is_fixed_arithmetic(DeltaNetRuntime* runtime, Net* net, NetRe
 	bool host_effect = op.stateful || op.effect != (mitos::EffectId)0;
 	return delta_practical_classify(node.type, op.kind, host_effect) == PRACTICAL_FIXED_ARITHMETIC;
 }
+fn bool delta_plan_value_ready(DeltaNetRuntime* runtime, NetRef value) @private
+{
+	DeltaNetReadiness readiness = delta_net_ready(runtime, value);
+	if (readiness == DELTA_NET_READY) return true;
+	if (readiness == DELTA_NET_RESOURCE_EXHAUSTED)
+	{ delta_net_fail(runtime, "Delta value traversal metadata exhausted"); }
+	else if (readiness == DELTA_NET_INVALID)
+	{ delta_net_fail(runtime, "Invalid Delta value graph"); }
+	return false;
+}
+
 
 // GP-E02 prepare: validate family, resolve both I64 operands through value
 // wires, check readiness, compute the result (or record the arithmetic
 // error) — all without mutating the graph. Populates the footprint inline
 // (same fields capture_preparation records) so execute can revalidate.
-fn bool delta_practical_plan_prepare(DeltaNetRuntime* runtime, NetRef incoming, DeltaPracticalPlan* out, Allocator allocator = mem)
+fn bool delta_practical_plan_prepare(DeltaNetRuntime* runtime, NetRef incoming, DeltaPracticalPlan* out)
 {
 	if (!out || !runtime || !runtime.net || !runtime.image || !runtime.program) return false;
 	*out = { .status = PLAN_UNINITIALIZED };
@@ -86,16 +119,29 @@ fn bool delta_practical_plan_prepare(DeltaNetRuntime* runtime, NetRef incoming, 
 	if (op.target >= runtime.program.primitives.len) return false;
 	if (p.auxiliaries.len != (sz)op.arity + 2) return false;
 	if (p.principal != incoming && delta_net_peer(net, incoming) == INVALID_NET_REF) return false;
+	// Structural erasure/sharing and branch lifting precede arithmetic in the
+	// reference rule. An owned scalar plan must not bypass those interactions.
+	NetRef principal_peer = delta_net_peer(net, p.principal);
+	if (net.ports.contains_ref(principal_peer))
+	{
+		Port* peer_port = net.ports.get_ref(principal_peer);
+		if (peer_port.slot.type == PRINCIPAL && net.nodes.contains_ref(peer_port.node_id))
+		{
+			Node* opponent = net.nodes.get_ref(peer_port.node_id);
+			if (opponent.type == ERASER
+				|| opponent.type == REPLICATOR && !opponent.agent.replicator.observable)
+			{ return false; }
+		}
+	}
 	mitos::DeltaPrimitiveOp primitive = runtime.program.primitives[op.target].operation;
 	// Resolve both operands through value wires to bare I64 agents.
 	NetRef left_input = delta_net_value_at(net, p.auxiliaries[0]);
 	NetRef right_input = delta_net_value_at(net, p.auxiliaries[1]);
-	usz remaining = DELTA_NET_MAX_READ_NODES;
-	if (!delta_net_ready(net, left_input, &remaining)) return false;
-	remaining = DELTA_NET_MAX_READ_NODES;
-	if (!delta_net_ready(net, right_input, &remaining)) return false;
+	if (!delta_plan_value_ready(runtime, left_input)
+		|| !delta_plan_value_ready(runtime, right_input)) return false;
 	NetRef left_bare = delta_net_unwrap(net, left_input);
 	NetRef right_bare = delta_net_unwrap(net, right_input);
+	if (left_input != left_bare || right_input != right_bare) return false;
 	if (!net.nodes.contains_ref(left_bare) || !net.nodes.contains_ref(right_bare)) return false;
 	Node* left_node = net.nodes.get_ref(left_bare);
 	Node* right_node = net.nodes.get_ref(right_bare);
@@ -138,8 +184,8 @@ fn bool delta_practical_plan_prepare(DeltaNetRuntime* runtime, NetRef incoming, 
 		else { plan.computed_result = lhs == long::min && rhs == -1 ? 0 : lhs % rhs; }
 	}
 	case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_EQUAL:
-		plan.computed_result = lhs == rhs ? 1 : 0;
-		plan.result_type = mitos::TYPE_ID_BOOL;
+		// Equality retains the reference traversal and resource contract.
+		return false;
 	case mitos::DeltaPrimitiveOp.DELTA_PRIMITIVE_LESS:
 		plan.computed_result = lhs < rhs ? 1 : 0;
 		plan.result_type = mitos::TYPE_ID_BOOL;
@@ -178,13 +224,14 @@ fn bool delta_practical_plan_prepare(DeltaNetRuntime* runtime, NetRef incoming, 
 		.handler_version = p.effect_epoch,
 		.valid = true,
 	};
-	plan.nodes = DELTA_PLAN_MAX_NODES;
-	plan.ports = DELTA_PLAN_MAX_PORTS;
-	plan.wires = DELTA_PLAN_MAX_WIRES;
-	plan.payload_bytes = 15 * (usz)NetRef::size;
+	// One scalar result, one continuation call, and one eraser per operand.
+	// The continuation needs four ports; the scalar and erasers need one each.
+	plan.nodes = 2 + (usz)op.arity;
+	plan.ports = 5 + (usz)op.arity;
+	plan.wires = 1;
+	plan.payload_bytes = (plan.nodes + plan.ports + 2 * (usz)op.arity)
+		* (usz)NetRef::size;
 	plan.status = PLAN_PREPARED;
-	plan.allocated = true;
-	(void)allocator;
 	*out = plan;
 	return true;
 }
@@ -241,40 +288,8 @@ fn bool delta_plan_footprint_current(DeltaNetRuntime* runtime, DeltaPracticalPla
 // to the result, retires the operation node, and marks COMMITTED.
 fn bool delta_practical_plan_execute(DeltaNetRuntime* runtime, DeltaPracticalPlan* plan, NetRef* out_result)
 {
-	if (!runtime || !runtime.net || !plan || !out_result) return false;
-	if (plan.status != PLAN_PREPARED || !plan.allocated) return false;
-	if (!delta_plan_footprint_current(runtime, plan)) return false;
-	Net* net = runtime.net;
-	if (plan.has_error)
-	{
-		String diagnostic = plan.error_diagnostic.len ? plan.error_diagnostic : "arithmetic error";
-		delta_net_fail(runtime, diagnostic);
-		plan.status = PLAN_COMMITTED;
-		return false;
-	}
-	NetRef value = delta_net_new_agent(runtime, I64_AGENT, 0, (uint)plan.result_type, (long)plan.computed_result, 0, null);
-	if (value == INVALID_NET_REF) return false;
-	// Steal the demander's wire onto the result principal: the consumer
-	// observing the operation principal now observes the result.
-	PracticalAgent* result = &net.nodes.get_ref(value).agent.practical;
-	NetRef demand_wire = net.ports.get_ref(plan.incoming).wire_id;
-	if (demand_wire == INVALID_NET_REF || !net.wires.contains_ref(demand_wire)) { return false; }
-	NetRef peer = delta_net_peer(net, plan.incoming);
-	net_mutation_touch_port(net, plan.incoming);
-	net_mutation_touch_port(net, result.principal);
-	net_mutation_touch_wire(net, demand_wire);
-	// Detach the old operation principal from the wire, attach the result.
-	Wire* wire = net.wires.get_ref(demand_wire);
-	if (wire.a == plan.incoming) { wire.a = result.principal; }
-	else if (wire.b == plan.incoming) { wire.b = result.principal; }
-	else { return false; }
-	net.ports.get_ref(plan.incoming).wire_id = INVALID_NET_REF;
-	net.ports.get_ref(result.principal).wire_id = demand_wire;
-	if (!delta_net_destroy_checked(runtime, null, plan.operation_node)) return false;
-	plan.status = PLAN_COMMITTED;
-	*out_result = value;
-	(void)peer;
-	return true;
+	DeltaRewriteRecipe recipe;
+	return delta_practical_plan_execute_recipe(runtime, plan, &recipe, out_result);
 }
 
 // GP-E02 cancel: mark only. No graph, host, or sibling-plan effects.
@@ -285,10 +300,9 @@ fn void delta_practical_plan_cancel(DeltaPracticalPlan* plan)
 }
 
 // GP-E02 dispose: reset to DISPOSED. No graph, host, or sibling effects.
-fn void delta_practical_plan_dispose(DeltaPracticalPlan* plan, Allocator allocator = mem)
+fn void delta_practical_plan_dispose(DeltaPracticalPlan* plan)
 {
 	if (!plan) return;
-	(void)allocator;
 	*plan = { .status = PLAN_DISPOSED };
 }
 // GP-E03 callee-template preparation for PRACTICAL_NOMINAL_DISPATCH.
@@ -351,8 +365,8 @@ fn bool delta_callee_template_prepare(DeltaNetRuntime* runtime, NetRef incoming,
 	// All operands must be ready before the callee template is bound.
 	foreach (port : p.auxiliaries)
 	{
-		usz remaining = DELTA_NET_MAX_READ_NODES;
-		if (!delta_net_ready(net, delta_net_value_at(net, port), &remaining)) return false;
+		if (!delta_plan_value_ready(runtime, delta_net_value_at(net, port)))
+		{ return false; }
 	}
 	// Resolve the callee to a bare NET_FUNCTION_AGENT value.
 	NetRef wrapped = delta_net_value_at(net, p.auxiliaries[0]);
@@ -392,8 +406,23 @@ fn bool delta_callee_template_prepare(DeltaNetRuntime* runtime, NetRef incoming,
 		if (runtime.failed) return false;
 		if (actual == mitos::TYPE_ID_INVALID) return false;
 		String conflict;
-		if (!mitos::unify_method_pattern(&runtime.program.types, &signature.parameters[index - 1],
-			actual, bindings[..], &binding_count, &conflict)) return false;
+		mitos::TypeCompatibilityBudget compatibility_budget =
+			delta_net_type_budget(runtime);
+		mitos::TypeCompatibilityResult matched = mitos::unify_method_pattern(
+			&runtime.program.types, &signature.parameters[index - 1],
+			actual, bindings[..], &binding_count, &conflict, &compatibility_budget
+		);
+		if (matched == mitos::TypeCompatibilityResult.TYPE_RESOURCE_EXHAUSTED)
+		{
+			delta_net_fail(runtime, "Function argument type compatibility budget exhausted", op.span);
+			return false;
+		}
+		if (matched == mitos::TypeCompatibilityResult.TYPE_INVALID_METADATA)
+		{
+			delta_net_fail(runtime, "Function argument type metadata is invalid", op.span);
+			return false;
+		}
+		if (matched != mitos::TypeCompatibilityResult.TYPE_COMPATIBLE) return false;
 	}
 	mitos::MethodDescriptor method = { .result = signature.result };
 	mitos::TypeId result_type;
@@ -612,7 +641,7 @@ fn DeltaReuseLegality delta_rewrite_check_reuse_legality(Net* net, NetRef candid
 fn bool delta_practical_plan_execute_recipe(DeltaNetRuntime* runtime, DeltaPracticalPlan* plan, DeltaRewriteRecipe* recipe_out, NetRef* out_result)
 {
 	if (!runtime || !runtime.net || !plan || !recipe_out || !out_result) return false;
-	if (plan.status != PLAN_PREPARED || !plan.allocated) return false;
+	if (plan.status != PLAN_PREPARED) return false;
 	DeltaRewriteRecipe recipe = { .reuse_legality = REUSE_REFUSED_LIVE_NODE, .reused_slot = INVALID_NET_REF,
 		.splice_incoming = INVALID_NET_REF, .splice_target = INVALID_NET_REF };
 	// Phase 1 (Observe): immutable footprint revalidation only.
@@ -631,34 +660,19 @@ fn bool delta_practical_plan_execute_recipe(DeltaNetRuntime* runtime, DeltaPract
 		*recipe_out = recipe;
 		return false;
 	}
-	// Phase 2 (Stage): reuse-or-allocate the result slot.
+	// Phase 2 (Stage): all fallible allocation remains abort-owned until
+	// publication, using the same admission and cleanup boundary as data rules.
 	phase = REWRITE_STAGE;
-	NetRef value = INVALID_NET_REF;
+	DeltaNetStage stage;
+	if (!stage.init(runtime, plan.nodes)) return false;
+	defer stage.deinit();
+	if (!stage.precharge_leaf({ .status = DELTA_LEAF_REWRITE,
+		.nodes = plan.nodes, .ports = plan.ports, .wires = plan.wires,
+		.payload_bytes = plan.payload_bytes })) return false;
 	recipe.reuse_legality = delta_rewrite_check_reuse_legality(net, plan.left_operand, 0);
-	if (recipe.reuse_legality == REUSE_LEGAL)
-	{
-		recipe.reused_slot = plan.left_operand;
-		value = plan.left_operand;
-		net_mutation_touch_node(net, value);
-		Node* slot = net.nodes.get_ref(value);
-		PracticalAgent* reused = &slot.agent.practical;
-		if (reused.owns_text && reused.text.len) alloc::free(runtime.allocator, reused.text);
-		NetRef principal = reused.principal;
-		NetRef[] auxiliaries = reused.auxiliaries;
-		slot.type = I64_AGENT;
-		*reused = {
-			.principal = principal,
-			.auxiliaries = auxiliaries[:0],
-			.type_id = (uint)plan.result_type,
-			.payload = (long)plan.computed_result,
-			.storage = mitos_storage::INVALID_STORAGE_HANDLE,
-		};
-	}
-	else
-	{
-		value = delta_net_new_agent(runtime, I64_AGENT, 0, (uint)plan.result_type, (long)plan.computed_result, 0, null);
-		if (value == INVALID_NET_REF) return false;
-	}
+	NetRef value = stage.keep(delta_net_new_agent(runtime, I64_AGENT, 0,
+		(uint)plan.result_type, (long)plan.computed_result, 0, &stage));
+	if (value == INVALID_NET_REF) return false;
 	recipe.staged_nodes[0] = value;
 	recipe.staged_nodes_count = 1;
 	// Phase 3 (Write): publish through the continuation finish boundary,
@@ -673,8 +687,9 @@ fn bool delta_practical_plan_execute_recipe(DeltaNetRuntime* runtime, DeltaPract
 	if (!delta_net_prepare_finish(runtime, plan.operation_node, &finish)) return false;
 	recipe.splice_incoming = plan.incoming;
 	recipe.splice_target = finish.call;
-	bool published = delta_net_commit_finish(&finish, value);
-	if (!published) { delta_net_discard_finish(&finish); return false; }
+	stage.committed = true;
+	delta_net_publish_finish(&finish, value);
+	plan.status = PLAN_COMMITTED;
 	// Phase 4 (Enable): the staged value's live peer may now name newly
 	// enabled work. Resolve the principal from the live net: the finish
 	// commit owns the replacement wiring.
@@ -702,70 +717,194 @@ fn bool delta_practical_plan_execute_recipe(DeltaNetRuntime* runtime, DeltaPract
 	*recipe_out = recipe;
 	*out_result = value;
 	(void)phase;
-	return true;
+	return delta_net_retire_finish(&finish);
 }
 struct DeltaOwnedLaneState @private
 {
-	DeltaNetRuntime* runtime;
 	DeltaReductionConfig* outer_config;
-	usz owned_plan_steps;
-	bool has_error;
-	String error_diagnostic;
-	uint error_span;
+	DeltaPracticalPlan plan;
+	bool plan_prepared;
+	DeltaWorkSeed* work;
+	bool fallback_active;
+	NetRef fallback_incoming;
+	usz owned_plan_probes;
+	usz owned_plan_commits;
 }
 
-DeltaOwnedLaneState* g_owned_lane_state @private = null;
+fn DeltaOwnedLaneState* delta_owned_lane_state(DeltaNetRuntime* runtime) @private
+{
+	if (!runtime) return null;
+	return (DeltaOwnedLaneState*)runtime.owned_lane_context;
+}
 
 fn DeltaLeafResult delta_owned_lane_leaf(Net* net, NetRef incoming, bool commit, void* context) @private
 {
 	DeltaNetRuntime* runtime = (DeltaNetRuntime*)context;
-	DeltaOwnedLaneState* state = g_owned_lane_state;
+	DeltaOwnedLaneState* state = delta_owned_lane_state(runtime);
 	if (!net || !runtime || !net.ports.contains_ref(incoming)) return delta_net_blocked();
 	NetRef reference = net.ports.get_ref(incoming).node_id;
 	if (!net.nodes.contains_ref(reference)) return delta_net_blocked();
 	Node* node = net.nodes.get_ref(reference);
-	if (!(node.type == NET_OPERATION_AGENT && delta_plan_is_fixed_arithmetic(runtime, net, reference))) { return delta_net_rewrite(net, incoming, commit, runtime); }
-	if (commit) { return delta_net_rewrite(net, incoming, commit, runtime); }
-	if (state) { state.owned_plan_steps++; }
-	DeltaPracticalPlan plan = {};
-	if (!delta_practical_plan_prepare(runtime, incoming, &plan))
+	bool owned_candidate = state && node.type == NET_OPERATION_AGENT
+		&& delta_plan_is_fixed_arithmetic(runtime, net, reference);
+	bool admitted = state && !state.work;
+	if (owned_candidate && state.work)
 	{
-		if (state && state.outer_config && state.outer_config.leaf)
+		for (usz index = 0; index < state.work.count; index++)
 		{
-			DeltaLeafResult fallback = state.outer_config.leaf(net, incoming, false, runtime);
-			if (fallback.status == DELTA_LEAF_BLOCKED && fallback.demand_port != INVALID_NET_REF) { return fallback; }
-			if (fallback.status == DELTA_LEAF_REWRITE && !commit)
+			DeltaWorkDescriptor* descriptor = &state.work.descriptors[index];
+			if (descriptor.incoming == incoming && descriptor.node == reference
+				&& descriptor.disposition == WORK_COORDINATOR_READY
+				&& descriptor.priority == PRIORITY_PRACTICAL_READY)
+			{ admitted = true; break; }
+		}
+	}
+	if (!owned_candidate || !admitted)
+	{
+		if (!state || !state.outer_config || !state.outer_config.leaf)
+		{ return delta_net_blocked(); }
+		return state.outer_config.leaf(net, incoming, commit, state.outer_config.leaf_context);
+	}
+	if (commit)
+	{
+		if (state && state.fallback_active && state.fallback_incoming == incoming)
+		{
+			DeltaLeafResult fallback = state.outer_config.leaf(
+				net, incoming, true, state.outer_config.leaf_context);
+			if (fallback.status == DELTA_LEAF_REWRITE)
 			{
-				return { .status = DELTA_LEAF_REWRITE, .nodes = 4, .ports = 7, .wires = 1, .parallel_prepare = true };
+				state.fallback_active = false;
+				state.fallback_incoming = INVALID_NET_REF;
 			}
-			if (fallback.status == DELTA_LEAF_ERROR) { return fallback; }
+			return fallback;
+		}
+		if (!state.plan_prepared || !delta_plan_footprint_current(runtime, &state.plan))
+		{
+			delta_practical_plan_dispose(&state.plan);
+			state.plan_prepared = false;
+			return delta_net_rule_error(runtime, "Owned arithmetic plan invalidated before commit");
+		}
+		DeltaRewriteRecipe recipe;
+		NetRef result = INVALID_NET_REF;
+		bool executed = delta_practical_plan_execute_recipe(
+			runtime, &state.plan, &recipe, &result);
+		if (!executed)
+		{
+			bool failed = runtime.failed;
+			delta_practical_plan_dispose(&state.plan);
+			state.plan_prepared = false;
+			if (failed)
+			{
+				return { .status = DELTA_LEAF_ERROR, .diagnostic = runtime.diagnostic.message };
+			}
+			return delta_net_rule_error(runtime, "Owned arithmetic plan commit failed before publication");
+		}
+		state.owned_plan_commits++;
+		delta_practical_plan_dispose(&state.plan);
+		state.plan_prepared = false;
+		return { .status = DELTA_LEAF_REWRITE };
+	}
+	if (state && state.plan_prepared)
+	{
+		if (state.plan.incoming == incoming
+			&& delta_plan_footprint_current(runtime, &state.plan))
+		{
+			return {
+				.status = DELTA_LEAF_REWRITE,
+				.nodes = state.plan.nodes,
+				.ports = state.plan.ports,
+				.wires = state.plan.wires,
+				.payload_bytes = state.plan.payload_bytes,
+				.parallel_prepare = true,
+			};
+		}
+		delta_practical_plan_dispose(&state.plan);
+		state.plan_prepared = false;
+	}
+	if (!state) return delta_net_blocked();
+	state.owned_plan_probes++;
+	DeltaPracticalPlan prepared = {};
+	if (!delta_practical_plan_prepare(runtime, incoming, &prepared))
+	{
+		if (state.outer_config && state.outer_config.leaf)
+		{
+			// Preserve the fallback's complete resource declaration and
+			// readiness outcome. The owned family must not disguise a
+			// coordinator-only rewrite as fixed-shape arithmetic.
+			DeltaLeafResult fallback = state.outer_config.leaf(
+				net, incoming, false, state.outer_config.leaf_context);
+			state.fallback_active = fallback.status == DELTA_LEAF_REWRITE;
+			state.fallback_incoming = state.fallback_active
+				? incoming : INVALID_NET_REF;
+			return fallback;
 		}
 		return delta_net_blocked();
 	}
-	if (plan.has_error)
+	if (prepared.has_error)
 	{
 		uint span = 0;
-		if (plan.operation_node != INVALID_NET_REF && net.nodes.contains_ref(plan.operation_node))
+		if (prepared.operation_node != INVALID_NET_REF
+			&& net.nodes.contains_ref(prepared.operation_node))
 		{
-			PracticalAgent* owner = &net.nodes.get_ref(plan.operation_node).agent.practical;
-			if (owner.descriptor < runtime.image.operations.len) { span = runtime.image.operations[owner.descriptor].span; }
+			PracticalAgent* owner = &net.nodes.get_ref(
+				prepared.operation_node).agent.practical;
+			if (owner.descriptor < runtime.image.operations.len)
+			{ span = runtime.image.operations[owner.descriptor].span; }
 		}
-		if (state)
-		{
-			state.has_error = true;
-			state.error_diagnostic = plan.error_diagnostic;
-			state.error_span = span;
-		}
-		String diagnostic = plan.error_diagnostic;
-		delta_practical_plan_dispose(&plan);
-		return { .status = DELTA_LEAF_ERROR, .diagnostic = diagnostic };
+		String diagnostic = prepared.error_diagnostic;
+		delta_practical_plan_dispose(&prepared);
+		return delta_net_rule_error(runtime, diagnostic, span);
 	}
-	if (!commit)
+	state.plan = prepared;
+	state.plan_prepared = true;
+	return {
+		.status = DELTA_LEAF_REWRITE,
+		.nodes = state.plan.nodes,
+		.ports = state.plan.ports,
+		.wires = state.plan.wires,
+		.payload_bytes = state.plan.payload_bytes,
+		.parallel_prepare = true,
+	};
+}
+
+fn bool delta_owned_lane_prepare(Net* net, NetRef incoming, void* context) @private
+{
+	DeltaOwnedLaneState* state = delta_owned_lane_state((DeltaNetRuntime*)context);
+	return state && state.outer_config.prepare_leaf
+		&& state.outer_config.prepare_leaf(net, incoming, state.outer_config.leaf_context);
+}
+
+// Adapt only the practical callback. The standard reducer still owns admission,
+// cancellation, canonical traversal, CPU workers and journal publication.
+fn DeltaReductionResult delta_owned_lane_reduce(DeltaNetRuntime* runtime,
+	NetRef root, DeltaReductionConfig* config, DeltaOwnedLaneState* state,
+	Allocator allocator) @private
+{
+	if (runtime.owned_lane_context)
 	{
-		delta_practical_plan_dispose(&plan);
-		return { .status = DELTA_LEAF_REWRITE, .nodes = 4, .ports = 7, .wires = 1, .parallel_prepare = true };
+		return { .status = DELTA_REDUCTION_RULE_ERROR,
+			.diagnostic = "Owned execution is already active", .allocator = allocator };
 	}
-	return delta_net_blocked();
+	state.outer_config = config;
+	runtime.owned_lane_context = state;
+	defer
+	{
+		if (state.plan_prepared) delta_practical_plan_dispose(&state.plan);
+		state.plan_prepared = false;
+		runtime.owned_lane_context = null;
+	}
+	DeltaReductionConfig lane_config = *config;
+	lane_config.leaf = &delta_owned_lane_leaf;
+	lane_config.trusted_leaf = config.trusted_leaf && config.trusted_leaf == config.leaf
+		? &delta_owned_lane_leaf : null;
+	lane_config.leaf_context = runtime;
+	lane_config.prepare_leaf = config.prepare_leaf ? &delta_owned_lane_prepare : null;
+	lane_config.trusted_prepare = config.trusted_prepare
+		&& config.trusted_prepare == config.prepare_leaf
+		? &delta_owned_lane_prepare : null;
+	return config.workers == 1
+		? delta_reduce_net(runtime.net, root, lane_config, allocator)
+		: delta_reduce_net_cpu(runtime.net, root, lane_config, allocator);
 }
 
 struct DeltaOwnedLaneResult
@@ -773,8 +912,8 @@ struct DeltaOwnedLaneResult
 	DeltaReductionStatus status;
 	String diagnostic;
 	uint span;
-	usz owned_plan_steps;
-	usz core_steps;
+	usz owned_plan_probes;
+	usz owned_plan_commits;
 	usz total_steps;
 	NetRef result_node;
 }
@@ -785,62 +924,36 @@ fn DeltaOwnedLaneResult delta_net_execute_owned_lane(DeltaNetRuntime* runtime, N
 	if (!runtime || !runtime.net || !runtime.image || !runtime.program || !config) return out;
 	Net* net = runtime.net;
 	if (!net.interfaces.contains_ref(root_interface)) return out;
-	DeltaOwnedLaneState state = { .runtime = runtime, .outer_config = config };
-	g_owned_lane_state = &state;
-	defer g_owned_lane_state = null;
+	DeltaOwnedLaneState state = {};
 	DeltaReductionConfig lane_config = *config;
-	if (lane_config.mutation_journal && !lane_config.mutation_journal.allocator) { lane_config.mutation_journal = null; }
-	lane_config.normalize_lambda = false;
 	lane_config.workers = 1;
-	lane_config.cpu_batch_size = 0;
-	lane_config.cancelled = null;
-	lane_config.cancellation_context = null;
-	lane_config.reserve_arenas = null;
-	lane_config.arena_reservation_context = null;
-	lane_config.reserve_core_payload = null;
-	lane_config.settle_core_payload = null;
-	lane_config.core_payload_context = null;
-	lane_config.leaf = &delta_owned_lane_leaf;
-	lane_config.trusted_leaf = &delta_owned_lane_leaf;
-	lane_config.leaf_context = runtime;
-	DeltaReductionResult reduction = delta_reduce_net(net, root_interface, lane_config, allocator);
+	DeltaReductionResult reduction = delta_owned_lane_reduce(
+		runtime, root_interface, &lane_config, &state, allocator);
 	defer reduction.deinit();
 	out.status = reduction.status;
 	out.total_steps = (usz)reduction.steps;
-	out.owned_plan_steps = state.owned_plan_steps;
-	out.core_steps = out.total_steps >= out.owned_plan_steps ? out.total_steps - out.owned_plan_steps : 0;
-	if (state.has_error && state.error_diagnostic.len)
+	out.owned_plan_probes = state.owned_plan_probes;
+	out.owned_plan_commits = state.owned_plan_commits;
+	if (runtime.failed || reduction.diagnostic.len)
 	{
-		out.diagnostic = state.error_diagnostic;
-		out.span = state.error_span;
-	}
-	else if (reduction.diagnostic.len)
-	{
-		out.diagnostic = reduction.diagnostic;
-		out.span = 0;
-		if (runtime.program)
+		// The returned view belongs to the runtime, not the reducer buffer
+		// released below. Delegated failures retain their original source span.
+		if (!runtime.failed) delta_net_fail(runtime, reduction.diagnostic);
+		out.diagnostic = runtime.diagnostic.message;
+		foreach (i, span : runtime.program.spans)
 		{
-			foreach (i, span : runtime.program.spans)
-			{
-				if (span.start.offset == runtime.diagnostic.span.start.offset
-					&& span.start.row == runtime.diagnostic.span.start.row
-					&& span.start.column == runtime.diagnostic.span.start.column
-					&& span.end.offset == runtime.diagnostic.span.end.offset
-					&& span.end.row == runtime.diagnostic.span.end.row
-					&& span.end.column == runtime.diagnostic.span.end.column
-					&& span.source_id == runtime.diagnostic.span.source_id)
-				{
-					out.span = (uint)(i + 1);
-					break;
-				}
-			}
+			if (span.start.offset == runtime.diagnostic.span.start.offset
+				&& span.end.offset == runtime.diagnostic.span.end.offset)
+			{ out.span = (uint)i + 1; break; }
 		}
 	}
 	if (reduction.status == DELTA_REDUCTION_DONE)
 	{
 		NetRef root_port = net.interfaces.get_ref(root_interface).port;
 		NetRef root_value = delta_net_unwrap(net, delta_net_value_at(net, root_port));
-		if (root_value != INVALID_NET_REF && net.nodes.contains_ref(root_value)) { out.result_node = root_value; }
+		if (root_value != INVALID_NET_REF && net.nodes.contains_ref(root_value))
+		{ out.result_node = root_value; }
 	}
 	return out;
 }
+

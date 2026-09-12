@@ -93,23 +93,26 @@ struct PatternUnificationBinding
 
 
 
-struct DispatchResult
-{
-	Allocator allocator;
-	bool matched;
-	usz generic_index;
-	usz method_index;
-	TypeBinding[] bindings;
-	MitosDiagnostic diagnostic;
-}
-
 enum DispatchSelectionStatus : char
 {
 	DISPATCH_MATCHED,
 	DISPATCH_MISSING_GENERIC,
 	DISPATCH_NO_METHOD,
 	DISPATCH_AMBIGUOUS,
+	DISPATCH_RESOURCE_EXHAUSTED,
+	DISPATCH_INVALID_METADATA,
 }
+struct DispatchResult
+{
+	Allocator allocator;
+	bool matched;
+	DispatchSelectionStatus status;
+	usz generic_index;
+	usz method_index;
+	TypeBinding[] bindings;
+	MitosDiagnostic diagnostic;
+}
+
 
 /**
  * Borrowed selection metadata. `conflict` aliases a method type-variable
@@ -633,73 +636,109 @@ fn bool overlap_term_contains_variable(
 
 // Applied patterns compare nominal constructors here, then their arguments.
 // Unapplied parameterized heads are not value types for type_is_subtype().
-fn bool method_head_is_subtype(TypeRegistry* registry, TypeId candidate, TypeId expected) @private
+fn TypeCompatibilityResult method_head_is_subtype(
+	TypeRegistry* registry,
+	TypeId candidate,
+	TypeId expected,
+	TypeCompatibilityBudget* budget = null
+) @private
 {
 	TypeDescriptor* target = type_descriptor(registry, expected);
-	if (!target) return false;
+	if (!target || !type_id_is_valid(registry, candidate)) return TYPE_INVALID_METADATA;
 	if (target.kind == TYPE_DESCRIPTOR_INSTANCE || target.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE)
 	{
-		return type_is_subtype(registry, candidate, expected);
+			return type_is_subtype(registry, candidate, expected, budget);
 	}
-	for (usz depth = 0; depth < (usz)registry.descriptors.len(); depth++)
+	for (;;)
 	{
 		TypeDescriptor* current = type_descriptor(registry, candidate);
-		if (!current) return false;
-		if (candidate == expected) return true;
-		candidate = current.kind == TYPE_DESCRIPTOR_INSTANCE || current.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+		if (!current) return TYPE_INVALID_METADATA;
+		if (candidate == expected) return TYPE_COMPATIBLE;
+		if (!type_compatibility_consume(budget)) return TYPE_RESOURCE_EXHAUSTED;
+		candidate = current.kind == TYPE_DESCRIPTOR_INSTANCE
+			|| current.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
 			? current.constructor : current.nominal_parent;
+		if (!candidate) return TYPE_MISMATCH;
 	}
-	return false;
+}
+
+fn TypeCompatibilityResult overlap_constructor_exists(
+	TypeRegistry* registry,
+	TypeId left,
+	TypeId right,
+	usz arity,
+	TypeCompatibilityBudget* budget = null
+) @private
+{
+	bool exhausted = false;
+	foreach (&descriptor : registry.descriptors)
+	{
+		if (descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
+			|| descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
+			|| descriptor.arity != arity) continue;
+		TypeCompatibilityResult left_result = method_head_is_subtype(
+			registry, descriptor.id, left, budget
+		);
+		TypeCompatibilityResult right_result = method_head_is_subtype(
+			registry, descriptor.id, right, budget
+		);
+		if (left_result == TYPE_COMPATIBLE && right_result == TYPE_COMPATIBLE)
+		{
+				return TYPE_COMPATIBLE;
+		}
+		if (left_result == TYPE_RESOURCE_EXHAUSTED || right_result == TYPE_RESOURCE_EXHAUSTED)
+		{
+				exhausted = true;
+		}
+		if (left_result == TYPE_INVALID_METADATA || right_result == TYPE_INVALID_METADATA)
+		{
+				return TYPE_INVALID_METADATA;
+		}
+	}
+	return exhausted ? TYPE_RESOURCE_EXHAUSTED : TYPE_MISMATCH;
 }
 
 fn PatternUnificationTerm overlap_preferred_term(
 	TypeRegistry* registry,
 	PatternUnificationTerm left,
-	PatternUnificationTerm right
+	PatternUnificationTerm right,
+	TypeCompatibilityBudget* budget,
+	TypeCompatibilityResult* status
 ) @private
 {
 	if (left.pattern.kind == METHOD_PATTERN_ANY) return right;
 	if (right.pattern.kind == METHOD_PATTERN_ANY) return left;
 	if (left.pattern.kind == METHOD_PATTERN_EXACT && right.pattern.kind == METHOD_PATTERN_EXACT)
 	{
-		return type_is_subtype(registry, left.pattern.type_id, right.pattern.type_id)
-			? left : right;
+		TypeCompatibilityResult relation = type_is_subtype(
+			registry, left.pattern.type_id, right.pattern.type_id, budget
+		);
+		if (relation == TYPE_RESOURCE_EXHAUSTED || relation == TYPE_INVALID_METADATA) *status = relation;
+		return relation == TYPE_COMPATIBLE ? left : right;
 	}
 	if (left.pattern.kind == METHOD_PATTERN_APPLICATION
 		&& right.pattern.kind == METHOD_PATTERN_APPLICATION)
 	{
-		return method_head_is_subtype(registry, left.pattern.type_id, right.pattern.type_id)
-			? left : right;
+		TypeCompatibilityResult relation = method_head_is_subtype(
+			registry, left.pattern.type_id, right.pattern.type_id, budget
+		);
+		if (relation == TYPE_RESOURCE_EXHAUSTED || relation == TYPE_INVALID_METADATA) *status = relation;
+		return relation == TYPE_COMPATIBLE ? left : right;
 	}
 	if (left.pattern.kind == METHOD_PATTERN_APPLICATION) return left;
 	if (right.pattern.kind == METHOD_PATTERN_APPLICATION) return right;
 	return left;
 }
-fn bool overlap_constructor_exists(
-	TypeRegistry* registry,
-	TypeId left,
-	TypeId right,
-	usz arity
-) @private
-{
-	foreach (&descriptor : registry.descriptors)
-	{
-		if (descriptor.kind == TYPE_DESCRIPTOR_INSTANCE
-			|| descriptor.kind == TYPE_DESCRIPTOR_FUNCTION_INSTANCE
-			|| descriptor.arity != arity) continue;
-		if (method_head_is_subtype(registry, descriptor.id, left)
-			&& method_head_is_subtype(registry, descriptor.id, right)) return true;
-	}
-	return false;
-}
-fn bool merge_overlap_nominal_constraint(
+
+fn TypeCompatibilityResult merge_overlap_nominal_constraint(
 	TypeRegistry* registry,
 	PatternUnificationBinding* binding,
-	PatternUnificationTerm term
+	PatternUnificationTerm term,
+	TypeCompatibilityBudget* budget
 ) @private
 {
 	bool application = term.pattern.kind == METHOD_PATTERN_APPLICATION;
-	if (!application && term.pattern.kind != METHOD_PATTERN_EXACT) return true;
+	if (!application && term.pattern.kind != METHOD_PATTERN_EXACT) return TYPE_COMPATIBLE;
 	TypeId head = term.pattern.type_id;
 	usz arity = application ? term.pattern.arguments.len : binding.application_arity;
 	if (!binding.nominal_head)
@@ -707,67 +746,95 @@ fn bool merge_overlap_nominal_constraint(
 		binding.nominal_head = head;
 		binding.requires_application = application;
 		binding.application_arity = application ? term.pattern.arguments.len : 0;
-		return true;
+		return TYPE_COMPATIBLE;
 	}
 	if (binding.requires_application && application
-		&& binding.application_arity != term.pattern.arguments.len) return false;
+		&& binding.application_arity != term.pattern.arguments.len) return TYPE_MISMATCH;
 	if (binding.requires_application || application)
 	{
 		arity = binding.requires_application
 			? binding.application_arity : term.pattern.arguments.len;
-		if (!overlap_constructor_exists(
-			registry, binding.nominal_head, head, arity
-		)) return false;
+		TypeCompatibilityResult overlap = overlap_constructor_exists(
+			registry, binding.nominal_head, head, arity, budget
+		);
+		if (overlap != TYPE_COMPATIBLE) return overlap;
 	}
-	else if (!type_is_subtype(registry, binding.nominal_head, head)
-		&& !type_is_subtype(registry, head, binding.nominal_head)) return false;
-	if (binding.requires_application || application
-		? method_head_is_subtype(registry, head, binding.nominal_head)
-		: type_is_subtype(registry, head, binding.nominal_head))
+	else
 	{
-		binding.nominal_head = head;
+		TypeCompatibilityResult first = type_is_subtype(
+			registry, binding.nominal_head, head, budget
+		);
+		TypeCompatibilityResult second = type_is_subtype(
+			registry, head, binding.nominal_head, budget
+		);
+		if (first != TYPE_COMPATIBLE && second != TYPE_COMPATIBLE)
+		{
+			if (first == TYPE_RESOURCE_EXHAUSTED || second == TYPE_RESOURCE_EXHAUSTED)
+			{
+					return TYPE_RESOURCE_EXHAUSTED;
+			}
+			if (first == TYPE_INVALID_METADATA || second == TYPE_INVALID_METADATA)
+			{
+					return TYPE_INVALID_METADATA;
+			}
+			return TYPE_MISMATCH;
+		}
 	}
+	TypeCompatibilityResult preferred = binding.requires_application || application
+		? method_head_is_subtype(registry, head, binding.nominal_head, budget)
+		: type_is_subtype(registry, head, binding.nominal_head, budget);
+	if (preferred == TYPE_RESOURCE_EXHAUSTED || preferred == TYPE_INVALID_METADATA)
+	{
+			return preferred;
+	}
+	if (preferred == TYPE_COMPATIBLE) binding.nominal_head = head;
 	if (application)
 	{
 		binding.requires_application = true;
 		binding.application_arity = term.pattern.arguments.len;
 	}
-	return true;
+	return TYPE_COMPATIBLE;
 }
 
-
-
-
-fn bool unify_overlap_terms(
+fn TypeCompatibilityResult unify_overlap_terms(
 	TypeRegistry* registry,
 	PatternUnificationTerm left,
 	PatternUnificationTerm right,
 	PatternUnificationBinding[] bindings,
-	usz* binding_count
+	usz* binding_count,
+	TypeCompatibilityBudget* budget
 ) @private
 {
+	if (!left.pattern || !right.pattern) return TYPE_INVALID_METADATA;
 	if (left.pattern.kind == METHOD_PATTERN_VARIABLE)
 	{
 		if (right.pattern.kind == METHOD_PATTERN_VARIABLE
 			&& left.right_side == right.right_side
-			&& left.pattern.name == right.pattern.name) return true;
+			&& left.pattern.name == right.pattern.name) return TYPE_COMPATIBLE;
 		sz existing = find_pattern_unification_binding(bindings, *binding_count, left);
 		if (existing >= 0 && bindings[(usz)existing].bound)
 		{
 			PatternUnificationTerm previous = bindings[(usz)existing].value;
-			if (!merge_overlap_nominal_constraint(
-				registry, &bindings[(usz)existing], right
-			)) return false;
-			if (!unify_overlap_terms(registry, previous, right, bindings, binding_count)) return false;
-			bindings[(usz)existing].value = overlap_preferred_term(registry, previous, right);
-			return true;
+			TypeCompatibilityResult merged = merge_overlap_nominal_constraint(
+				registry, &bindings[(usz)existing], right, budget
+			);
+			if (merged != TYPE_COMPATIBLE) return merged;
+			TypeCompatibilityResult nested = unify_overlap_terms(
+				registry, previous, right, bindings, binding_count, budget
+			);
+			if (nested != TYPE_COMPATIBLE) return nested;
+			TypeCompatibilityResult preferred_status = TYPE_COMPATIBLE;
+			bindings[(usz)existing].value = overlap_preferred_term(
+				registry, previous, right, budget, &preferred_status
+			);
+			return preferred_status;
 		}
 		if (overlap_term_contains_variable(
 			bindings, *binding_count, right, left, 0
-		)) return false;
+		)) return TYPE_MISMATCH;
 		if (existing < 0)
 		{
-			if (*binding_count >= bindings.len) return true;
+			if (*binding_count >= bindings.len) return TYPE_RESOURCE_EXHAUSTED;
 			existing = (sz)(*binding_count);
 			bindings[*binding_count] = {
 				.variable = left.pattern.name,
@@ -777,68 +844,89 @@ fn bool unify_overlap_terms(
 		}
 		bindings[(usz)existing].bound = true;
 		bindings[(usz)existing].value = right;
-		if (!merge_overlap_nominal_constraint(
-			registry, &bindings[(usz)existing], right
-		)) return false;
-		return true;
+		return merge_overlap_nominal_constraint(
+			registry, &bindings[(usz)existing], right, budget
+		);
 	}
 	if (right.pattern.kind == METHOD_PATTERN_VARIABLE)
 	{
-		return unify_overlap_terms(registry, right, left, bindings, binding_count);
+			return unify_overlap_terms(registry, right, left, bindings, binding_count, budget);
 	}
-	if (left.pattern.kind == METHOD_PATTERN_ANY || right.pattern.kind == METHOD_PATTERN_ANY) return true;
+	if (left.pattern.kind == METHOD_PATTERN_ANY || right.pattern.kind == METHOD_PATTERN_ANY)
+	{
+			return TYPE_COMPATIBLE;
+	}
 	if (left.pattern.kind == METHOD_PATTERN_EXACT && right.pattern.kind == METHOD_PATTERN_EXACT)
 	{
-		return type_is_subtype(registry, left.pattern.type_id, right.pattern.type_id)
-			|| type_is_subtype(registry, right.pattern.type_id, left.pattern.type_id);
+		TypeCompatibilityResult first = type_is_subtype(
+			registry, left.pattern.type_id, right.pattern.type_id, budget
+		);
+		TypeCompatibilityResult second = type_is_subtype(
+			registry, right.pattern.type_id, left.pattern.type_id, budget
+		);
+		if (first == TYPE_COMPATIBLE || second == TYPE_COMPATIBLE) return TYPE_COMPATIBLE;
+		if (first == TYPE_RESOURCE_EXHAUSTED || second == TYPE_RESOURCE_EXHAUSTED)
+		{
+				return TYPE_RESOURCE_EXHAUSTED;
+		}
+		if (first == TYPE_INVALID_METADATA || second == TYPE_INVALID_METADATA)
+		{
+				return TYPE_INVALID_METADATA;
+		}
+		return TYPE_MISMATCH;
 	}
 	if (left.pattern.kind == METHOD_PATTERN_APPLICATION
 		&& right.pattern.kind == METHOD_PATTERN_APPLICATION)
 	{
-		if (left.pattern.arguments.len != right.pattern.arguments.len
-			|| !overlap_constructor_exists(
-				registry, left.pattern.type_id, right.pattern.type_id,
-				left.pattern.arguments.len
-			)) return false;
+		if (left.pattern.arguments.len != right.pattern.arguments.len) return TYPE_MISMATCH;
+		TypeCompatibilityResult overlap = overlap_constructor_exists(
+			registry, left.pattern.type_id, right.pattern.type_id,
+			left.pattern.arguments.len, budget
+		);
+		if (overlap != TYPE_COMPATIBLE) return overlap;
 		foreach (index, &argument : left.pattern.arguments)
 		{
-			if (!unify_overlap_terms(
+			TypeCompatibilityResult nested = unify_overlap_terms(
 				registry,
 				{ .pattern = argument, .right_side = left.right_side },
 				{ .pattern = &right.pattern.arguments[index], .right_side = right.right_side },
-				bindings, binding_count
-			)) return false;
+				bindings, binding_count, budget
+			);
+			if (nested != TYPE_COMPATIBLE) return nested;
 		}
-		return true;
+		return TYPE_COMPATIBLE;
 	}
 	MethodTypePattern* exact = left.pattern.kind == METHOD_PATTERN_EXACT
 		? left.pattern : right.pattern;
 	MethodTypePattern* application = left.pattern.kind == METHOD_PATTERN_APPLICATION
 		? left.pattern : right.pattern;
 	return overlap_constructor_exists(
-		registry, application.type_id, exact.type_id, application.arguments.len
+		registry, application.type_id, exact.type_id, application.arguments.len, budget
 	);
 }
 
-fn bool method_tuples_overlap(
+fn TypeCompatibilityResult method_tuples_overlap(
 	TypeRegistry* registry,
 	MethodDescriptor* left,
-	MethodDescriptor* right
+	MethodDescriptor* right,
+	TypeCompatibilityBudget* budget = null
 )
 {
-	if (left.parameters.len != right.parameters.len) return false;
+	if (!registry || !left || !right) return TYPE_INVALID_METADATA;
+	if (left.parameters.len != right.parameters.len) return TYPE_MISMATCH;
 	PatternUnificationBinding[MITOS_MAX_METHOD_VARIABLES * 2] bindings;
 	usz binding_count = 0;
 	foreach (index, &parameter : left.parameters)
 	{
-		if (!unify_overlap_terms(
+		TypeCompatibilityResult nested = unify_overlap_terms(
 			registry,
 			{ .pattern = parameter },
 			{ .pattern = &right.parameters[index], .right_side = true },
-			bindings[..], &binding_count
-		)) return false;
+			bindings[..], &binding_count, budget
+		);
+		if (nested != TYPE_COMPATIBLE) return nested;
 	}
-	return true;
+	return TYPE_COMPATIBLE;
 }
 
 fn void dispatch_qualified_conflict(
@@ -1114,18 +1202,58 @@ fn GenericFunctionBuildResult build_generic_function_table(
 				rejected = true;
 				break;
 			}
-			if (!module_key_equal(&existing.owner, &method.owner)
-				&& method_tuples_overlap(registry, existing, &method)
-				&& !method_more_specific(registry, existing, &method)
-				&& !method_more_specific(registry, &method, existing))
+			if (!module_key_equal(&existing.owner, &method.owner))
 			{
-				dispatch_qualified_conflict(
-					&diagnostics, allocator,
-					"cross-owner methods have overlapping incomparable maxima",
-					&existing.owner, &method.owner, function.span
+				TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(registry);
+				TypeCompatibilityResult overlap = method_tuples_overlap(
+					registry, existing, &method, &compatibility_budget
 				);
-				rejected = true;
-				break;
+				if (overlap == TYPE_RESOURCE_EXHAUSTED || overlap == TYPE_INVALID_METADATA)
+				{
+					dispatch_add_diagnostic(
+						&diagnostics, allocator,
+						overlap == TYPE_RESOURCE_EXHAUSTED
+							? "method overlap compatibility budget exhausted"
+							: "method overlap contains invalid type metadata",
+						function.span
+					);
+					rejected = true;
+					break;
+				}
+				if (overlap == TYPE_COMPATIBLE)
+				{
+					TypeCompatibilityBudget left_budget = type_compatibility_budget(registry);
+					TypeCompatibilityBudget right_budget = type_compatibility_budget(registry);
+					TypeCompatibilityResult left_more = method_more_specific(
+						registry, existing, &method, &left_budget
+					);
+					TypeCompatibilityResult right_more = method_more_specific(
+						registry, &method, existing, &right_budget
+					);
+					if (left_more == TYPE_RESOURCE_EXHAUSTED
+						|| left_more == TYPE_INVALID_METADATA
+						|| right_more == TYPE_RESOURCE_EXHAUSTED
+						|| right_more == TYPE_INVALID_METADATA)
+					{
+						dispatch_add_diagnostic(
+							&diagnostics, allocator,
+							"method specificity compatibility traversal exhausted or metadata is invalid",
+							function.span
+						);
+						rejected = true;
+						break;
+					}
+					if (left_more != TYPE_COMPATIBLE && right_more != TYPE_COMPATIBLE)
+					{
+						dispatch_qualified_conflict(
+							&diagnostics, allocator,
+							"cross-owner methods have overlapping incomparable maxima",
+							&existing.owner, &method.owner, function.span
+						);
+						rejected = true;
+						break;
+					}
+				}
 			}
 		}
 		if (rejected)
@@ -1150,62 +1278,88 @@ fn sz find_binding_index(TypeBinding[] bindings, String variable) @private
 	return -1;
 }
 
-fn bool unify_method_pattern(
+fn TypeCompatibilityResult unify_method_pattern(
 	TypeRegistry* registry,
 	MethodTypePattern* pattern,
 	TypeId actual,
 	TypeBinding[] bindings,
 	usz* binding_count,
-	String* conflict
+	String* conflict,
+	TypeCompatibilityBudget* budget = null
 )
 {
-	if (pattern.kind == METHOD_PATTERN_ANY) return type_id_is_valid(registry, actual);
-	if (pattern.kind == METHOD_PATTERN_EXACT) return type_is_subtype(registry, actual, pattern.type_id);
+	if (!registry || !pattern || !binding_count || !type_id_is_valid(registry, actual))
+	{
+			return TYPE_INVALID_METADATA;
+	}
+	if (pattern.kind == METHOD_PATTERN_ANY) return TYPE_COMPATIBLE;
+	if (pattern.kind == METHOD_PATTERN_EXACT)
+	{
+			return type_is_subtype(registry, actual, pattern.type_id, budget);
+	}
 	if (pattern.kind == METHOD_PATTERN_VARIABLE)
 	{
+		if (!bindings || !pattern.name.len) return TYPE_INVALID_METADATA;
 		sz existing = find_binding_index(bindings[:(sz)*binding_count], pattern.name);
 		if (existing >= 0)
 		{
-			if (bindings[(usz)existing].type_id == actual) return true;
-			*conflict = pattern.name;
-			return false;
+			if (bindings[(usz)existing].type_id == actual) return TYPE_COMPATIBLE;
+			if (conflict) *conflict = pattern.name;
+			return TYPE_MISMATCH;
 		}
-		if (*binding_count >= bindings.len) return false;
+		if (*binding_count >= bindings.len) return TYPE_RESOURCE_EXHAUSTED;
 		bindings[*binding_count] = { .variable = pattern.name, .type_id = actual };
 		(*binding_count)++;
-		return true;
+		return TYPE_COMPATIBLE;
+	}
+	if (pattern.kind != METHOD_PATTERN_APPLICATION || !bindings)
+	{
+			return TYPE_INVALID_METADATA;
 	}
 	TypeDescriptor* actual_descriptor = type_descriptor(registry, actual);
-	if (!actual_descriptor || actual_descriptor.kind != TYPE_DESCRIPTOR_INSTANCE
-		|| actual_descriptor.arguments.len != pattern.arguments.len) return false;
-	if (!method_head_is_subtype(registry, actual_descriptor.constructor, pattern.type_id)) return false;
+	TypeDescriptor* pattern_descriptor = type_descriptor(registry, pattern.type_id);
+	if (!actual_descriptor || !pattern_descriptor
+		|| actual_descriptor.kind != TYPE_DESCRIPTOR_INSTANCE
+		|| actual_descriptor.arguments.len != pattern.arguments.len) return TYPE_MISMATCH;
+	TypeCompatibilityResult head = method_head_is_subtype(
+		registry, actual_descriptor.constructor, pattern.type_id, budget
+	);
+	if (head != TYPE_COMPATIBLE) return head;
 	foreach (index, &argument : pattern.arguments)
 	{
-		if (!unify_method_pattern(registry, argument, actual_descriptor.arguments[index], bindings, binding_count, conflict))
-		{
-			return false;
-		}
+		TypeCompatibilityResult nested = unify_method_pattern(
+			registry, argument, actual_descriptor.arguments[index],
+			bindings, binding_count, conflict, budget
+		);
+		if (nested != TYPE_COMPATIBLE) return nested;
 	}
-	return true;
+	return TYPE_COMPATIBLE;
 }
 
-fn bool method_applicable(
+fn TypeCompatibilityResult method_applicable(
 	TypeRegistry* registry,
 	MethodDescriptor* method,
 	TypeId[] actual,
 	TypeBinding[] bindings,
 	usz* binding_count,
-	String* conflict
+	String* conflict,
+	TypeCompatibilityBudget* budget = null
 ) @private
 {
-	if (method.parameters.len != actual.len) return false;
+	if (!registry || !method || !binding_count || method.parameters.len != actual.len)
+	{
+			return TYPE_MISMATCH;
+	}
 	*binding_count = 0;
-	*conflict = "";
+	if (conflict) *conflict = "";
 	foreach (index, &pattern : method.parameters)
 	{
-		if (!unify_method_pattern(registry, pattern, actual[index], bindings, binding_count, conflict)) return false;
+		TypeCompatibilityResult nested = unify_method_pattern(
+			registry, pattern, actual[index], bindings, binding_count, conflict, budget
+		);
+		if (nested != TYPE_COMPATIBLE) return nested;
 	}
-	return true;
+	return TYPE_COMPATIBLE;
 }
 
 fn bool method_patterns_force_equal(
@@ -1216,7 +1370,7 @@ fn bool method_patterns_force_equal(
 	usz depth = 0
 ) @private
 {
-	if (!left || !right || depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
+	if (!left || !right) return false;
 	if (left.kind == METHOD_PATTERN_VARIABLE && right.kind == METHOD_PATTERN_VARIABLE)
 	{
 		usz left_ordinal = method_variable_ordinal(method.type_variables, left.name);
@@ -1255,8 +1409,7 @@ fn bool collect_required_variable_relations(
 	usz depth = 0
 ) @private
 {
-	if (!required_pattern || !available_pattern
-		|| depth >= MITOS_MAX_TYPE_FORMAT_DEPTH) return false;
+	if (!required_pattern || !available_pattern) return false;
 	if (required_pattern.kind == METHOD_PATTERN_VARIABLE)
 	{
 		usz ordinal = method_variable_ordinal(
@@ -1320,63 +1473,87 @@ fn bool tuple_relations_at_least_as_specific(
 	return true;
 }
 
-fn bool pattern_at_least_as_specific(
+fn TypeCompatibilityResult pattern_at_least_as_specific(
 	TypeRegistry* registry,
 	MethodTypePattern* candidate,
 	MethodTypePattern* other,
-	bool* strict
+	bool* strict,
+	TypeCompatibilityBudget* budget = null
 ) @private
 {
-	if (method_pattern_equal(candidate, other)) return true;
+	if (!candidate || !other || !strict) return TYPE_INVALID_METADATA;
+	if (method_pattern_equal(candidate, other)) return TYPE_COMPATIBLE;
 	bool candidate_broad = candidate.kind == METHOD_PATTERN_ANY || candidate.kind == METHOD_PATTERN_VARIABLE;
 	bool other_broad = other.kind == METHOD_PATTERN_ANY || other.kind == METHOD_PATTERN_VARIABLE;
-	if (candidate_broad && other_broad) return true;
+	if (candidate_broad && other_broad) return TYPE_COMPATIBLE;
 	if (other_broad)
 	{
 		*strict = true;
-		return true;
+		return TYPE_COMPATIBLE;
 	}
-	if (candidate_broad) return false;
+	if (candidate_broad) return TYPE_MISMATCH;
 	if (candidate.kind == METHOD_PATTERN_APPLICATION && other.kind == METHOD_PATTERN_EXACT)
 	{
-		if (candidate.type_id == other.type_id
-			|| !method_head_is_subtype(registry, candidate.type_id, other.type_id)) return false;
+		if (candidate.type_id == other.type_id) return TYPE_MISMATCH;
+		TypeCompatibilityResult relation = method_head_is_subtype(
+			registry, candidate.type_id, other.type_id, budget
+		);
+		if (relation != TYPE_COMPATIBLE) return relation;
 		*strict = true;
-		return true;
+		return TYPE_COMPATIBLE;
 	}
 	if (candidate.kind == METHOD_PATTERN_EXACT && other.kind == METHOD_PATTERN_EXACT)
 	{
-		if (!type_is_subtype(registry, candidate.type_id, other.type_id)) return false;
+		TypeCompatibilityResult relation = type_is_subtype(
+			registry, candidate.type_id, other.type_id, budget
+		);
+		if (relation != TYPE_COMPATIBLE) return relation;
 		*strict = candidate.type_id != other.type_id;
-		return true;
+		return TYPE_COMPATIBLE;
 	}
-	if (candidate.kind != METHOD_PATTERN_APPLICATION || other.kind != METHOD_PATTERN_APPLICATION
-		|| candidate.arguments.len != other.arguments.len
-		|| !method_head_is_subtype(registry, candidate.type_id, other.type_id)) return false;
+	if (candidate.kind != METHOD_PATTERN_APPLICATION
+		|| other.kind != METHOD_PATTERN_APPLICATION
+		|| candidate.arguments.len != other.arguments.len) return TYPE_MISMATCH;
+	TypeCompatibilityResult head = method_head_is_subtype(
+		registry, candidate.type_id, other.type_id, budget
+	);
+	if (head != TYPE_COMPATIBLE) return head;
 	if (candidate.type_id != other.type_id) *strict = true;
 	foreach (index, &argument : candidate.arguments)
 	{
-		if (!pattern_at_least_as_specific(registry, argument, &other.arguments[index], strict)) return false;
+		TypeCompatibilityResult nested = pattern_at_least_as_specific(
+			registry, argument, &other.arguments[index], strict, budget
+		);
+		if (nested != TYPE_COMPATIBLE) return nested;
 	}
-	return true;
+	return TYPE_COMPATIBLE;
 }
 
-fn bool method_more_specific(
+fn TypeCompatibilityResult method_more_specific(
 	TypeRegistry* registry,
 	MethodDescriptor* candidate,
-	MethodDescriptor* other
+	MethodDescriptor* other,
+	TypeCompatibilityBudget* budget = null
 )
 {
-	if (candidate.parameters.len != other.parameters.len) return false;
+	if (!candidate || !other || candidate.parameters.len != other.parameters.len)
+	{
+			return TYPE_INVALID_METADATA;
+	}
 	bool strict = false;
 	foreach (index, &parameter : candidate.parameters)
 	{
-		if (!pattern_at_least_as_specific(registry, parameter, &other.parameters[index], &strict)) return false;
+		TypeCompatibilityResult relation = pattern_at_least_as_specific(
+			registry, parameter, &other.parameters[index], &strict, budget
+		);
+		if (relation != TYPE_COMPATIBLE) return relation;
 	}
-	if (!tuple_relations_at_least_as_specific(candidate, registry, other, &strict)) return false;
-	return strict;
+	if (!tuple_relations_at_least_as_specific(candidate, registry, other, &strict))
+	{
+			return TYPE_MISMATCH;
+	}
+	return strict ? TYPE_COMPATIBLE : TYPE_MISMATCH;
 }
-
 fn void append_method_pattern_text(
 	TypeRegistry* registry,
 	MitosTextWriter* output,
@@ -1473,11 +1650,26 @@ fn DispatchSelection select_method(
 		TypeBinding[MITOS_MAX_METHOD_VARIABLES] bindings @noinit;
 		usz binding_count;
 		String conflict;
-		if (method_applicable(registry, method, actual, bindings[..], &binding_count, &conflict))
+		TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(registry);
+		TypeCompatibilityResult matched = method_applicable(
+			registry, method, actual, bindings[..], &binding_count, &conflict,
+			&compatibility_budget
+		);
+		if (matched == TYPE_COMPATIBLE)
 		{
-			applicable[applicable_count++] = (usz)method_index;
+				applicable[applicable_count++] = (usz)method_index;
 		}
-		else if (first_conflict.len == 0 && conflict.len) first_conflict = conflict;
+		else if (matched == TYPE_MISMATCH)
+		{
+			if (first_conflict.len == 0 && conflict.len) first_conflict = conflict;
+		}
+		else
+		{
+			selection.status = matched == TYPE_RESOURCE_EXHAUSTED
+				? DISPATCH_RESOURCE_EXHAUSTED : DISPATCH_INVALID_METADATA;
+			selection.generic_index = generic_index;
+			return selection;
+		}
 	}
 	selection.generic_index = generic_index;
 	if (!applicable_count)
@@ -1489,16 +1681,37 @@ fn DispatchSelection select_method(
 	usz selected = applicable[0];
 	foreach (other_index : applicable[1:(sz)(applicable_count - 1)])
 	{
-		if (method_more_specific(
-			registry, &generic.methods[(sz)other_index], &generic.methods[(sz)selected]
-		)) selected = other_index;
+		TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(registry);
+		TypeCompatibilityResult more_specific = method_more_specific(
+			registry, &generic.methods[(sz)other_index],
+			&generic.methods[(sz)selected], &compatibility_budget
+		);
+		if (more_specific == TYPE_RESOURCE_EXHAUSTED
+			|| more_specific == TYPE_INVALID_METADATA)
+		{
+			selection.status = more_specific == TYPE_RESOURCE_EXHAUSTED
+				? DISPATCH_RESOURCE_EXHAUSTED : DISPATCH_INVALID_METADATA;
+			return selection;
+		}
+		if (more_specific == TYPE_COMPATIBLE) selected = other_index;
 	}
 	usz ambiguous = usz::max;
 	foreach (other_index : applicable[:(sz)applicable_count])
 	{
-		if (other_index == selected || method_more_specific(
-			registry, &generic.methods[(sz)selected], &generic.methods[(sz)other_index]
-		)) continue;
+		if (other_index == selected) continue;
+		TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(registry);
+		TypeCompatibilityResult more_specific = method_more_specific(
+			registry, &generic.methods[(sz)selected],
+			&generic.methods[(sz)other_index], &compatibility_budget
+		);
+		if (more_specific == TYPE_RESOURCE_EXHAUSTED
+			|| more_specific == TYPE_INVALID_METADATA)
+		{
+			selection.status = more_specific == TYPE_RESOURCE_EXHAUSTED
+				? DISPATCH_RESOURCE_EXHAUSTED : DISPATCH_INVALID_METADATA;
+			return selection;
+		}
+		if (more_specific == TYPE_COMPATIBLE) continue;
 		ambiguous = other_index;
 		break;
 	}
@@ -1507,9 +1720,19 @@ fn DispatchSelection select_method(
 		foreach (other_index : applicable[:(sz)applicable_count])
 		{
 			if (other_index == selected || other_index == ambiguous) continue;
-			if (method_more_specific(
-				registry, &generic.methods[(sz)other_index], &generic.methods[(sz)ambiguous]
-			)) ambiguous = other_index;
+			TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(registry);
+			TypeCompatibilityResult more_specific = method_more_specific(
+				registry, &generic.methods[(sz)other_index],
+				&generic.methods[(sz)ambiguous], &compatibility_budget
+			);
+			if (more_specific == TYPE_RESOURCE_EXHAUSTED
+				|| more_specific == TYPE_INVALID_METADATA)
+			{
+				selection.status = more_specific == TYPE_RESOURCE_EXHAUSTED
+					? DISPATCH_RESOURCE_EXHAUSTED : DISPATCH_INVALID_METADATA;
+				return selection;
+			}
+			if (more_specific == TYPE_COMPATIBLE) ambiguous = other_index;
 		}
 		selection.status = DISPATCH_AMBIGUOUS;
 		selection.method_index = selected;
@@ -1538,6 +1761,16 @@ fn void append_dispatch_diagnostic(
 		output.append_string(name);
 		output.append_string("' for argument types ");
 		append_concrete_tuple_text(registry, output, actual);
+		return;
+	}
+	if (selection.status == DISPATCH_RESOURCE_EXHAUSTED)
+	{
+		output.append_string("MethodError: method compatibility budget exhausted");
+		return;
+	}
+	if (selection.status == DISPATCH_INVALID_METADATA)
+	{
+		output.append_string("MethodError: invalid method type metadata");
 		return;
 	}
 	GenericFunction* generic = (usz)table.generics.len() > selection.generic_index
@@ -1584,8 +1817,11 @@ fn DispatchResult dispatch_method(
 	SymbolKey* canonical_generic = null
 )
 {
-	DispatchResult result = { .allocator = allocator };
+	DispatchResult result = {
+		.allocator = allocator, .status = DISPATCH_MISSING_GENERIC
+	};
 	DispatchSelection selection = select_method(table, registry, actual, canonical_generic);
+	result.status = selection.status;
 	if (selection.status != DISPATCH_MATCHED)
 	{
 		DString message;
@@ -1600,18 +1836,31 @@ fn DispatchResult dispatch_method(
 	TypeBinding[MITOS_MAX_METHOD_VARIABLES] temporary @noinit;
 	usz binding_count;
 	String conflict;
-	// The selection probe above deliberately discards per-candidate bindings; only the
-	// evaluator consumer materializes owned bindings, exactly once, for the winner.
-	method_applicable(
+	TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(registry);
+	TypeCompatibilityResult applicable = method_applicable(
 		registry, &generic.methods[(sz)selection.method_index],
-		actual, temporary[..], &binding_count, &conflict
+		actual, temporary[..], &binding_count, &conflict, &compatibility_budget
 	);
+	if (applicable != TYPE_COMPATIBLE)
+	{
+		result.status = applicable == TYPE_RESOURCE_EXHAUSTED
+			? DISPATCH_RESOURCE_EXHAUSTED : DISPATCH_INVALID_METADATA;
+		result.diagnostic.init(
+			allocator,
+			applicable == TYPE_RESOURCE_EXHAUSTED
+				? "method compatibility budget exhausted"
+				: "invalid method type metadata",
+			span
+		);
+		return result;
+	}
 	TypeBinding[] owned = alloc::new_array(allocator, TypeBinding, (sz)binding_count);
 	foreach (index, &binding : temporary[:(sz)binding_count])
 	{
 		owned[index] = { .variable = binding.variable.copy(allocator), .type_id = binding.type_id };
 	}
 	result.matched = true;
+	result.status = DISPATCH_MATCHED;
 	result.generic_index = selection.generic_index;
 	result.method_index = selection.method_index;
 	result.bindings = owned;

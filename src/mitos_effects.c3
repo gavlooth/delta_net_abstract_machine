@@ -1308,7 +1308,7 @@ fn bool resolve_effect_instance(
 	return true;
 }
 
-fn bool resolve_effect_operation_types(
+fn TypeCompatibilityResult resolve_effect_operation_types(
 	EffectRegistry* registry,
 	TypeRegistry* types,
 	EffectOperationDescriptor* operation,
@@ -1319,18 +1319,19 @@ fn bool resolve_effect_operation_types(
 	MitosSpan span = { }
 )
 {
+	if (!registry || !types || !operation || !result_type) return TYPE_INVALID_METADATA;
 	EffectDescriptor* descriptor = effect_descriptor(registry, operation.effect);
 	if (!descriptor || parameter_types.len != operation.parameter_types.len)
 	{
 		if (diagnostic) diagnostic.init(registry.allocator, "effect operation type metadata is inconsistent", span);
-		return false;
+		return TYPE_INVALID_METADATA;
 	}
 	EffectInstance* instance = effect_instance(registry, concrete_effect);
 	if (descriptor.parameters.len && (!instance || instance.constructor != operation.effect
 		|| instance.arguments.len != descriptor.parameters.len))
 	{
 		if (diagnostic) diagnostic.init(registry.allocator, "effect operation requires a concrete effect instance", span);
-		return false;
+		return TYPE_INVALID_METADATA;
 	}
 	TypePatternBinding[] bindings = alloc::new_array(registry.allocator, TypePatternBinding, descriptor.parameters.len);
 	defer alloc::free(registry.allocator, bindings);
@@ -1341,11 +1342,19 @@ fn bool resolve_effect_operation_types(
 			.type_id = instance ? instance.arguments[index] : TYPE_ID_INVALID,
 		};
 	}
+	TypeCompatibilityBudget compatibility_budget = type_compatibility_budget(types);
 	foreach (index, &pattern : operation.parameter_types)
 	{
-		if (!instantiate_type_pattern(types, pattern, bindings, &parameter_types[index], diagnostic, span)) return false;
+		TypeCompatibilityResult instantiated = instantiate_type_pattern(
+			types, pattern, bindings, &parameter_types[index], diagnostic, span,
+			0, null, null, &compatibility_budget
+		);
+		if (instantiated != TYPE_COMPATIBLE) return instantiated;
 	}
-	return instantiate_type_pattern(types, &operation.result_type, bindings, result_type, diagnostic, span);
+	return instantiate_type_pattern(
+		types, &operation.result_type, bindings, result_type, diagnostic, span,
+		0, null, null, &compatibility_budget
+	);
 }
 fn bool effect_type_variable(TypeExpr* expression) @private
 {
