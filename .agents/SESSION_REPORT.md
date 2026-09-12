@@ -5043,3 +5043,53 @@ Signature: openai-codex/gpt-6-astra
   indexed reference. No running validation job or external blocker remains.
 
 Signature: openai-codex/gpt-6-astra
+
+## 2026-09-12 16:40 +03:00 — Codebase and language status review
+
+- Objective: answer the user's request for the current codebase/language state.
+  Target: current Mitos workspace, parent `dc71c14f` (GP-H02 specification).
+- Changes: this evidence entry only; no language, runtime, test or configuration
+  changes. Rebuilt the development executable from current source.
+- Coverage: status review complete for the language reference, canonical roadmap,
+  latest session evidence and representative host CLI routes. The roadmap records
+  46/80 accepted GP packages (57.5%); this includes specifications and inventories,
+  not a percentage of finished runtime implementation or language maturity.
+- Commands: `/home/heefoo/.c3/c3c build mitos`; `build/mitos run
+  examples/{typed_dispatch,spread,effects,state,cells}.mitos --threads {1,4}`
+  and `build/mitos jit` for each of those five files (15 executions);
+  `build/mitos run examples/modules/main.mitos --threads 4`;
+  `build/mitos run examples/iteration.mitos --threads 4`;
+  `build/mitos aot examples/state.mitos TEMP/state.mita`;
+  `build/mitos aot-run TEMP/state.mita`;
+  `build/mitos eval 'assertType(42, Bool)'`; `jj status`; `date --iso-8601=seconds`.
+  Commands were invoked individually by a temporary in-memory Python driver;
+  brace notation above abbreviates the command matrix.
+- Results: build succeeded. All 20 CLI invocations met their checks. Serial,
+  CPU4 and JIT agreed exactly for dispatch (`42`), spread
+  (`[Pair(2, 11), Pair(2, 21), Pair(4, 12), Pair(4, 22)]`), effects (`42`),
+  State (`StateResult(6, 5)`) and Cells (`84`). Module execution returned `42`;
+  iteration emitted `first`, `second`, `third`, then `23`. AOT round-trip
+  returned `StateResult(6, 5)`. The negative assertion exited 1 with
+  `<eval>:2:3: type assertion failed: expected Bool, received I64`.
+- Evidence limits: no fresh Vulkan, sanitizer, benchmark or full-assurance run.
+  The latest recorded full assurance remains 319/319 plus bounded differential
+  and mandatory stateful campaigns. This AOT smoke did not delete original
+  sources and is not a new source-removal proof. Temporary AOT directory was
+  automatically removed; no probe source or test was added.
+- Current assessment: a functioning net-native language with nominal runtime
+  contracts/multiple dispatch, closures, deterministic spreads, effects, State,
+  affine Cells, local modules, immutable arrays/iteration, JIT and portable AOT.
+  It is not a general static type checker or a mature package/library ecosystem.
+  CPU concurrency and actual Vulkan reduction exist; demonstrated substantial
+  CPU scaling and Vulkan end-to-end benefit remain unaccepted.
+- Checkpoint/next: GP-F03's worker-local dependent progress remains blocked after
+  the reverted attempt; GP-F04 onward needs its ownership/fairness prerequisites.
+  GP-H02 is specification only; GP-H03 indexed node/port/wire reuse is the next
+  device implementation package. Do not equate accepted documents or bounded
+  functional tests with performance acceptance.
+- Dependencies/blockers: memory recall service was unreachable; current repository
+  documents and executable observations supplied the review evidence instead.
+  No external blocker for this status deliverable; no running jobs or restart
+  requirement. Preserve existing history and describe this report-only change.
+
+Signature: openai-codex/gpt-6-astra
