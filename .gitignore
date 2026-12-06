@@ -1,16 +1,6 @@
 build/
 out/
 obj/
-/testrun
-/storage_smoke
 
-# Large generated HTML exports
-*.html
-
-# Local Python fuzzing state
-.hypothesis/
-__pycache__/
-.venv/
-
-# Oversized generated trace from the rejected mixed-source diagnostic.
-/.agents/evidence/gp/diagnosis/eraser-trace/eraser-trace.log
+# Local agent notes
+/.agents

@@ -1,7 +1,0 @@
-cell-tail-008.mitos: exit=0 source_exists=False
-cell-tail-032.mitos: exit=0 source_exists=False
-cell-tail-128.mitos: exit=0 source_exists=False
-cell-nontail-008.mitos: exit=0 source_exists=False
-cell-nontail-032.mitos: exit=0 source_exists=False
-cell-nontail-128.mitos: exit=0 source_exists=False
-cases=6 failures=0

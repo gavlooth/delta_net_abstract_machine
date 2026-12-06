@@ -1,4 +1,0 @@
-actual_private_identity_max_rejected=1 actual_reserve_token_terminal_rejected=1
-Program linked to executable './delta_net_abstract_machine'.
-Launching ./delta_net_abstract_machine
-Program completed with exit code 0.

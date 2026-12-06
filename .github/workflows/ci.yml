@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '37 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-test:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install C3 0.8.4
+        run: &install-c3 |
+          archive="$RUNNER_TEMP/c3-linux-static.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/c3lang/c3c/releases/download/v0.8.4/c3-linux-static.tar.gz -o "$archive"
+          echo "5e996d88feeddf8aca9bdd374233665c90bd3f57c4aec97d49f3dffc48ec54b6  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/c3" >> "$GITHUB_PATH"
+      - name: Build with optimization
+        run: scripts/capped.sh c3c build -O3
+      - name: Check and format-check Mito programs
+        run: |
+          find examples test/programs -type f -name '*.mito' -print0 |
+            while IFS= read -r -d '' source; do
+              scripts/capped.sh ./build/mito check "$source"
+              scripts/capped.sh ./build/mito format --check "$source"
+            done
+      - name: Run C3 tests
+        env:
+          MITO_CORES: '2'
+          MITO_MEMORY: 6G
+          MITO_TIMEOUT: '1500'
+        run: scripts/capped.sh c3c test
+
+  thread-sanitizer:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install C3 0.8.4
+        run: *install-c3
+      - name: Run C3 tests with ThreadSanitizer
+        env:
+          MITO_CORES: '2'
+          MITO_MEMORY: 14G
+          MITO_TIMEOUT: '5100'
+          TSAN_OPTIONS: halt_on_error=1:flush_memory_ms=2000
+        # Keep ASLR off for the test process so TSan can reserve its shadow address space.
+        run: scripts/capped.sh setarch "$(uname -m)" -R c3c test --sanitize=thread

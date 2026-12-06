@@ -1,0 +1,24 @@
+# Numbers the lines of its input as it reads them, keeps them in a file, and
+# tells how many there were and how long the file is:
+#   printf 'one\ntwo\n' | ./build/mito examples/lines.mito
+number(count, kept):
+  match Console.readLine():
+    Some(line):
+      shown := Console.print(text(count + 1, ": ", line))
+      number(count + 1, text(kept, line, "\n"))
+    None: (count, kept)
+  end
+end
+
+# The length of the file at path, or why it cannot be read.
+size(path):
+  handle length(Files.read(path)):
+    FileError.cannotRead(file, reason): text(file, " cannot be read: ", reason)
+  end
+end
+
+main():
+  (count, kept) := number(0, "")
+  written := Files.write("build/lines.txt", kept)
+  text(count, " lines; build/lines.txt has ", size("build/lines.txt"), " characters")
+end

@@ -1,9 +1,0 @@
-module symbolic_native
-
-export effect IO of T:
-  abs(value of I64) of I64
-end
-
-main() of I64 effect IO of I64:
-  IO.abs(-4)
-end

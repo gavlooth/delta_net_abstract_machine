@@ -1,0 +1,2 @@
+import "cycle_a.mito" as a
+main(): a.f() end

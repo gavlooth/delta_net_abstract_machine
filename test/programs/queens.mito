@@ -1,0 +1,47 @@
+# The solutions of the n-queens puzzle for 6, by spread and gather: each row
+# spreads over the columns, and a placement that attacks a queen above gives
+# None.
+
+# A column from first to n - 1.
+column(first, n):
+  match first = n - 1:
+    True: first
+    _: spread(first, column(first + 1, n))
+  end
+end
+
+# Whether a queen at `col` in the next row is attacked by the queens placed,
+# the nearest row first.
+attacked(col, Empty, distance): False end
+attacked(col, Link(other, rest), distance):
+  match:
+    other = col: True
+    other - col = distance: True
+    col - other = distance: True
+    _: attacked(col, rest, distance + 1)
+  end
+end
+
+place(n, row, placed):
+  match row = n:
+    True: Some(placed)
+    _:
+      col := column(0, n)
+      match attacked(col, placed, 1):
+        True: None
+        _: place(n, row + 1, Link(col, placed))
+      end
+  end
+end
+
+solutions(Empty): Empty end
+solutions(Link(Some(placed), rest)): Link(placed, solutions(rest)) end
+solutions(Link(None, rest)): solutions(rest) end
+
+main():
+  found := solutions(gather: place(6, 0, Empty) end)
+  match found:
+    Link(first, _): (count(found, do(p): True end), first)
+    Empty: (0, Empty)
+  end
+end

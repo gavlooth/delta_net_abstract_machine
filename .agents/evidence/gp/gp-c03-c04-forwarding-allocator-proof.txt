@@ -1,7 +1,0 @@
-Isolated exact-source build copy; production tree unchanged. Forwarding Allocator delegates all non-target calls/releases to mem, returns mem::OUT_OF_MEMORY once at selected positive-size callsite, then delegates diagnostics/cleanup.
-src/mitos_net_values.c3 sha256=d20cbf6314d89a2d4a8eef8c6aeb040d51eb62993c5d47bc0e506388773a70ec
-src/mitos_net_runtime.c3 sha256=20d1a86039ac89867c4c08bcea14c63afd4c741a195d9a23044daa095b774933
-test/executable_net_test.c3 sha256=7d945bd206425f66f42ae8052ce99359902d3407de8f8b51c5161eba88beadcb
-Patched reserved practical aux call to runtime.allocator; patched template text allocation to runtime.allocator; port-map already uses runtime.allocator. Test source adds FaultAllocator.acquire/resize/release and asserts graph bytes + reservation credits unchanged after stage.deinit.
-Command: (cd /tmp/mito-c03-faultmatrix-forward && c3c test --test-filter faulted_)
-Result: 3 passed, 181 skipped, exit 0. aux-vector allocator fault PASS; text-copy allocator fault PASS; port-map allocator fault PASS.

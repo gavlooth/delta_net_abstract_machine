@@ -1,7 +1,0 @@
-module application
-import "geometry.mitos" as geometry
-
-main() of I64:
-  point := geometry.Point(20, 21)
-  geometry.coordinateSum(point)
-end

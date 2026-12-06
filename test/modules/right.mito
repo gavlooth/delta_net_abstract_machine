@@ -1,0 +1,3 @@
+module right
+import "shared.mito" as s
+export read(s.Token(v)): v end

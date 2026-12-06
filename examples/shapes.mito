@@ -1,0 +1,36 @@
+# Dispatch on a small type hierarchy, an array summed by index, and function
+# values passed and applied.
+
+abstract Shape
+abstract Round is Shape
+type Circle is Round: radius end
+type Square is Shape: side end
+type Rectangle is Shape: width height end
+
+area(Circle(r)): 3 * r * r end
+area(Square(s)): s * s end
+area(Rectangle(w, h)): w * h end
+
+# The most specific method runs; a guard that fails passes on to the next one.
+describe(Circle(r)) when r > 10: "a large circle" end
+describe(x of Round): "something round" end
+describe(x of Shape): "a shape" end
+describe(_): "not a shape" end
+
+sum_from(items of Array, index of I64, total of I64):
+  match index < length(items):
+    True: sum_from(items, index + 1, total + at(items, index))
+    False: total
+  end
+end
+
+total_area(shapes): sum_from(Array(I64, area(at(shapes, 0)) area(at(shapes, 1)) area(at(shapes, 2))), 0, 0) end
+
+twice(f, x): f(f(x)) end
+
+main():
+  shapes := Array(Circle(2) Square(3) Rectangle(2, 5))
+  grow := do(n): n * 2 end
+  (Array(total_area(shapes) twice(grow, total_area(shapes))),
+    Array(describe(Circle(20)) describe(Circle(1)) describe(Square(1)) describe(7)))
+end

@@ -1,0 +1,26 @@
+# The primes below 200 by the sieve of Eratosthenes on a List: each prime
+# filters its multiples out of the numbers after it.
+
+range(low, high):
+  match low < high:
+    True: Link(low, range(low + 1, high))
+    _: Empty
+  end
+end
+
+sieve(Empty): Empty end
+sieve(Link(prime, rest)): Link(prime, sieve(filter(rest, do(n): n mod prime > 0 end))) end
+
+# The first n elements; a literal in a method's head would count as Any, so
+# the count is tested in a match.
+firsts(n, list):
+  match (n, list):
+    (0, _) or (_, Empty): Empty
+    (_, Link(head, tail)): Link(head, firsts(n - 1, tail))
+  end
+end
+
+main():
+  primes := sieve(range(2, 200))
+  (count(primes, do(p): True end), firsts(10, primes), fold(primes, 0, do(a, b): max(a, b) end))
+end

@@ -1,0 +1,2 @@
+module shared
+export type Token: value end

@@ -1,7 +1,0 @@
-module symbolic_native_min_error
-import "core.mitos" as core
-import "native.mitos" as native
-
-main() of I64 effect native.IO:
-  native.IO.abs(core.eval(core.Lit(-9223372036854775808)))
-end

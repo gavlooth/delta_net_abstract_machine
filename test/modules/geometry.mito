@@ -1,0 +1,18 @@
+module geometry
+# Shapes and their areas. `secret` and `Hidden` are not exported.
+
+export abstract Shape
+export type Circle is Shape: radius end
+export type Square is Shape: side end
+type Hidden: value end
+
+export area(Circle(r)): 3 * r * r end
+export area(Square(s)): s * s end
+export area(_ of Shape): 0 end
+
+export describe(s of Shape): 1 end
+export describe(_): 0 end
+
+export unit(): Square(1) end
+
+secret(x): x end

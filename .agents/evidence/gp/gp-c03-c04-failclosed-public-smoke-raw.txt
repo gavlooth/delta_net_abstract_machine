@@ -1,6 +1,0 @@
-$ ./build/mitos run examples/symbolic/main.mitos
-SymbolicResult(1, \x40mitos\x3asource\x3asymbolic_core\x3aLit(9), \x40mitos\x3asource\x3asymbolic_core\x3aLit(3), 14, [5, 6, 5, 5, -6], 4)
-SERIAL_EXIT=0
-$ ./build/mitos run examples/symbolic/main.mitos --threads 4
-SymbolicResult(1, \x40mitos\x3asource\x3asymbolic_core\x3aLit(9), \x40mitos\x3asource\x3asymbolic_core\x3aLit(3), 14, [5, 6, 5, 5, -6], 4)
-CPU4_EXIT=0

@@ -1,0 +1,19 @@
+foreign library "sqlite3" as Sqlite:
+  sqlite3_libversion() of CString
+  sqlite3_libversion_number() of CInt
+  sqlite3_compileoption_used(option of CString) of CInt
+end
+
+fts5Status(): (Sqlite.sqlite3_compileoption_used("ENABLE_FTS5") = 1 : "enabled" or "disabled") end
+
+main():
+  version := Sqlite.sqlite3_libversion()
+  versionNumber := Sqlite.sqlite3_libversion_number()
+  chain version: text("SQLite ", _, " (", versionNumber, ")"), Console.print end
+  Console.print(text("FTS5 on this build: ", fts5Status()))
+  # Test the enabled case on any SQLite build.
+  mocked := handle fts5Status():
+    Sqlite.sqlite3_compileoption_used("ENABLE_FTS5"): resume(1)
+  end
+  text("FTS5 with mocked compile option: ", mocked)
+end

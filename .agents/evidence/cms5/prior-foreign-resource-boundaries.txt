@@ -1,7 +1,0 @@
-Existing isolated probe results preserved without re-running passed checks:
-
-adverse=completion-recorded-then-cancel-before-pump request_order=2 cancellation_won_at_shutdown=True duplicate_completion_rejected=True retained_before_shutdown=0 submitted_before_shutdown=2 retired_before_shutdown=1 registration_retains=1 final_releases=1
-adverse=cancel-before-completion request_order=2 duplicate_cancel_rejected=True completion_after_cancel_rejected=True deinit_before_ack_blocked=True registration_retains=1 final_releases=1
-resource_capacity accepted=256 rejected_next=True retains=256 releases=256 forged_rejected=True duplicate_release_rejected=True
-
-Raw provenance: history://resource-capability-evidence, tool results at resource-capability-evidence.jsonl lines 711, 714, and 717.

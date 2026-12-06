@@ -1,5 +1,0 @@
-GP-C arena draft rejected and not passing (2026-09-08).
-
-This candidate was isolated before restoring production. It is preserved for audit only and MUST NOT be applied or treated as implementation/evidence. Known failures include fresh reservation spend, copied handles, arena lifetime/reset identity, retirement queue ownership, malformed source assembly, and incomplete cleanup semantics.
-
-Production src/stable_slot_arena.c3 was restored to the pinned SHA-256 aabd243545244c448e73946938845d4b52c497c6f093cb8db58fb17dc1dfe3a0.

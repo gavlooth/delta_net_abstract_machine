@@ -1,0 +1,33 @@
+# Merge sort on the prelude's List.
+
+# The elements at even places and those at odd places.
+halves(Empty): (Empty, Empty) end
+halves(Link(first, rest)):
+  (odd, even) := halves(rest)
+  (Link(first, even), odd)
+end
+
+merge(left, right):
+  match (left, right):
+    (Empty, _): right
+    (_, Empty): left
+    (Link(a, rest_a), Link(b, rest_b)):
+      match b < a:
+        True: Link(b, merge(left, rest_b))
+        _: Link(a, merge(rest_a, right))
+      end
+  end
+end
+
+sort(Empty): Empty end
+sort(Link(only, Empty)): Link(only, Empty) end
+sort(list):
+  (left, right) := halves(list)
+  merge(sort(left), sort(right))
+end
+
+main():
+  numbers := toList(Array(38 27 43 3 9 82 10 -5 61 0 27 14 99 2 71 50 -12 8 33 6))
+  sorted := sort(numbers)
+  (sorted, sum(sorted) = sum(numbers))
+end

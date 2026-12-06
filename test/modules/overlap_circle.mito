@@ -1,0 +1,5 @@
+module circle
+import "overlap_base.mito" as base
+
+export type Circle is base.Shape: radius end
+base.describe(c of Circle, _): 1 end

@@ -1,4 +1,0 @@
-identity_max_rejected=1 token_terminal_rejected=1
-Program linked to executable './gp_c02_terminal_probe'.
-Launching ./gp_c02_terminal_probe
-Program completed with exit code 0.

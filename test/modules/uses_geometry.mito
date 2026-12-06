@@ -1,0 +1,20 @@
+import "geometry.mito" as geo
+
+# A shape of this file, and a method of it added to geo.area.
+type Triangle is geo.Shape: base height end
+geo.area(Triangle(b, h)): b * h / 2 end
+
+size(geo.Circle(r)): r end
+size(_): 0 end
+
+main():
+  Array(
+    geo.area(geo.Circle(2))
+    geo.area(geo.Square(3))
+    geo.area(Triangle(4, 5))
+    geo.describe(Triangle(1, 1))
+    geo.describe(7)
+    size(geo.Circle(9))
+    size(geo.unit())
+    geo.area(geo.unit()))
+end

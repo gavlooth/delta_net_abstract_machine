@@ -1,0 +1,3 @@
+module cycle_b
+import "cycle_a.mito" as a
+export g(): 2 end

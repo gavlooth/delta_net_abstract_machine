@@ -1,0 +1,13 @@
+# Call libm for arithmetic and libc for the byte length of a string.
+foreign pure library "m" as Math: sqrt(x of F64) of F64 end
+
+foreign library "c" as Sys: strlen(value of CString) of CSize end
+
+main():
+  radius := Math.sqrt(81.0)
+  realLength := Sys.strlen("mito")
+  mockLength := handle Sys.strlen("mito"):
+    Sys.strlen(_): resume(100)
+  end
+  (radius, realLength, mockLength)
+end

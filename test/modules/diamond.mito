@@ -1,0 +1,5 @@
+# left and right both import shared, which is loaded once: a Token made by
+# left is the Token right takes apart.
+import "left.mito" as left
+import "right.mito" as right
+main(): right.read(left.make(5)) end

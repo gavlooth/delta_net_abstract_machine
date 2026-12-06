@@ -1,8 +1,0 @@
-/home/heefoo/Documents/code/c3-experiments/mito
-da3a044a4e812d5dc7f50947900b1226b9696dd5
-
-4f5db7d17f551b6385b08335fda48b8b88b796c5c7b5b5250d5f19a21d03fd8c  build/mitos
-383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15  build/delta_net.spv
-73b01e4222703fda9b19dd90cf3f8e889824cb151f371188edffab49e3e545b1  .agents/evidence/cms7/recursive_nat_closure.mitos
-70e0496d7aafd85e18c7e455c30f5fd418d9a7847236da6e64c406fca07d05ec  /tmp/mitos-bhsa/iso-out/mitos
-383ed2158567f028ffc2cfd12e5669998ec834eca20372955ccdad3a5b14aa15  /tmp/mitos-bhsa/iso-out/delta_net.spv

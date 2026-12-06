@@ -1,0 +1,5 @@
+module base
+# A function that other files add methods to.
+
+export abstract Shape
+export describe(_, _): 0 end

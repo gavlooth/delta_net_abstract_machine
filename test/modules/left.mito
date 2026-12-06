@@ -1,0 +1,3 @@
+module left
+import "shared.mito" as shared
+export make(n): shared.Token(n) end

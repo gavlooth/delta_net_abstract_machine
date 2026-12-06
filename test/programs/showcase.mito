@@ -1,0 +1,30 @@
+type Inventory: stock end
+
+restock(inventory of Inventory, sku, boxes...):
+  previous := chain inventory: .stock, find(sku), valueOr(0) end
+  chain inventory: .stock, insert(sku, previous + boxes.sum()), Inventory end
+end
+
+total(Array(a, b, c)): a + b + c end
+
+record(stock, quantities):
+  spawn(do(): chain quantities: total, Cells.write(stock, _) end end)
+  Thread.yield()
+  Cells.read(stock)
+end
+
+main():
+  shelves := 1 to 3
+  inventory := Inventory(Map("pencils" 2, "pens" 4))
+  restocked := inventory.restock("pens", shelves.low, shelves.high)
+  stockBySku := restocked.stock
+  pens := (stockBySku.find("pens") matches Some(n) : n or 0)
+  bins := Array(0 3 5)
+  quantities := bins.with(0, pens)
+  stock := Cells.create(0)
+  counted := threads(do(): record(stock, quantities) end)
+  receipt := text("Items counted: ", counted)
+  _ := Files.write("build/showcase-receipt.txt", receipt)
+  Console.print(Files.read("build/showcase-receipt.txt"))
+  (stockBySku.size(), pens, shelves.sum(), typeOf(counted) = I64)
+end

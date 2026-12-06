@@ -1,0 +1,8 @@
+import "overlap_base.mito" as base
+import "overlap_circle.mito" as circle
+
+# Takes (Circle, Square) as the method of circle does, and neither is more specific.
+type Square is base.Shape: side end
+base.describe(_, s of Square): 2 end
+
+main(): base.describe(circle.Circle(1), Square(2)) end

@@ -1,0 +1,28 @@
+# Enums, constructor patterns, comparison patterns and a tail call loop.
+
+enum Option: Some(value) None end
+enum List: Empty Link(head, tail) end
+
+classify(age):
+  match age:
+    < 13: "child"
+    < 20: "teen"
+    _: "adult"
+  end
+end
+
+sum_options(Empty): 0 end
+sum_options(Link(Some(x), rest)): x + sum_options(rest) end
+sum_options(Link(None, rest)): sum_options(rest) end
+
+count_down(0): 0 end
+count_down(n): count_down(n - 1) end
+
+main():
+  options := Link(Some(1), Link(None, Link(Some(41), Empty)))
+  ages := Array(classify(5) classify(15) classify(40))
+  match (sum_options(options), count_down(100000)):
+    (42, 0): ages
+    _: Array(Text)
+  end
+end

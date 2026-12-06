@@ -1,0 +1,50 @@
+# A small evaluator of arithmetic with names: an enum for expressions, a List
+# of bindings, and an effect for errors, which a handler turns into a text.
+
+enum Expression:
+  Number(value)
+  Name(name)
+  Plus(left, right)
+  Times(left, right)
+  Divided(left, right)
+  Let(name, value, body)
+end
+
+effect Failure: fail(message) end
+
+lookup(name, Empty): Failure.fail(text("the name ", name, " has no value")) end
+lookup(name, Link((bound, value), rest)):
+  match bound = name:
+    True: value
+    _: lookup(name, rest)
+  end
+end
+
+evaluate(Number(value), names): value end
+evaluate(Name(name), names): lookup(name, names) end
+evaluate(Plus(left, right), names): evaluate(left, names) + evaluate(right, names) end
+evaluate(Times(left, right), names): evaluate(left, names) * evaluate(right, names) end
+evaluate(Divided(left, right), names):
+  divisor := evaluate(right, names)
+  match divisor:
+    0: Failure.fail("division by zero")
+    _: evaluate(left, names) / divisor
+  end
+end
+evaluate(Let(name, value, body), names): evaluate(body, Link((name, evaluate(value, names)), names)) end
+
+run(expression):
+  handle evaluate(expression, Empty):
+    Failure.fail(message): text("error: ", message)
+    return(value): text("= ", value)
+  end
+end
+
+main():
+  Array(
+    run(Plus(Number(2), Times(Number(3), Number(4))))
+    run(Let("x", Number(5), Times(Name("x"), Name("x"))))
+    run(Let("x", Number(10), Let("y", Plus(Name("x"), Number(1)), Divided(Name("y"), Number(2)))))
+    run(Divided(Number(1), Plus(Number(2), Number(-2))))
+    run(Plus(Number(1), Name("z"))))
+end
