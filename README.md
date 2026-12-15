@@ -37,6 +37,8 @@ listed at the end of [docs/LANGUAGE.md](docs/LANGUAGE.md#choices-the-design-did-
 
 ## Quick start
 
+> Reference: [Tutorial §22](docs/TUTORIAL.md#22-checking-building-and-working-interactively) · [LANGUAGE: Command line, checking and images](docs/LANGUAGE.md#program-images)
+
 Requirements are listed in [Build requirements](#build-requirements). From the
 repository root:
 
@@ -61,6 +63,8 @@ Running `mito` with no arguments starts the session. `--stats` writes
 reduction counts and timing to stderr.
 
 ## A first program
+
+> Reference: [Tutorial §1](docs/TUTORIAL.md#1-a-program-and-its-value) · [Tutorial §2](docs/TUTORIAL.md#2-functions-defined-by-cases)
 
 A program is a file of declarations. Running it reduces `main()` and prints
 its value.
@@ -126,7 +130,11 @@ end
 
 ## The language
 
+> Reference: [LANGUAGE: What is translated](docs/LANGUAGE.md#what-is-translated) · [LANGUAGE: Methods, arms and the next method](docs/LANGUAGE.md#methods-arms-and-the-next-method) · [DESIGN: Types](docs/DESIGN.md#types) · [DESIGN: Methods and patterns](docs/DESIGN.md#methods-and-patterns)
+
 ### Values
+
+> Reference: [Tutorial §5](docs/TUTORIAL.md#5-true-and-false) · [§6](docs/TUTORIAL.md#6-whole-numbers-and-decimal-numbers) · [§7](docs/TUTORIAL.md#7-text) · [§9](docs/TUTORIAL.md#9-arrays) · [LANGUAGE: Texts](docs/LANGUAGE.md#texts)
 
 | Kind | Examples |
 |---|---|
@@ -148,6 +156,8 @@ in the session, a text keeps its quotes and escapes.
 
 ### Definitions, bindings and statements
 
+> Reference: [Tutorial §3](docs/TUTORIAL.md#3-names-for-values) · [LANGUAGE: Statements in blocks](docs/LANGUAGE.md#statements-in-blocks) · [LANGUAGE: Chains](docs/LANGUAGE.md#chains) · [LANGUAGE: Piecewise conditionals](docs/LANGUAGE.md#piecewise-conditionals)
+
 - `x := v` binds a name for the rest of a block; `_ := v` evaluates and
   discards a value.
 - `(x, y) := v` destructures a tuple.
@@ -157,6 +167,8 @@ in the session, a text keeps its quotes and escapes.
 - `Point(y := 2, x := 1)` names fields in a constructor.
 
 ### Pattern matching
+
+> Reference: [Tutorial §4](docs/TUTORIAL.md#4-choosing-by-cases-inside-a-definition) · [LANGUAGE: Patterns](docs/LANGUAGE.md#patterns)
 
 `match` selects an arm by pattern. Method parameters may be patterns too:
 
@@ -175,6 +187,8 @@ subjects of the same type.
 
 ### Types, parameters and families
 
+> Reference: [Tutorial §10](docs/TUTORIAL.md#10-kinds-of-values-of-your-own) · [§11](docs/TUTORIAL.md#11-families-of-kinds) · [LANGUAGE: Types as values](docs/LANGUAGE.md#types-as-values) · [LANGUAGE: Types that take parameters](docs/LANGUAGE.md#types-that-take-parameters) · [DESIGN: Types](docs/DESIGN.md#types)
+
 ```mito
 abstract Shape                  # an abstract type
 abstract Round is Shape         # subtype of Shape
@@ -191,11 +205,15 @@ type Box of T: value of T end   # a type that takes a parameter
 
 ### Arrays
 
+> Reference: [Tutorial §9](docs/TUTORIAL.md#9-arrays) · [LANGUAGE: Changing an element](docs/LANGUAGE.md#changing-an-element)
+
 Arrays are immutable. `with(a, i, v)` gives the array with `v` at `i`
 (written in place when nothing else refers to it). Arrays of one numeric type,
 or of constructors without fields, are stored compactly.
 
 ### Functions as values and receiver calls
+
+> Reference: [Tutorial §12](docs/TUTORIAL.md#12-functions-as-values) · [LANGUAGE: Function values and receiver calls](docs/LANGUAGE.md#function-values-and-receiver-calls)
 
 A generic function with one arity used alone becomes a function value:
 `f` is `do(a, b): f(a, b) end`. Functions passed to other functions are
@@ -203,14 +221,20 @@ applied as ordinary values: `twice(f, x): f(f(x)) end`.
 
 ### Variadic methods
 
+> Reference: [Tutorial §18](docs/TUTORIAL.md#18-array-patterns-and-extra-arguments) · [LANGUAGE: Variadic methods](docs/LANGUAGE.md#variadic-methods)
+
 A last parameter `rest...` takes the remaining arguments as an array.
 
 ### Operators
+
+> Reference: [LANGUAGE: Methods of operators](docs/LANGUAGE.md#methods-of-operators)
 
 Operators are generic functions. Methods of operators belong to every module
 and may be added from any file, but `export` before one is refused.
 
 ### F64 numbers
+
+> Reference: [Tutorial §6](docs/TUTORIAL.md#6-whole-numbers-and-decimal-numbers) · [LANGUAGE: F64 numbers](docs/LANGUAGE.md#f64-numbers)
 
 F64 arithmetic follows IEEE 754 for `+ - * /` and comparisons. `mod` is not
 defined on F64. `abs(-0.0)` is `0.0`. Printing shows an infinity as `inf` and
@@ -218,12 +242,16 @@ NaN as `nan` in the test notation.
 
 ### Errors
 
+> Reference: [LANGUAGE: Runs that stop](docs/LANGUAGE.md#runs-that-stop)
+
 Division or remainder by zero, I64 overflow, an index outside an array, a call
 no method takes, and a value of the wrong type are runs that stop without a
 value. They are reported with file, line, column and status 1 (see
 [Errors and run reports](#errors-and-run-reports)).
 
 ## Effects and handlers
+
+> Reference: [Tutorial §13](docs/TUTORIAL.md#13-asking-for-a-value-effects) · [LANGUAGE: Effects and handlers](docs/LANGUAGE.md#effects-and-handlers) · [DESIGN: Effects](docs/DESIGN.md#effects)
 
 Effects are declared with `effect` and performed with `Effect.op(...)`.
 A `handle` block gives the arms that take them:
@@ -259,6 +287,8 @@ continuations into ordinary values, so the machine itself does not change.
 
 ### Green threads
 
+> Reference: [LANGUAGE: Green threads](docs/LANGUAGE.md#green-threads)
+
 `Thread` (with `fork()`, `yield()`, `finish()`), `spawn(work)` and
 `threads(main)` are the green-thread names. A spawner continues before the
 thread it spawns. `threads` takes a function. `--agents N` (1 to 256) sets the
@@ -266,10 +296,14 @@ number of agents that run reductions.
 
 ### Spread and gather
 
+> Reference: [Tutorial §14](docs/TUTORIAL.md#14-every-possibility-spread-and-gather) · [LANGUAGE: Spread and gather](docs/LANGUAGE.md#spread-and-gather)
+
 `spread` and `gather` make every alternative of a choice available. A handler
 with a state around a gather sees the branches one after the other.
 
 ## Modules
+
+> Reference: [LANGUAGE: Modules](docs/LANGUAGE.md#modules) · [DESIGN: Carried over from Mitos 1](docs/DESIGN.md#carried-over-from-mitos-1)
 
 ```mito
 module geometry                  # first line; an imported file must have it
@@ -291,6 +325,8 @@ export area(Circle(r)): 3 * r * r end
   arguments are taken by both and neither method is more specific.
 
 ## The prelude
+
+> Reference: [LANGUAGE: The prelude](docs/LANGUAGE.md#the-prelude) · [Tutorial §16](docs/TUTORIAL.md#16-kinds-with-several-parameters-and-maps)
 
 Every program and session sees the module `prelude` without an import.
 `--no-prelude` leaves it out. The prelude is Mito source in
@@ -318,6 +354,8 @@ a program's `min(a of Money, b of Money)`.
 
 ## Input, output and files
 
+> Reference: [Tutorial §15](docs/TUTORIAL.md#15-writing-reading-and-files) · [LANGUAGE: Input and output](docs/LANGUAGE.md#input-and-output) · [LANGUAGE: Mutable cells](docs/LANGUAGE.md#mutable-cells) · [DESIGN: Input and output](docs/DESIGN.md#input-and-output)
+
 Only the outermost handler acts on the outside world, on one thread: the run
 command and the session. The prelude declares the effects:
 
@@ -335,6 +373,8 @@ export effect FileError: cannotRead(path, reason) cannotWrite(path, reason) end
 - Output from `Console.print` appears before the final result, as it is performed.
 
 ## Foreign functions
+
+> Reference: [Tutorial §21](docs/TUTORIAL.md#21-calling-and-mocking-foreign-functions) · [LANGUAGE: Foreign functions](docs/LANGUAGE.md#foreign-functions) · [DESIGN: Native libraries and embedding](docs/DESIGN.md#native-libraries-and-embedding)
 
 Foreign declarations define effects. A native library is bound by name, and
 an embedding application can register callbacks:
@@ -381,6 +421,8 @@ scripts/capped.sh ./build/mito examples/sqlite_demo.mito
 
 ## Command line
 
+> Reference: [LANGUAGE: The pieces](docs/LANGUAGE.md#the-pieces) · [LANGUAGE: Program images](docs/LANGUAGE.md#program-images)
+
 | Command | Meaning |
 |---|---|
 | `mito FILE` | run a source file, or a program image (`.mitoimg`) |
@@ -405,6 +447,8 @@ Options:
 
 ## Program images and executables
 
+> Reference: [LANGUAGE: Program images](docs/LANGUAGE.md#program-images) · [DESIGN: Standalone executables](docs/DESIGN.md#standalone-executables)
+
 `mito build program.mito -o program.mitoimg` translates the program with its
 imports and the prelude, encodes the call of `main()` into a net, and writes
 both as an image. An image loads without translation or work per node, so
@@ -420,6 +464,8 @@ platform of the build.
 A damaged image is refused with the reason the machine gives.
 
 ## Checking and formatting
+
+> Reference: [LANGUAGE: Checking](docs/LANGUAGE.md#checking) · [LANGUAGE: Formatting](docs/LANGUAGE.md#formatting)
 
 `mito check program.mito` translates the program without running it and
 prints every error with file, line and column. Syntax errors are reported per
@@ -437,6 +483,8 @@ otherwise the command refuses. Layout rules:
 
 ## The session (REPL)
 
+> Reference: [LANGUAGE: The session](docs/LANGUAGE.md#the-session) · [Tutorial §22](docs/TUTORIAL.md#22-checking-building-and-working-interactively)
+
 Start with `mito` or `mito --repl`, optionally with `--agents N` or
 `--no-prelude`. A line is a definition (method, type, enum, import) or an
 expression. An unfinished entry such as `fib(n of I64):` waits for more lines;
@@ -450,6 +498,8 @@ expression. An unfinished entry such as `fib(n of I64):` waits for more lines;
 
 ## Errors and run reports
 
+> Reference: [LANGUAGE: Runs that stop](docs/LANGUAGE.md#runs-that-stop) · [LANGUAGE: Questions for the owner](docs/LANGUAGE.md#questions-for-the-owner)
+
 A run that stops without a value reports the first failing place in source
 terms: the call with the argument types and the methods that exist, the
 division by zero, the index outside an array, a value of the wrong type. The
@@ -461,6 +511,8 @@ where each call, operation and array access was made, so a stopped node is
 traced back to its place.
 
 ## C embedding
+
+> Reference: [LANGUAGE: Embedding from C](docs/LANGUAGE.md#embedding-from-c) · [LANGUAGE: Generating bindings from C headers](docs/LANGUAGE.md#generating-bindings-from-c-headers) · [DESIGN: Native libraries and embedding](docs/DESIGN.md#native-libraries-and-embedding)
 
 `libmito` builds the library for C hosts as `build/libmito.so` on Linux.
 [include/mito.h](include/mito.h) is the C API, and
@@ -478,6 +530,8 @@ The example prints `Hello, Mito!`. `$ORIGIN` tells the loader to find the
 library beside the executable.
 
 ## Kernel notation
+
+> Reference: [DESIGN: Machine](docs/DESIGN.md#machine) · [LANGUAGE: Methods, arms and the next method](docs/LANGUAGE.md#methods-arms-and-the-next-method)
 
 The kernel's test notation is a term language for the machine. Examples:
 
@@ -499,6 +553,8 @@ Run `mito --term-repl` to use this notation interactively.
 
 ## Repository layout
 
+> Reference: [LANGUAGE: The pieces](docs/LANGUAGE.md#the-pieces) · [DESIGN: Build order](docs/DESIGN.md#build-order)
+
 | Path | Contents |
 |---|---|
 | `src/` | the kernel and the language: lexer, parser, translation, effects, reducer, JIT, FFI, prelude, session, CLI commands |
@@ -513,6 +569,8 @@ Run `mito --term-repl` to use this notation interactively.
 | `scripts/` | `capped.sh` (resource-limited runner), `bench.sh` |
 
 ## Tests and CI
+
+> Reference: [LANGUAGE: The pieces](docs/LANGUAGE.md#the-pieces) · [Tutorial](docs/TUTORIAL.md)
 
 - `scripts/capped.sh c3c test` runs the test suite.
 - `test/reduction_test.c3` compares the machine with the substitution reducer
@@ -533,6 +591,8 @@ Parallel tests use at most half the cores:
 `MITO_CORES=$(( $(nproc) / 2 )) scripts/capped.sh c3c test`.
 
 ## Build requirements
+
+> Reference: [LANGUAGE: Questions for the owner](docs/LANGUAGE.md#questions-for-the-owner) · [DESIGN: Standalone executables](docs/DESIGN.md#standalone-executables)
 
 - C3 0.8.2 or 0.8.4 (CI uses 0.8.4)
 - A C compiler (for the bridge and for the C embedding example)
